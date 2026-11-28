@@ -1321,7 +1321,8 @@ class AltiumSimulator:
         elif action == "add_footprint_custom_pads":
             # Mirrors Lib_AddFootprintCustomPads: one pad per operation, SMD
             # on its layer or with hole_size thru-hole on the multi-layer,
-            # its copper the outline linked as the pad's custom shape.
+            # its copper the outline linked as the pad's custom shape, its
+            # arc edges kept as arcs.
             if not params.get("pads"):
                 return _build_error_response(rid, "MISSING_PARAM",
                                              "pads is required")
@@ -1342,10 +1343,12 @@ class AltiumSimulator:
                     "layer": layer,
                     "layer_requested": _get_batch_field(op, "layer"),
                 })
+                arcs = _get_batch_field(op, "arcs")
                 made.append('{"designator":"%s","custom":true,"top_shape":10,'
-                            '"layer":"%s","hole":%s}' % (
+                            '"layer":"%s","hole":%s,"arc_edges":%d}' % (
                                 des, "Multi Layer" if hole > 0 else "Top Layer",
-                                format(hole, "g")))
+                                format(hole, "g"),
+                                len(arcs.split("/")) if arcs else 0))
             return _build_success_response(
                 rid, '{"added":%d,"failed":0,"custom":%d,"pads":[%s]}' % (
                     len(made), len(made), ",".join(made)))

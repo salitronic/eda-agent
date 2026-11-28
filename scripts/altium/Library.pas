@@ -3906,11 +3906,32 @@ Begin
     End;
 End;
 
+{ How many arc edges a custom pad's shape on Layer holds, read from the     }
+{ shape the pad keeps. -1 when it cannot be read.                          }
+Function PadShapeArcEdges(Pad : IPCB_Pad; Layer : TLayer) : Integer;
+Var
+    Shape : IPCB_Region;
+    I : Integer;
+Begin
+    Result := -1;
+    Try
+        Shape := Pad.GetState_RegionShapeOnLayer(Layer);
+        If Shape = Nil Then Exit;
+        Result := 0;
+        For I := 0 To Shape.ShapeSegmentCount - 1 Do
+            If Shape.ShapeSegments[I].Kind = ePolySegmentArc Then
+                Inc(Result);
+    Except
+        Result := -1;
+    End;
+End;
+
 { Pads whose copper is an outline: Altium's custom pad shape. Each pad is  }
 { an SMD pad on its layer at x, y, or with hole_size a thru-hole pad on    }
 { the multi-layer, and the region drawn from its points becomes its shape  }
 { through LinkCustomShape. Each is read back: whether the pad holds a      }
-{ custom shape, what its top shape reads, its layer and its hole.          }
+{ custom shape, what its top shape reads, its layer, its hole and how many }
+{ arc edges its shape kept.                                                }
 Function Lib_AddFootprintCustomPads(Params : String; RequestId : String) : String;
 Var
     PadsStr, Remaining, Op, LayerStr, UnitsStr, TargetProblem, Rows, Note : String;
@@ -4031,6 +4052,7 @@ Begin
                 + ',"top_shape":' + IntToStr(Pad.TopShape)
                 + ',"layer":"' + EscapeJsonString(Layer2String(Pad.Layer)) + '"'
                 + ',"hole":' + FloatToJsonStr(CoordToUnits(Pad.HoleSize, UnitsStr))
+                + ',"arc_edges":' + IntToStr(PadShapeArcEdges(Pad, Layer))
                 + ',"note":"' + EscapeJsonString(Trim(Note)) + '"}';
         End;
     Finally

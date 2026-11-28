@@ -1,4 +1,4 @@
-# Release verification: 2026.11.28.3
+# Release verification: 2026.11.28.4
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -262,6 +262,7 @@ works elsewhere cannot be an undeclared identifier:
 | 92, grid look, impedance solve, custom pad spokes | `SetProperty_Color`, `SetProperty_ColorLarge` on the default grid inside `BeginUpdate` / `EndUpdate`; `ComputeImpedance` and `ApplyToPcb` on the Layer Stack Manager's document; `ImpedanceProfileId` on width and pair rules after a model load | only by `PCB.pas` (pcb_set_grids, pcb.compute_impedance), each new | low; display settings and the manager's own solve and apply, read back; ran live on a scratch copy |
 | 93, custom pad shape | `LinkCustomShape` with a region never added to the footprint, then `HasCustomShapes` | only by `Library.pas` and `PCB.pas` (the footprint and the board route), both new | medium, a new route; ran live, saved, closed and reopened with the shape kept |
 | 93, board custom pads | `LinkCustomShape` and `HasCustomShapes` on a free pad on a board, its region never added to the board | yes, `Library.pas` (the footprint route, step 93) | low; the footprint's call on a board pad, ran live on a scratch board, saved and read back |
+| 93, custom pad arc edges | `GetState_RegionShapeOnLayer` on the pad just made, its shape's segments counted | no, read only, by `Library.pas` (`PadShapeArcEdges`, called by both routes) | low, a read inside Try, -1 when it fails; ran live on a scratch board and library |
 | 94, sensor electrodes | `LinkCustomShape` (step 93) and the top paste opening through lib_set_pad_properties | yes, `Library.pas` (steps 93 and the pad properties writer) | low; no new identifier, each pattern ran live on a scratch library with paste read back off |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
@@ -437,7 +438,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.11.28.3`, `version_match` =
+Expect `altium_script_version` = `2026.11.28.4`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
@@ -4540,8 +4541,9 @@ pad).
 
 ## 93. A footprint pad whose copper is an outline
 
-New Altium identifiers: `IPCB_Pad4.LinkCustomShape` and
-`HasCustomShapes`. The outline is drawn as a region the way
+New Altium identifiers: `IPCB_Pad4.LinkCustomShape`,
+`HasCustomShapes` and `GetState_RegionShapeOnLayer` (read only: the arc
+edges the pad's shape kept, `arc_edges` in each pad's reply). The outline is drawn as a region the way
 lib_add_footprint_regions draws one, never added to the footprint, and
 linked to the pad as its custom shape.
 
@@ -4553,8 +4555,11 @@ a library:
    reads `custom` with no region left in the footprint.
 2. A comb outline with three fingers: one custom pad.
 3. A 100 mil square under a half circle of radius 50 mil: 100 x 150 mil.
-   Altium keeps the arc as straight facets, about 1 mil from the true arc
-   at that radius.
+   The pad's shape keeps the arc as an arc: `arc_edges` 1 of 4 segments
+   (AD 26.12.2.8, a scratch board; footprint pad 1 of 4 too). Altium's outline of the pad and of a
+   plain region with the same outline match: the same 17 points, 0.43 mil
+   off the true arc, areas within 0.004 sq mil. The flat steps Altium draws
+   on the pad at low zoom are drawn on that region too.
 4. A thru-hole custom pad: a hexagon 3.0 x 2.6 mm with `hole_size`
    1.0 mm reads `custom`, Multi Layer, hole 1.0 mm; seen from below in
    3D the hexagon is copper on the bottom side too, and after save,

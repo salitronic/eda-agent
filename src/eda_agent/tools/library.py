@@ -3296,7 +3296,7 @@ def register_library_tools(mcp):
 
         The outlines are checked before anything is written: an outline
         that crosses itself, or copper closer than ``gap``, is refused.
-        Arc edges are kept by Altium as short straight facets.
+        Arc edges stay true arcs in the pad's shape.
 
         Returns:
             ``footprint``, ``pattern``, ``pads`` (designators),
@@ -4473,7 +4473,8 @@ def register_library_tools(mcp):
                   An outline of plain corners is rounded with
                   corner_radius_length (every convex corner) and
                   inside_radius (every concave one), both lengths.
-                  Read back per pad in ``custom_pads``
+                  Read back per pad in ``custom_pads``, with
+                  ``arc_edges``, the arc edges its shape kept
                 - corner_radius: roundrect corner in % (default 25), or
                   corner_radius_length as a length
                 - rotation: degrees

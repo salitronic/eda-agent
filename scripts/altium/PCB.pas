@@ -10797,7 +10797,8 @@ End;
 { becomes its shape through LinkCustomShape. 'pads' is '~~' separated ops     }
 { of designator, layer, x, y, hole_size, net, points, arcs. An unknown layer  }
 { or net skips that pad and is named. Each pad is read back: whether it holds }
-{ a custom shape, its layer, its hole and its net.                            }
+{ a custom shape, its layer, its hole, its net and how many arc edges its     }
+{ shape kept.                                                                 }
 {..............................................................................}
 
 Function PCB_PlaceCustomPads(Params : String; RequestId : String) : String;
@@ -10934,6 +10935,7 @@ Begin
                 + ',"layer":"' + EscapeJsonString(Layer2String(Pad.Layer)) + '"'
                 + ',"hole":' + FloatToJsonStr(CoordToUnits(Pad.HoleSize, UnitsStr))
                 + ',"net":"' + EscapeJsonString(NetName) + '"'
+                + ',"arc_edges":' + IntToStr(PadShapeArcEdges(Pad, Layer))
                 + ',"note":"' + EscapeJsonString(Trim(Note)) + '"}';
         End;
     Finally

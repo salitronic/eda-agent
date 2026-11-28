@@ -99,7 +99,8 @@ def test_rounded_corners_and_a_hole_go_out(monkeypatch):
 def _body(name: str) -> str:
     text = _PCB.read_text(encoding="utf-8", errors="replace")
     start = text.index(f"Function {name}(")
-    return re.sub(r"\{[^}]*\}", "", text[start:text.index("\nEnd;", start)])
+    # Comment lines out; braces inside the reply's JSON strings stay.
+    return re.sub(r"(?m)^\s*\{[^}]*\}\s*$", "", text[start:text.index("\nEnd;", start)])
 
 
 def test_the_script_links_the_outline_as_the_pads_shape_and_binds_its_net():
@@ -108,6 +109,7 @@ def test_the_script_links_the_outline_as_the_pads_shape_and_binds_its_net():
     assert "Pad.LinkCustomShape(Region)" in body and "Pad.HasCustomShapes" in body
     assert "BindPrimitiveToNet(FoundNet, Pad)" in body
     assert "Pad.Layer := eMultiLayer" in body
+    assert "PadShapeArcEdges(Pad, Layer)" in body
     # The region is the pad's shape only; it is never added to the board.
     assert "Board.AddPCBObject(Region)" not in body
 

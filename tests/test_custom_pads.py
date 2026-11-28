@@ -186,3 +186,10 @@ def test_rounding_an_outline_that_already_has_arcs_is_refused():
         "designator": "1", "outline": [[0, 0], [10, 0, 90], [10, 10], [0, 10]],
         "inside_radius": 1}])
     assert problems and "plain corners" in problems[0]
+
+
+def test_each_pad_reports_the_arc_edges_its_shape_kept(fns):
+    reader = fns["PadShapeArcEdges"]
+    assert "Pad.GetState_RegionShapeOnLayer(Layer)" in reader
+    assert "ePolySegmentArc" in reader and "Result := -1" in reader
+    assert "PadShapeArcEdges(Pad, Layer)" in fns["Lib_AddFootprintCustomPads"]

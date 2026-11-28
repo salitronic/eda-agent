@@ -9507,7 +9507,8 @@ def register_pcb_tools(mcp):
         Returns:
             "added", "failed", "custom" (pads read back holding the
             shape), "unknown_layers", "unknown_nets", and per pad in
-            ``pads`` its designator, custom, layer, hole and net.
+            ``pads`` its designator, custom, layer, hole, net and
+            ``arc_edges``, the arc edges its shape kept (-1 unread).
         """
         if normalise_units(units) is None:
             return {"error": f"units must be 'mil' or 'mm', not {units!r}"}
