@@ -171,10 +171,10 @@ async def test_a_confirmed_stop_reports_what_it_saved(monkeypatch):
     assert (out["edited_saved"], out["clean_left_alone"]) == (1, 5)
 
 
-def test_stopping_writes_only_edited_documents():
+def test_stopping_leaves_design_saves_explicit():
     stop = _decommented(_body(_src("Application.pas"), "App_StopServer"))
-    assert stop.index("SaveScope := 'edited'") < stop.index("SaveAllDirty(0)") \
-        < stop.index("SaveScope := ''")
+    assert 'SaveAllDirty(' not in stop and 'DoFileSave' not in stop
+    assert '"documents_saved":false' in stop and '"save_policy":"explicit_only"' in stop
     assert "Running := False" in stop
     main = _src("Main.pas")
     save = _decommented(main[main.index("Procedure SaveOneDocByDocRef("):

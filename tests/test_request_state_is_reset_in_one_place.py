@@ -46,7 +46,7 @@ SESSION = {
     "EdQuiet",
     "RunOutJobsOpened", "SavePassSeen", "SaveScope", "CleanLeftAlone",
     # Caches and counters kept across requests.
-    "LastCompileTick", "LastCompiledProject", "WriteSerial", "CompiledAtSerial",
+    "LastCompileTick", "LastCompiledProject", "LastCompiledPath", "WriteSerial", "CompiledAtSerial",
     "CommandSerial", "LoopStartTick", "DocOwners", "CastErrorCount",
     "LastCreatedLibComponent", "LastCreatedLibComponentName", "LastCreatedLibDocAddr",
     "JsonIdxDoc0", "JsonIdxDoc1", "JsonIdxDoc2", "JsonIdxDoc3",

@@ -301,7 +301,8 @@ def register_review_tools(mcp):
             include_bom: Add "bom" (default True; best source of MPNs).
             run_drc: Run DRC too (slow, 30-90 s; default off).
             run_erc: Run ERC too (default off).
-            force_recompile: Save, drop the compile cache and recompile
+            force_recompile: Save dirty schematic members of the focused
+                project only, drop its compile cache and recompile
                 first (~5-10 s) when the user has edited in Altium.
 
         Returns:
@@ -317,9 +318,11 @@ def register_review_tools(mcp):
         recompile_error = ""
         if force_recompile:
             try:
-                await bridge.send_command_async(
+                recompile = await bridge.send_command_async(
                     "project.force_recompile", {}, timeout=120.0
                 )
+                if not isinstance(recompile, dict) or recompile.get("recompiled") is not True:
+                    recompile_error = f"Recompile was not confirmed: {recompile!r}"
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 # Non-fatal: the sections still run against whatever
                 # compile state is current. But the caller ASKED for

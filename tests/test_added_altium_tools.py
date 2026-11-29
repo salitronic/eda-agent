@@ -1066,8 +1066,10 @@ def test_net_display_sends_colour_and_jumpers(monkeypatch):
 
 def test_compile_freshness_carries_altiums_own_answer():
     body = _body("Project.pas", "Proj_GetCompileFreshness")
-    assert "Try NeedsCompile := Project.DM_NeedsCompile; Except End;" in body
-    assert "Try Violations := Project.DM_ExistingViolationCount; Except End;" in body
+    assert "NeedsCompile := ProjectNeedsCompile(Project);" in body
+    assert "Try Result := Project.DM_NeedsCompile; Except Result := True; End;" in _body("Main.pas", "ProjectNeedsCompile")
+    assert "Project.DM_ExistingViolationCount" not in body
+    assert "Violations := -1;" in body
 
 
 def test_part_pad_and_pin_extras_are_typed():

@@ -103,7 +103,13 @@ def test_the_invalidation_runs_for_writes_and_not_for_reads():
     the cost the TTL exists to avoid.
     """
     text = DISPATCHER.read_text(encoding="utf-8", errors="replace")
-    assert "If Not CommandIsReadOnly(Command) Then InvalidateCompileCache" in text
+    gate = re.search(r"If \(Not CommandIsReadOnly\(Command\)\) And\s+"
+                     r"\(Command <> 'project.force_recompile'\) And \(Command <> 'project.compile'\) Then\s+"
+                     r"InvalidateCompileCache\(0\);", text)
+    assert gate, "Ordinary writes still invalidate; compile entrypoints invalidate their own target"
+    project = (SCRIPTS / 'Project.pas').read_text(encoding='utf-8')
+    assert 'InvalidateProjectCompileCache(Project);' in _function_source(project, 'Proj_Compile')
+    assert 'InvalidateProjectCompileCache(Project);' in _function_source(project, 'RecompileScopedProject')
 
 
 def test_the_invalidation_also_covers_the_exception_path():
@@ -115,7 +121,7 @@ def test_the_invalidation_also_covers_the_exception_path():
     """
     text = DISPATCHER.read_text(encoding="utf-8", errors="replace")
     exception_branch = text.index("ResultTag := 'EXCEPTION';")
-    invalidate = text.index("If Not CommandIsReadOnly(Command) Then")
+    invalidate = text.index("If (Not CommandIsReadOnly(Command)) And")
     assert invalidate > exception_branch, (
         "the invalidation sits before the exception branch, so a handler "
         "that threw part way through a write leaves the cache in place")

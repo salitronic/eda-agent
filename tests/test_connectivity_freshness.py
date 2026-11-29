@@ -102,6 +102,17 @@ class TestForceRecompileThreading:
 
 class TestNewFreshnessTools:
     @pytest.mark.asyncio
+    async def test_exact_project_path_reaches_both_tools(self, monkeypatch):
+        fake = _FakeBridge({"recompiled": True})
+        monkeypatch.setattr("eda_agent.tools.project.get_bridge", lambda: fake)
+        from eda_agent.tools import project
+        registered = _capture(project, "register_project_tools")
+        path = r"D:\fixtures\A\Twin.PrjPcb"
+        await registered["proj_force_recompile"](project_path=path)
+        await registered["proj_get_compile_freshness"](project_path=path)
+        assert [entry[1] for entry in fake.sent] == [{"project_path": path}] * 2
+
+    @pytest.mark.asyncio
     async def test_force_recompile_tool_dispatches(self, monkeypatch):
         fake = _FakeBridge({
             "recompiled": True, "prev_compile_tick": 0,
@@ -141,6 +152,17 @@ class TestNewFreshnessTools:
 
 
 class TestDesignReviewSnapshotForceRecompile:
+    @pytest.mark.asyncio
+    async def test_unconfirmed_recompile_is_not_claimed_fresh(self, monkeypatch):
+        fake = _FakeBridge({"recompiled": False, "compile_save": {"status": "blocked"}})
+        monkeypatch.setattr("eda_agent.tools.review.get_bridge", lambda: fake)
+        from eda_agent.tools import review
+        registered = _capture(review, "register_review_tools")
+        result = await registered["design_review_snapshot"](
+            sections=["project_info"], include_bom=False, force_recompile=True)
+        assert "not confirmed" in result["_recompile_failed"]
+        assert "stale" in result["_recompile_note"]
+
     @pytest.mark.asyncio
     async def test_snapshot_calls_force_recompile_upfront(self, monkeypatch):
         calls = []

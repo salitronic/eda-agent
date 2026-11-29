@@ -56,7 +56,7 @@ Const
     CONFIG_FILE = 'mcp_config.json';
     SAVING_FILE = 'saving.json';
     PREFS_FILE = 'preferences.json';
-    PROJECT_LISTED_FILE = 'project_members.txt';
+    PROJECT_LISTED_FILE = 'project_members_v2.txt';
 
     // ISch_RobotManager SendMessage IDs (from Altium Schematic API docs).
     SCHM_PrimitiveRegistration = 1;
@@ -113,6 +113,8 @@ Var
     { pointer it was run against, so we only skip when the SAME project was    }
     { compiled recently. Reset to 0 / Nil at startup.                          }
     LastCompileTick : Cardinal;
+    LastCompiledPath : String;
+    CompileSaveReport : String;
     { Bumped by every write that goes through the edit helpers           }
     { (SchBeginModify, PcbBeginEdit, NoteDocEdited); SmartCompile reuses }
     { a compile only while it has not moved.                             }
@@ -480,6 +482,66 @@ End;
 { calls). If so the cached DM_Compile is stale even if it's within the     }
 { TTL window, force a fresh recompile so subsequent queries see the       }
 { new netlist / component set.                                             }
+{ A full Windows identity, with dot segments resolved. Never resolve a bare
+  name against the current directory or active document. Reject ambiguous
+  Win32 trailing-dot/space and device/stream spellings instead of guessing. }
+Function CanonicalFullPath(Path : String) : String;
+Var
+    Rest, Root, Part, Full : String;
+    P, I, Floor : Integer;
+    Parts : TStringList;
+Begin
+    Result := '';
+    Rest := StringReplace(Path, '/', '\', -1);
+    Root := '';
+    Floor := 0;
+    If (Length(Rest) >= 3) And (Copy(Rest, 2, 2) = ':\') Then
+    Begin
+        If Pos(UpperCase(Copy(Rest, 1, 1)), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = 0 Then Exit;
+        Root := Copy(Rest, 1, 3);
+        Rest := Copy(Rest, 4, Length(Rest));
+    End
+    Else If Copy(Rest, 1, 2) = '\\' Then
+    Begin
+        Root := '\\';
+        Rest := Copy(Rest, 3, Length(Rest));
+        Floor := 2;
+    End
+    Else Exit;
+    Parts := TStringList.Create;
+    Try
+        While Rest <> '' Do
+        Begin
+            P := Pos('\', Rest);
+            If P = 0 Then P := Length(Rest) + 1;
+            Part := Copy(Rest, 1, P - 1);
+            Rest := Copy(Rest, P + 1, Length(Rest));
+            If (Part = '') Or (Part = '.') Then Continue;
+            If Part = '..' Then
+            Begin
+                If Parts.Count <= Floor Then Exit;
+                Parts.Delete(Parts.Count - 1);
+                Continue;
+            End;
+            If (Copy(Part, Length(Part), 1) = '.') Or
+               (Copy(Part, Length(Part), 1) = ' ') Then Exit;
+            For I := 1 To Length(Part) Do
+                If (Ord(Part[I]) < 32) Or (Pos(Part[I], ':*?"<>|') > 0) Then Exit;
+            Parts.Add(Part);
+        End;
+        If Parts.Count <= Floor Then Exit;
+        Full := Root;
+        For I := 0 To Parts.Count - 1 Do
+        Begin
+            If I > 0 Then Full := Full + '\';
+            Full := Full + Parts[I];
+        End;
+    Finally
+        Parts.Free;
+    End;
+    Result := UpperCase(Full);
+End;
+
 Function ProjectHasDirtyDocs(Project : IProject) : Boolean;
 Var
     I : Integer;
@@ -519,6 +581,13 @@ Begin
             Exit;
         End;
 
+        If (CanonicalFullPath(Doc.DM_FullPath) = '') Or
+           (Pos('|' + CanonicalFullPath(Doc.DM_FullPath) + '|', EditedDocs) > 0) Or
+           (Pos(Chr(1) + CanonicalFullPath(Doc.DM_FullPath) + Chr(2), EdRecord) > 0) Then
+        Begin
+            Result := True;
+            Exit;
+        End;
         ServerDoc := Nil;
         Readable := False;
         Try
@@ -551,6 +620,13 @@ Begin
     End;
 End;
 
+Function ProjectNeedsCompile(Project : IProject) : Boolean;
+Begin
+    Result := True;
+    If Project = Nil Then Exit;
+    Try Result := Project.DM_NeedsCompile; Except Result := True; End;
+End;
+
 Procedure SmartCompile(Project : IProject);
 Begin
     If Project = Nil Then Exit;
@@ -563,12 +639,14 @@ Begin
     // ProcessControl, so a net read right after a schematic write was
     // answered from the netlist as it was before it.
     If (Project = LastCompiledProject) And (LastCompileTick > 0) And
+       (CanonicalFullPath(Project.DM_ProjectFullPath) = LastCompiledPath) And
        ((GetTickCount - LastCompileTick) < COMPILE_CACHE_TTL_MS) And
        (WriteSerial = CompiledAtSerial) And
-       (Not ProjectHasDirtyDocs(Project)) Then
+       (Not ProjectHasDirtyDocs(Project)) And (Not ProjectNeedsCompile(Project)) Then
         Exit;
     Project.DM_Compile;
     LastCompiledProject := Project;
+    LastCompiledPath := CanonicalFullPath(Project.DM_ProjectFullPath);
     LastCompileTick := GetTickCount;
     CompiledAtSerial := WriteSerial;
 End;
@@ -612,11 +690,23 @@ Procedure InvalidateCompileCache(Dummy : Integer);
 Begin
     LastCompileTick := 0;
     LastCompiledProject := Nil;
+    LastCompiledPath := '';
 End;
 
 {..............................................................................}
 { ISch_RobotManager.SendMessage helpers.                                        }
 {..............................................................................}
+
+
+{ Forced refresh invalidates only the named cache entry. Unknown-scope writes
+  still use InvalidateCompileCache conservatively at dispatch. }
+Procedure InvalidateProjectCompileCache(Project : IProject);
+Begin
+    If Project = Nil Then Exit;
+    If (Project = LastCompiledProject) And
+       (CanonicalFullPath(Project.DM_ProjectFullPath) = LastCompiledPath) Then
+        InvalidateCompileCache(0);
+End;
 
 Procedure SchBeginModify(Obj : ISch_BasicContainer);
 Begin
@@ -707,8 +797,12 @@ Var
 Begin
     WriteSerial := WriteSerial + 1;
     If FilePath = '' Then Exit;
-    Key := '|' + UpperCase(ExtractFileName(FilePath)) + '|';
-    If Pos(Key, EditedDocs) = 0 Then EditedDocs := EditedDocs + Key;
+    Key := CanonicalFullPath(FilePath);
+    If Key <> '' Then
+    Begin
+        Key := '|' + Key + '|';
+        If Pos(Key, EditedDocs) = 0 Then EditedDocs := EditedDocs + Key;
+    End;
     { The full-path record (EdRecord) takes the path as the handler gave   }
     { it; the dispatcher resolves it once the command is done             }
     { (EdAfterCommand). The file's age is taken now, before any save the   }
@@ -821,7 +915,9 @@ Function DocWasEdited(FilePath : String) : Boolean;
 Begin
     Result := False;
     If FilePath = '' Then Exit;
-    Result := Pos('|' + UpperCase(ExtractFileName(FilePath)) + '|', EditedDocs) > 0;
+    If CanonicalFullPath(FilePath) = '' Then Exit;
+    Result := (Pos('|' + CanonicalFullPath(FilePath) + '|', EditedDocs) > 0) Or
+        (Pos(Chr(1) + CanonicalFullPath(FilePath) + Chr(2), EdRecord) > 0);
 End;
 
 Procedure ForgetDocEdited(FilePath : String);
@@ -830,7 +926,9 @@ Var
     P : Integer;
 Begin
     If FilePath = '' Then Exit;
-    Key := '|' + UpperCase(ExtractFileName(FilePath)) + '|';
+    Key := CanonicalFullPath(FilePath);
+    If Key = '' Then Exit;
+    Key := '|' + Key + '|';
     P := Pos(Key, EditedDocs);
     If P > 0 Then
         EditedDocs := Copy(EditedDocs, 1, P - 1)
@@ -870,7 +968,8 @@ End;
 { The record key of a path: trimmed, back slashes, upper case. }
 Function EdKey(Path : String) : String;
 Begin
-    Result := UpperCase(Trim(StringReplace(Path, '/', '\', -1)));
+    Result := CanonicalFullPath(Path);
+    If Result = '' Then Result := UpperCase(Trim(StringReplace(Path, '/', '\', -1)));
 End;
 
 { Field I (0 first) of TEXT split on the one-character SEP. }
@@ -2090,7 +2189,8 @@ Begin
             Entry := '';
             Try Entry := Doc.DM_FullPath; Except End;
             If (Entry = '') Or (Not FileExists(Entry)) Then Continue;
-            Entry := UpperCase(ExtractFileName(Entry));
+            Entry := CanonicalFullPath(Entry);
+            If Entry = '' Then Continue;
             If Pos('|' + Entry + '|', Names) = 0 Then Names := Names + Entry + '|';
         End;
     Result := Names;
@@ -2134,7 +2234,7 @@ Begin
         End;
         Age := -1;
         Try Age := FileAge(Path); Except Age := -1; End;
-        Key := Chr(1) + UpperCase(Path) + Chr(2);
+        Key := Chr(1) + CanonicalFullPath(Path) + Chr(2);
         P := Pos(Key, ProjectListed);
         If P > 0 Then
         Begin
@@ -2184,6 +2284,13 @@ Begin
     Except { a project that cannot be read is recorded when it can } End;
 End;
 
+Function CountPathEntriesForMembers(Paths : String) : Integer;
+Var I : Integer;
+Begin
+    Result := -1;
+    For I := 1 To Length(Paths) Do If Copy(Paths, I, 1) = '|' Then Inc(Result);
+End;
+
 Function ProjectFileNeedsSave(Project : IProject) : Boolean;
 Var
     ProjDoc : IServerDocument;
@@ -2204,6 +2311,7 @@ Begin
     Begin
         Listed := ProjectListedNames(Project);
         Names := ProjectMemberNames(Project);
+        If CountPathEntriesForMembers(Listed) <> CountPathEntriesForMembers(Names) Then Needs := True;
         Names := Copy(Names, 2, Length(Names));
         While Names <> '' Do
         Begin

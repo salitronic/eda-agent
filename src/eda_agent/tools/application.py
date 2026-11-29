@@ -1068,15 +1068,16 @@ def register_application_tools(mcp):
         """Stop the Altium MCP polling loop. CALL THIS WHEN YOU'RE FINISHED.
 
         While the loop runs it holds Altium's scripting engine, so some of
-        Altium's own script-backed commands may not respond. This saves
-        edited and modified documents, leaves clean ones alone, and stops
-        the loop. Afterwards the user must run StartMCPServer again (File
+        Altium's own script-backed commands may not respond. This stops
+        the loop without saving design files. Unsaved edits stay in Altium;
+        explicitly save the intended documents before detaching when needed.
+        Afterwards the user must run StartMCPServer again (File
         > Run Script) before any more tools work, so detach only when done.
 
         Returns:
             attached False always; stopped True only when Altium answered
-            that its loop stopped, with edited_saved and clean_left_alone
-            counts. Otherwise stopped False and the reason: the loop may
+            that its loop stopped, with edited_saved=0 and documents_saved=False.
+            Otherwise stopped False and the reason: the loop may
             still be running.
         """
         bridge = get_bridge()
@@ -1092,7 +1093,8 @@ def register_application_tools(mcp):
             out = {"attached": False, "stopped": True,
                    "message": "Detached from Altium Designer and stopped MCP server"}
             for key in ("edited_saved", "clean_left_alone",
-                        "saving_off", "not_saved", "saving_note"):
+                        "saving_off", "not_saved", "saving_note",
+                        "documents_saved", "save_policy"):
                 if key in reply:
                     out[key] = reply[key]
             return out

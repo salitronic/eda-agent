@@ -2085,6 +2085,7 @@ Begin
     BoardFallbackPath := '';
     BoardFallbackFrom := '';
     BoardMissWhy := '';
+    CompileSaveReport := '';
     SavesHeld := 0;
     HeldFiles := '';
 End;
@@ -2101,6 +2102,22 @@ Begin
     RowsProfStartTick := 0;
     ResetPropertyDiag(0);
     ResetItemState(0);
+End;
+
+Function CompileSaveNote(Response : String) : String;
+Var
+    Marker, Added : String;
+    P : Integer;
+Begin
+    Result := Response;
+    If CompileSaveReport = '' Then Exit;
+    Marker := '"success":true,"data":' + Chr(123);
+    P := Pos(Marker, Response);
+    If P = 0 Then Exit;
+    P := P + Length(Marker);
+    Added := '"compile_save":' + CompileSaveReport;
+    If Copy(Response, P, 1) <> Chr(125) Then Added := Added + ',';
+    Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
 End;
 
 Function ProcessOne(Command : String; Params : String; RequestId : String) : String;
@@ -2145,6 +2162,7 @@ Begin
             '. Use generic.* for object operations, pcb.* for PCB-specific ' +
             'commands, or audit.* for design-lint checks.');
     End;
+    Result := CompileSaveNote(Result);
     Result := SheetCoverage(Result);
     Result := WriteFailures(Result);
     Result := BoardFallbackNote(Result);
@@ -3420,7 +3438,9 @@ Begin
           On the exception path too, deliberately: a handler that threw part
           way through may well have written something first, and that is
           exactly when a cached netlist is worth least. }
-        If Not CommandIsReadOnly(Command) Then InvalidateCompileCache(0);
+        If (Not CommandIsReadOnly(Command)) And
+           (Command <> 'project.force_recompile') And (Command <> 'project.compile') Then
+            InvalidateCompileCache(0);
         If Not CommandOnlyLooks(Command) Then CommandSerial := CommandSerial + 1;
 
         If ResponseContent = '' Then

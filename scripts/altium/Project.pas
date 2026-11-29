@@ -31,22 +31,27 @@ End;
 
 Function FindProjectByPath(Workspace : IWorkspace; ProjectPath : String) : IProject;
 Var
-    I : Integer;
-    Proj : IProject;
+    I, Hits : Integer;
+    Proj, Found : IProject;
+    Key : String;
 Begin
     Result := Nil;
+    If Workspace = Nil Then Exit;
+    Key := CanonicalFullPath(ProjectPath);
+    If Key = '' Then Exit;
+    Hits := 0;
+    Found := Nil;
     For I := 0 To Workspace.DM_ProjectCount - 1 Do
     Begin
         Proj := Workspace.DM_Projects(I);
         If Proj <> Nil Then
-        Begin
-            If SameText(Proj.DM_ProjectFullPath, ProjectPath) Then
+            If CanonicalFullPath(Proj.DM_ProjectFullPath) = Key Then
             Begin
-                Result := Proj;
-                Exit;
+                Inc(Hits);
+                Found := Proj;
             End;
-        End;
     End;
+    If Hits = 1 Then Result := Found;
 End;
 
 { ProjectListsDocument - the project's own document list holds DocPath. }
@@ -64,7 +69,8 @@ Begin
         If Doc = Nil Then Continue;
         Full := '';
         Try Full := Doc.DM_FullPath; Except End;
-        If SameText(Full, DocPath) Then
+        If (CanonicalFullPath(DocPath) <> '') And
+           (CanonicalFullPath(Full) = CanonicalFullPath(DocPath)) Then
         Begin
             Result := True;
             Exit;
@@ -1322,7 +1328,7 @@ Begin
         If Project <> Nil Then
         Begin
             { Explicit user-requested compile: invalidate cache then recompile. }
-            LastCompileTick := 0;
+            InvalidateProjectCompileCache(Project);
             SmartCompile(Project);
             Result := BuildSuccessResponse(RequestId, '{"success":true}');
         End
@@ -1358,30 +1364,263 @@ Begin
 End;
 
 {..............................................................................}
-{ ForceRecompileIfRequested - If Params carries force_recompile=true, flush   }
-{ dirty docs to disk, invalidate the SmartCompile cache, and run a fresh      }
+{ ForceRecompileIfRequested - If Params carries force_recompile=true, save    }
+{ dirty target schematic members, invalidate its cache, and run a fresh       }
 { DM_Compile on the given project. Called by the net/connectivity handlers   }
 { below, so it must be declared BEFORE them, DelphiScript has no forward    }
 { declarations (no `Forward;` directive), functions must appear in           }
 { caller-dependency order.                                                    }
 {..............................................................................}
 
-Procedure ForceRecompileIfRequested(Project : IProject; Params : String);
-Var
-    Flag : String;
+{ Compile preparation only saves dirty schematic members of one proven
+  project. The project file is deliberately not saved here: native project
+  saves can cascade to PCB/library members. Persist membership/options with
+  an explicit project save first. Nothing is saved after DM_Compile. }
+Function CompileScopeReport(Status, ProjectPath, Attempted, Saved, Skipped, Failed : String) : String;
 Begin
-    If Project = Nil Then Exit;
+    Result := '{"status":"' + Status + '","project_path":"'
+        + EscapeJsonString(ProjectPath) + '","scope":"dirty_schematic_members"'
+        + ',"attempted":[' + Attempted + '],"saved":[' + Saved
+        + '],"skipped":[' + Skipped + '],"failed":[' + Failed + ']'
+        + ',"project_file_saved":false,"pcb_saved":false}';
+End;
+
+Procedure CompileScopeItem(Var Items : String; Path, Reason : String);
+Begin
+    If Items <> '' Then Items := Items + ',';
+    Items := Items + '{"file_path":"' + EscapeJsonString(Path)
+        + '","reason":"' + EscapeJsonString(Reason) + '"}';
+End;
+
+{ Validate the actual saved membership, including same-name members in
+  different directories. No basename, prefix or active-document lookup. }
+Function CompileDiskMembersMatch(ProjectPath : String; Members : TStringList) : Boolean;
+Var
+    Lines, Listed : TStringList;
+    I, P : Integer;
+    Line, Path : String;
+    InDocument : Boolean;
+Begin
+    Result := False;
+    Lines := TStringList.Create;
+    Listed := TStringList.Create;
+    Try
+        If Not LoadTextFile(Lines, ProjectPath) Then Exit;
+        InDocument := False;
+        For I := 0 To Lines.Count - 1 Do
+        Begin
+            Line := Trim(Lines[I]);
+            If Copy(Line, 1, 1) = '[' Then
+                InDocument := Pos('[DOCUMENT', UpperCase(Line)) = 1;
+            P := Pos('=', Line);
+            If InDocument And (P > 0) Then
+                If SameText(Trim(Copy(Line, 1, P - 1)), 'DocumentPath') Then
+                Begin
+                    Path := Trim(Copy(Line, P + 1, Length(Line)));
+                    If Path = '' Then Exit;
+                    If Not LooksAbsolutePath(Path) Then
+                        Path := ExtractFilePath(ProjectPath) + Path;
+                    Path := CanonicalFullPath(Path);
+                    If Path = '' Then Exit;
+                    If Listed.IndexOf(Path) < 0 Then Listed.Add(Path);
+                End;
+        End;
+        { Altium retains removed Document sections even after a project save.
+          Require every current member; obsolete disk sections are never save targets. }
+        For I := 0 To Members.Count - 1 Do
+            If Listed.IndexOf(Members[I]) < 0 Then Exit;
+        Result := True;
+    Finally
+        Listed.Free;
+        Lines.Free;
+    End;
+End;
+
+Function RecompileScopedProject(Project : IProject; Params, RequestId : String) : String;
+Var
+    Workspace : IWorkspace;
+    Doc : IDocument;
+    ServerDoc : IServerDocument;
+    Members, SavePaths : TStringList;
+    ProjectPath, Requested, Path, Attempted, Saved, Skipped, Failed, Reply, Why : String;
+    I, J, Count : Integer;
+    Dirty, Ok : Boolean;
+Begin
+    Result := '';
+    CompileSaveReport := '';
+    Attempted := '';
+    Saved := '';
+    Skipped := '';
+    Failed := '';
+    Why := '';
+    ProjectPath := '';
+    Members := TStringList.Create;
+    SavePaths := TStringList.Create;
+    Try
+        { Complete the scope preflight before the FIRST write. }
+        Try
+            If Project = Nil Then Why := 'No target project'
+            Else
+            Begin
+                ProjectPath := CanonicalFullPath(Project.DM_ProjectFullPath);
+                Requested := ExtractJsonValue(Params, 'project_path');
+                Workspace := GetWorkspace;
+                If (ProjectPath = '') Or (Not FileExists(ProjectPath)) Then
+                    Why := 'Target must be a saved project with an absolute path'
+                Else If FindProjectByPath(Workspace, ProjectPath) <> Project Then
+                    Why := 'Target project is not uniquely loaded in this workspace'
+                Else If (Requested <> '') And (CanonicalFullPath(Requested) <> ProjectPath) Then
+                    Why := 'Resolved project does not match the requested full path'
+                Else If Not SameText(ExtractFileExt(ProjectPath), '.PrjPcb') Then
+                    Why := 'Schematic compile requires a PCB project, not FreeDocuments or a library project';
+                If Why = '' Then
+                Begin
+                    Count := Project.DM_LogicalDocumentCount;
+                    If Count = 0 Then Why := 'Project has no proven members';
+                    For I := 0 To Count - 1 Do
+                    Begin
+                        Doc := Project.DM_LogicalDocuments(I);
+                        If Doc = Nil Then
+                        Begin Why := 'A target member could not be read'; Break; End;
+                        If SameText(ExtractFileExt(Doc.DM_FullPath), '.VirtualBOM') Then
+                        Begin
+                            CompileScopeItem(Skipped, Doc.DM_FullPath, 'virtual_member');
+                            Continue;
+                        End;
+                        Path := CanonicalFullPath(Doc.DM_FullPath);
+                        If (Path = '') Or (Not FileExists(Path)) Then
+                        Begin Why := 'Unsaved or unresolved target member; save it explicitly first'; Break; End;
+                        If Members.IndexOf(Path) >= 0 Then
+                        Begin Why := 'Duplicate target member identity'; Break; End;
+                        Members.Add(Path);
+                        If Not SameText(ExtractFileExt(Path), '.SchDoc') Then
+                        Begin CompileScopeItem(Skipped, Path, 'non_schematic'); Continue; End;
+                        ServerDoc := Client.GetDocumentByPath(Path);
+                        Dirty := DocWasEdited(Path) Or (EdBodyOf(EdRecord, EdKey(Path)) <> '');
+                        If ServerDoc = Nil Then
+                        Begin
+                            If Dirty Then
+                            Begin Why := 'Target has recorded edits but no loaded document'; Break; End;
+                            CompileScopeItem(Skipped, Path, 'not_open');
+                            Continue;
+                        End;
+                        If CanonicalFullPath(ServerDoc.FileName) <> Path Then
+                        Begin Why := 'Editor returned a different document for the member path'; Break; End;
+                        Dirty := Dirty Or ServerDoc.Modified;
+                        If Dirty Then
+                        Begin
+                            For J := 0 To Workspace.DM_ProjectCount - 1 Do
+                                If Workspace.DM_Projects(J) <> Project Then
+                                    If ProjectListsDocument(Workspace.DM_Projects(J), Path) Then
+                                        Why := 'Dirty schematic is shared with another project; save it explicitly first';
+                            If Why <> '' Then Break;
+                            SavePaths.Add(Path);
+                        End
+                        Else CompileScopeItem(Skipped, Path, 'clean');
+                    End;
+                    If (Why = '') And (Not CompileDiskMembersMatch(ProjectPath, Members)) Then
+                        Why := 'Saved project membership differs or cannot be verified; use an explicit project save';
+                    If (Why = '') And (ProjectFileNeedsSave(Project) Or DocWasEdited(ProjectPath)) Then
+                        Why := 'Project membership or options are unsaved; use an explicit project save (may save PCB members)';
+                    If Why = '' Then
+                    Begin
+                        ServerDoc := Client.GetDocumentByPath(ProjectPath);
+                        If ServerDoc = Nil Then Why := 'Target project dirty state cannot be read'
+                        Else If CanonicalFullPath(ServerDoc.FileName) <> ProjectPath Then
+                            Why := 'Editor project identity does not match the target'
+                        Else If ServerDoc.Modified Then
+                            Why := 'Project options are unsaved; save the project explicitly first';
+                    End;
+                    If (Why = '') And SavingOff And (SavePaths.Count > 0) Then
+                        Why := 'Saving is disabled; target edits remain in memory';
+                End;
+            End;
+        Except
+            Why := 'Target scope or dirty state could not be read; no saves attempted';
+        End;
+        If Why <> '' Then
+        Begin
+            CompileScopeItem(Failed, ProjectPath, Why);
+            CompileSaveReport := CompileScopeReport('blocked', ProjectPath, Attempted, Saved, Skipped, Failed);
+            InvalidateProjectCompileCache(Project);
+            Result := BuildErrorResponseDetailed(RequestId, 'COMPILE_SCOPE_BLOCKED', Why, CompileSaveReport);
+            Exit;
+        End;
+
+        InvalidateProjectCompileCache(Project);
+        For I := 0 To SavePaths.Count - 1 Do
+        Begin
+            Path := SavePaths[I];
+            { Check identity again immediately before the exact save. }
+            Ok := False;
+            Why := '';
+            Try
+                ServerDoc := Client.GetDocumentByPath(Path);
+                If ServerDoc = Nil Then Why := 'Target document closed after preflight'
+                Else If CanonicalFullPath(ServerDoc.FileName) <> Path Then Why := 'Target identity changed after preflight'
+                Else If Not ProjectListsDocument(Project, Path) Then Why := 'Target left project after preflight'
+                Else If SaveHeldBack(Path) Then Why := 'Saving was disabled after preflight'
+                Else
+                Begin
+                    If Attempted <> '' Then Attempted := Attempted + ',';
+                    Attempted := Attempted + '"' + EscapeJsonString(Path) + '"';
+                    Reply := App_SaveDocument('{"file_path":"' + EscapeJsonString(Path) + '"}', RequestId);
+                    Ok := (ExtractJsonValue(Reply, 'success') = 'true') And
+                        (JsonValueAnywhere(Reply, 'saved') = 'true');
+                    If Not Ok Then Why := JsonValueAnywhere(Reply, 'reason');
+                    If Ok Then
+                        If ServerDoc.Modified Then
+                        Begin
+                            Ok := False;
+                            Why := 'File was written but the editor still reports unsaved changes';
+                        End;
+                End;
+            Except
+                Ok := False;
+                Why := 'Exact save or its editor-state readback raised; persistence is unconfirmed';
+            End;
+            If Not Ok Then
+            Begin
+                If Why = '' Then Why := 'Exact save did not confirm persistence; inspect the editor and retry explicitly';
+                CompileScopeItem(Failed, Path, Why);
+                For J := I + 1 To SavePaths.Count - 1 Do
+                    CompileScopeItem(Skipped, SavePaths[J], 'not_attempted_after_failure');
+                Break;
+            End;
+            If Saved <> '' Then Saved := Saved + ',';
+            Saved := Saved + '"' + EscapeJsonString(Path) + '"';
+        End;
+        If Failed <> '' Then
+        Begin
+            CompileSaveReport := CompileScopeReport('save_failed', ProjectPath, Attempted, Saved, Skipped, Failed);
+            Result := BuildErrorResponseDetailed(RequestId, 'COMPILE_SAVE_FAILED',
+                'Compile was not run: one or more exact saves were not confirmed. Earlier successful saves are listed.', CompileSaveReport);
+            Exit;
+        End;
+        Try
+            SmartCompile(Project);
+        Except
+            InvalidateProjectCompileCache(Project);
+            CompileScopeItem(Failed, ProjectPath, 'Native compile raised; saved target files are not rolled back');
+            CompileSaveReport := CompileScopeReport('compile_failed', ProjectPath, Attempted, Saved, Skipped, Failed);
+            Result := BuildErrorResponseDetailed(RequestId, 'COMPILE_FAILED',
+                'Native compile did not complete; inspect Altium Messages', CompileSaveReport);
+            Exit;
+        End;
+        CompileSaveReport := CompileScopeReport('compiled', ProjectPath, Attempted, Saved, Skipped, Failed);
+    Finally
+        SavePaths.Free;
+        Members.Free;
+    End;
+End;
+
+Function ForceRecompileIfRequested(Project : IProject; Params, RequestId : String) : String;
+Var Flag : String;
+Begin
+    Result := '';
     Flag := LowerCase(ExtractJsonValue(Params, 'force_recompile'));
     If (Flag = 'true') Or (Flag = '1') Then
-    Begin
-        { Flush editor-side edits first, DM_Compile reads from the          }
-        { on-disk project structure in some code paths, and users hit this  }
-        { tool precisely when the in-editor state has diverged from the     }
-        { cached netlist.                                                   }
-        Try SaveAllDirty(0); Except End;
-        LastCompileTick := 0;
-        SmartCompile(Project);
-    End;
+        Result := RecompileScopedProject(Project, Params, RequestId);
 End;
 
 {..............................................................................}
@@ -1443,10 +1682,11 @@ Begin
     End;
 
     // Honor force_recompile BEFORE SmartCompile so the cache is fresh.
-    ForceRecompileIfRequested(Project, Params);
+    Result := ForceRecompileIfRequested(Project, Params, RequestId);
+    If Result <> '' Then Exit;
 
     // Compile to resolve net connectivity
-    SmartCompile(Project);
+    If CompileSaveReport = '' Then SmartCompile(Project);
 
     Data := '[';
     First := True;
@@ -1707,8 +1947,9 @@ Begin
     { Compile is only needed for Pin.DM_FlattenedNetName. force_recompile   }
     { stays honoured even when nets are skipped, callers using it have an  }
     { explicit reason to refresh the cache.                                 }
-    ForceRecompileIfRequested(Project, Params);
-    If WithPinNets Then SmartCompile(Project);
+    Result := ForceRecompileIfRequested(Project, Params, RequestId);
+    If Result <> '' Then Exit;
+    If WithPinNets And (CompileSaveReport = '') Then SmartCompile(Project);
     Found := False;
 
     { Physical-doc enumeration relies on the post-compile state. When we   }
@@ -1893,8 +2134,9 @@ Begin
             Exit;
         End;
 
-        ForceRecompileIfRequested(Project, Params);
-        If WithPinNets Then SmartCompile(Project);
+        Result := ForceRecompileIfRequested(Project, Params, RequestId);
+    If Result <> '' Then Exit;
+        If WithPinNets And (CompileSaveReport = '') Then SmartCompile(Project);
 
         { Always use GetCompiledDocs so this handler enumerates the same        }
         { doc tree the BOM does. The previous else-branch shortcut walked       }
@@ -7329,8 +7571,9 @@ Begin
     Else Project := Workspace.DM_FocusedProject;
     If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
 
-    ForceRecompileIfRequested(Project, Params);
-    SmartCompile(Project);
+    Result := ForceRecompileIfRequested(Project, Params, RequestId);
+    If Result <> '' Then Exit;
+    If CompileSaveReport = '' Then SmartCompile(Project);
 
     Wanted := TStringList.Create;
     Matched := TStringList.Create;
@@ -7421,8 +7664,9 @@ Begin
             Exit;
         End;
 
-        ForceRecompileIfRequested(Project, Params);
-        SmartCompile(Project);
+        Result := ForceRecompileIfRequested(Project, Params, RequestId);
+    If Result <> '' Then Exit;
+        If CompileSaveReport = '' Then SmartCompile(Project);
 
         Data := ConnectivityEntries(Project, Wanted, MatchedDesigs);
 
@@ -8591,7 +8835,8 @@ Function Proj_ForceRecompile(Params : String; RequestId : String) : String;
 Var
     Workspace : IWorkspace;
     Project : IProject;
-    PrevTick, NewTick : Cardinal;
+    ProjectPath : String;
+    PrevTick : Cardinal;
 Begin
     Workspace := GetWorkspace;
     If Workspace = Nil Then
@@ -8599,24 +8844,25 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
         Exit;
     End;
-    Project := Workspace.DM_FocusedProject;
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
     If Project = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No focused project');
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+            'No unique loaded target project; provide its absolute project_path');
         Exit;
     End;
-
-    PrevTick := LastCompileTick;
-    Try SaveAllDirty(0); Except End;
-    LastCompileTick := 0;
-    SmartCompile(Project);
-    NewTick := LastCompileTick;
-
+    PrevTick := 0;
+    If (Project = LastCompiledProject) And
+       (CanonicalFullPath(Project.DM_ProjectFullPath) = LastCompiledPath) Then
+        PrevTick := LastCompileTick;
+    Result := RecompileScopedProject(Project, Params, RequestId);
+    If Result <> '' Then Exit;
     Result := BuildSuccessResponse(RequestId,
-        '{"recompiled":true,'
-        + '"prev_compile_tick":' + IntToStr(PrevTick) + ','
-        + '"new_compile_tick":' + IntToStr(NewTick) + ','
-        + '"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"}');
+        '{"recompiled":true,"prev_compile_tick":' + IntToStr(PrevTick)
+        + ',"new_compile_tick":' + IntToStr(LastCompileTick)
+        + ',"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"}');
 End;
 
 {..............................................................................}
@@ -8632,8 +8878,8 @@ Var
     Doc : IDocument;
     ServerDoc : IServerDocument;
     I, DirtyCount, OpenCount : Integer;
-    DirtyList, FullPath : String;
-    First, NeedsCompile : Boolean;
+    DirtyList, FullPath, ProjectPath : String;
+    First, NeedsCompile, CacheMatches, CacheReusable, DirtyUnknown : Boolean;
     AgeMs, CurrentTick : Cardinal;
     Violations : Integer;
 Begin
@@ -8643,7 +8889,9 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
         Exit;
     End;
-    Project := Workspace.DM_FocusedProject;
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
     If Project = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No focused project');
@@ -8651,7 +8899,9 @@ Begin
     End;
 
     CurrentTick := GetTickCount;
-    If LastCompileTick = 0 Then
+    CacheMatches := (Project = LastCompiledProject) And (LastCompileTick > 0) And
+        (CanonicalFullPath(Project.DM_ProjectFullPath) = LastCompiledPath);
+    If Not CacheMatches Then
         AgeMs := 0
     Else If CurrentTick >= LastCompileTick Then
         AgeMs := CurrentTick - LastCompileTick
@@ -8662,6 +8912,7 @@ Begin
     OpenCount := 0;
     DirtyList := '';
     First := True;
+    DirtyUnknown := False;
 
     { Walk the focused project's logical documents (Client.GetDocumentCount   }
     { is undeclared in DelphiScript; Client.GetDocumentByPath is how we       }
@@ -8672,40 +8923,47 @@ Begin
         For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
         Begin
             Doc := Project.DM_LogicalDocuments(I);
-            If Doc = Nil Then Continue;
+            If Doc = Nil Then Begin DirtyUnknown := True; Continue; End;
             FullPath := '';
-            Try FullPath := Doc.DM_FullPath; Except FullPath := Doc.DM_FileName; End;
-            If FullPath = '' Then Continue;
+            Try FullPath := CanonicalFullPath(Doc.DM_FullPath); Except End;
+            If FullPath = '' Then Begin DirtyUnknown := True; Continue; End;
 
             ServerDoc := Nil;
-            Try ServerDoc := Client.GetDocumentByPath(FullPath); Except End;
+            Try ServerDoc := Client.GetDocumentByPath(FullPath); Except DirtyUnknown := True; End;
             If ServerDoc = Nil Then Continue;
             Inc(OpenCount);
 
             Try
-                If ServerDoc.Modified Then
+                If ServerDoc.Modified Or DocWasEdited(FullPath) Or
+                   (EdBodyOf(EdRecord, EdKey(FullPath)) <> '') Then
                 Begin
                     Inc(DirtyCount);
                     If Not First Then DirtyList := DirtyList + ',';
                     First := False;
                     DirtyList := DirtyList + '"' + EscapeJsonString(FullPath) + '"';
                 End;
-            Except End;
+            Except DirtyUnknown := True; End;
         End;
-    Except End;
+    Except DirtyUnknown := True; End;
 
     { Altium's own view: whether the project needs compiling now, and how  }
     { many violations its last compile left in the Messages panel.         }
-    NeedsCompile := False;
-    Try NeedsCompile := Project.DM_NeedsCompile; Except End;
+    NeedsCompile := ProjectNeedsCompile(Project);
     Violations := -1;
-    Try Violations := Project.DM_ExistingViolationCount; Except End;
+    { AD26 does not expose DM_ExistingViolationCount to DelphiScript. An
+      undeclared interface member pauses the debugger even inside Try/Except.
+      Keep -1 (unknown); freshness must not depend on optional ERC metadata. }
 
+    CacheReusable := CacheMatches And (AgeMs < COMPILE_CACHE_TTL_MS) And
+        (WriteSerial = CompiledAtSerial) And (Not DirtyUnknown) And
+        (Not ProjectHasDirtyDocs(Project)) And (Not NeedsCompile);
     Result := BuildSuccessResponse(RequestId,
         '{"compile_age_ms":' + IntToStr(AgeMs) + ','
         + '"needs_compile":' + BoolToJsonStr(NeedsCompile) + ','
         + '"violation_count":' + IntToStr(Violations) + ','
-        + '"compile_cached":' + BoolToJsonStr(LastCompileTick > 0) + ','
+        + '"compile_cached":' + BoolToJsonStr(CacheMatches) + ','
+        + '"cache_reusable":' + BoolToJsonStr(CacheReusable) + ','
+        + '"dirty_state_unknown":' + BoolToJsonStr(DirtyUnknown) + ','
         + '"ttl_ms":' + IntToStr(COMPILE_CACHE_TTL_MS) + ','
         + '"open_doc_count":' + IntToStr(OpenCount) + ','
         + '"dirty_doc_count":' + IntToStr(DirtyCount) + ','

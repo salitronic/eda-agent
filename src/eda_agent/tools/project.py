@@ -975,7 +975,9 @@ def register_project_tools(mcp):
                 one character (SD*), case ignored. Empty = all.
             project_path: Optional project path. If None, uses active.
             limit: Max pin records (default 500); 0 lists every pin.
-            force_recompile: Save dirty docs and recompile from scratch
+            force_recompile: Save only dirty schematic members of the target
+                project, then recompile from scratch. Unproven scope or an
+                unconfirmed save fails with per-file details; no PCB is saved.
                 (5-10 s more), for a netlist that is surely fresh, e.g.
                 after the user edited sheets. ``proj_get_compile_freshness``
                 tells whether any doc is dirty.
@@ -4222,7 +4224,8 @@ def register_project_tools(mcp):
         Args:
             designator: Component designator (e.g., "U1", "R8")
             project_path: Optional project path. If None, uses active.
-            force_recompile: SaveAll + invalidate cache + recompile
+            force_recompile: Save dirty target schematic members, invalidate
+                that project's cache and recompile; never save other documents.
                 before reading. Use when you need a guaranteed-fresh
                 netlist.
             pins: Only these pins, by number or name; ``pins_left_out``
@@ -4301,7 +4304,8 @@ def register_project_tools(mcp):
         Args:
             designators: List of component designators.
             project_path: Optional project path.
-            force_recompile: SaveAll + invalidate cache + recompile
+            force_recompile: Save dirty target schematic members, invalidate
+                that project's cache and recompile; never save other documents.
                 before reading. Use when you need a guaranteed-fresh
                 netlist.
             pins: Only these pins (number or name) of each component;
@@ -4432,25 +4436,33 @@ def register_project_tools(mcp):
         return out
 
     @mcp.tool()
-    async def proj_force_recompile() -> dict[str, Any]:
-        """Flush all dirty docs, invalidate the compile cache, and recompile.
+    async def proj_force_recompile(project_path: str = "") -> dict[str, Any]:
+        """Save dirty schematic members of one project and recompile it.
 
-        For a netlist that is surely fresh. The compile ticks before and
-        after show the recompile happened.
+        project_path is the exact absolute path of a loaded project; when
+        omitted the focused project is used. Saves are limited to its dirty
+        SchDocs. PCB, library, standalone and other-project documents are not
+        saved. Unsaved project membership/options require an explicit project
+        save first, because that native save can also write PCB members.
+        An unproven scope or unconfirmed save stops compilation with structured
+        error details. Compile-induced metadata is left in memory, not flushed.
 
         Returns:
             Dict with recompiled, prev_compile_tick, new_compile_tick,
-            project path.
+            project path and compile_save (attempted/saved/skipped/failed).
         """
         bridge = get_bridge()
         return await bridge.send_command_async(
-            "project.force_recompile", {}, timeout=120.0
+            "project.force_recompile", {"project_path": project_path} if project_path else {}, timeout=120.0
         )
 
     @mcp.tool()
-    async def proj_get_compile_freshness() -> dict[str, Any]:
+    async def proj_get_compile_freshness(project_path: str = "") -> dict[str, Any]:
         """Report the age of the cached netlist and which docs are dirty.
 
+        project_path selects an exact loaded project, defaulting to the focused
+        project. compile_cached describes only that project's last compile;
+        cache_reusable also checks TTL, writes and dirty/unknown state.
         Check this before disagreeing with the user about connectivity:
         a dirty document means the netlist does NOT reflect what the user
         is looking at.
@@ -4466,7 +4478,7 @@ def register_project_tools(mcp):
         """
         bridge = get_bridge()
         return await bridge.send_command_async(
-            "project.get_compile_freshness", {}
+            "project.get_compile_freshness", {"project_path": project_path} if project_path else {}
         )
 
     @mcp.tool()

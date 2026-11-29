@@ -239,7 +239,7 @@ def test_a_bare_name_is_never_resolved_by_first_match():
 # The record itself, compiled
 # ---------------------------------------------------------------------------
 
-_MAIN = ["EdKey", "EdPart", "EdFieldCount", "EdClean", "EdBody", "EdBodyOf",
+_MAIN = ["CanonicalFullPath", "EdKey", "EdPart", "EdFieldCount", "EdClean", "EdBody", "EdBodyOf",
          "EdWithout", "EdWith", "EdKeyAt", "EdAgeOf", "EdAgeNow", "EdStamp",
          "EdLooksFull", "EdJournalLine", "EdReplay", "EdJournalPath",
          "EdJournal", "EdMark", "EdKeyFor", "EdDropPending", "EdForget"]
