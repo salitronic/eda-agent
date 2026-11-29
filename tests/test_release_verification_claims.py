@@ -231,9 +231,13 @@ def test_every_step_that_writes_a_property_is_ranked():
 #
 # Step 87 (a new OutJob) is Python only: it has Altium save a staged copy
 # through step 84's command and writes no Altium property.
+#
+# Step 95 (a forced compile saves only its own project's sheets) picks
+# which members to hand to the existing document save; it writes no
+# Altium property of its own.
 _STEPS_WITHOUT_A_PROPERTY = {"0", "1", "8", "9", "10", "19", "21", "24",
                              "30", "58", "59", "61", "66", "67", "71", "72", "73", "74", "75",
-                             "76", "77", "80", "81", "83", "84", "85", "86", "87"}
+                             "76", "77", "80", "81", "83", "84", "85", "86", "87", "95"}
 
 
 def _step_headings() -> list[tuple[str, str]]:

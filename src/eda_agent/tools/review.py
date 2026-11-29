@@ -301,8 +301,9 @@ def register_review_tools(mcp):
             include_bom: Add "bom" (default True; best source of MPNs).
             run_drc: Run DRC too (slow, 30-90 s; default off).
             run_erc: Run ERC too (default off).
-            force_recompile: Save, drop the compile cache and recompile
-                first (~5-10 s) when the user has edited in Altium.
+            force_recompile: Save the focused project's edited sheets,
+                drop the compile cache and recompile first (~5-10 s) when
+                the user has edited in Altium.
 
         Returns:
             One key per section, plus ``_review_guidance``,

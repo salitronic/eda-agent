@@ -1,4 +1,4 @@
-# Release verification: 2026.11.28.4
+# Release verification: 2026.11.29.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -438,7 +438,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.11.28.4`, `version_match` =
+Expect `altium_script_version` = `2026.11.29.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
@@ -4592,6 +4592,34 @@ a library, each looked at in Altium:
 3. Wheel, 3 sectors, 20 mm across with an 8 mm hole: three pads, straight
    0.5 mm gaps.
 4. Meander, 6 runs of 10 mm: two pads and 11 tracks.
+
+## 95. A forced compile saves only its own project's sheets
+
+No new Altium identifier: `SaveProjectSheets` (`Main.pas`) walks the
+target project's members and hands each schematic sheet and harness file
+to the existing `SaveOneDocByDocRef` in its edited-only scope, so only a
+document the editor marks modified or a tool edited is written, and the
+Saving switch holds it back as before. `ForceRecompileIfRequested` and
+`Proj_ForceRecompile` call it instead of `SaveAllDirty`.
+`proj_force_recompile` takes an optional `project_path` and reports
+`sheets_saved`. No file is opened to decide what to save.
+
+Reproduced first on the previous script, AD 26.12.2.8, with only scratch projects
+open: unsaved edits in project A's sheet, project B's sheet and a free
+schematic, then `proj_get_nets` on A with `force_recompile`. It saved B's
+sheet, the free schematic, a free board and three documents of two other
+open projects.
+
+Verified live on 2026.11.29.1, same Altium, file times compared before and
+after each call:
+
+1. The same three edits, the same call on A: A's sheet written, B's sheet
+   and the free schematic left unsaved, nothing else among 996 watched
+   files changed.
+2. A 30-document project with device sheets and harness files, one sheet
+   and its board edited, `proj_force_recompile` with its `project_path`:
+   the sheet (and Altium's own preview of it) written, the board not,
+   `sheets_saved` 1, compiled.
 
 ## Still open, and not blocking
 

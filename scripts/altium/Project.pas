@@ -1358,8 +1358,9 @@ Begin
 End;
 
 {..............................................................................}
-{ ForceRecompileIfRequested - If Params carries force_recompile=true, flush   }
-{ dirty docs to disk, invalidate the SmartCompile cache, and run a fresh      }
+{ ForceRecompileIfRequested - If Params carries force_recompile=true, save    }
+{ the project's edited sheets (SaveProjectSheets: that project only),        }
+{ invalidate the SmartCompile cache, and run a fresh                         }
 { DM_Compile on the given project. Called by the net/connectivity handlers   }
 { below, so it must be declared BEFORE them, DelphiScript has no forward    }
 { declarations (no `Forward;` directive), functions must appear in           }
@@ -1374,11 +1375,11 @@ Begin
     Flag := LowerCase(ExtractJsonValue(Params, 'force_recompile'));
     If (Flag = 'true') Or (Flag = '1') Then
     Begin
-        { Flush editor-side edits first, DM_Compile reads from the          }
-        { on-disk project structure in some code paths, and users hit this  }
-        { tool precisely when the in-editor state has diverged from the     }
-        { cached netlist.                                                   }
-        Try SaveAllDirty(0); Except End;
+        { Save this project's edited sheets first, DM_Compile reads from    }
+        { the on-disk project structure in some code paths, and users hit   }
+        { this tool precisely when the in-editor state has diverged from    }
+        { the cached netlist. Other projects are never written here.        }
+        Try SaveProjectSheets(Project); Except End;
         LastCompileTick := 0;
         SmartCompile(Project);
     End;
@@ -8592,6 +8593,8 @@ Var
     Workspace : IWorkspace;
     Project : IProject;
     PrevTick, NewTick : Cardinal;
+    ProjectPath : String;
+    Saved : Integer;
 Begin
     Workspace := GetWorkspace;
     If Workspace = Nil Then
@@ -8599,7 +8602,19 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
         Exit;
     End;
-    Project := Workspace.DM_FocusedProject;
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    If ProjectPath <> '' Then
+    Begin
+        Project := FindProjectByPath(Workspace, ProjectPath);
+        If Project = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+                'No open project at ' + ProjectPath);
+            Exit;
+        End;
+    End
+    Else
+        Project := Workspace.DM_FocusedProject;
     If Project = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No focused project');
@@ -8607,7 +8622,11 @@ Begin
     End;
 
     PrevTick := LastCompileTick;
-    Try SaveAllDirty(0); Except End;
+    Saved := 0;
+    Try
+        SaveProjectSheets(Project);
+        Saved := SaveAttempts;
+    Except End;
     LastCompileTick := 0;
     SmartCompile(Project);
     NewTick := LastCompileTick;
@@ -8616,6 +8635,7 @@ Begin
         '{"recompiled":true,'
         + '"prev_compile_tick":' + IntToStr(PrevTick) + ','
         + '"new_compile_tick":' + IntToStr(NewTick) + ','
+        + '"sheets_saved":' + IntToStr(Saved) + ','
         + '"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"}');
 End;
 

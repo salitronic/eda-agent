@@ -975,7 +975,8 @@ def register_project_tools(mcp):
                 one character (SD*), case ignored. Empty = all.
             project_path: Optional project path. If None, uses active.
             limit: Max pin records (default 500); 0 lists every pin.
-            force_recompile: Save dirty docs and recompile from scratch
+            force_recompile: Save this project's edited sheets (nothing
+                else) and recompile from scratch
                 (5-10 s more), for a netlist that is surely fresh, e.g.
                 after the user edited sheets. ``proj_get_compile_freshness``
                 tells whether any doc is dirty.
@@ -4222,9 +4223,9 @@ def register_project_tools(mcp):
         Args:
             designator: Component designator (e.g., "U1", "R8")
             project_path: Optional project path. If None, uses active.
-            force_recompile: SaveAll + invalidate cache + recompile
-                before reading. Use when you need a guaranteed-fresh
-                netlist.
+            force_recompile: Save this project's edited sheets,
+                invalidate the cache and recompile before reading. Use
+                when you need a guaranteed-fresh netlist.
             pins: Only these pins, by number or name; ``pins_left_out``
                 counts the rest.
             connected_only: Leave out pins on no net ("" or "?").
@@ -4301,9 +4302,9 @@ def register_project_tools(mcp):
         Args:
             designators: List of component designators.
             project_path: Optional project path.
-            force_recompile: SaveAll + invalidate cache + recompile
-                before reading. Use when you need a guaranteed-fresh
-                netlist.
+            force_recompile: Save this project's edited sheets,
+                invalidate the cache and recompile before reading. Use
+                when you need a guaranteed-fresh netlist.
             pins: Only these pins (number or name) of each component;
                 ``pins_left_out`` counts the rest.
             connected_only: Leave out pins on no net ("" or "?").
@@ -4432,19 +4433,27 @@ def register_project_tools(mcp):
         return out
 
     @mcp.tool()
-    async def proj_force_recompile() -> dict[str, Any]:
-        """Flush all dirty docs, invalidate the compile cache, and recompile.
+    async def proj_force_recompile(project_path: str = "") -> dict[str, Any]:
+        """Save one project's edited sheets, drop the compile cache, recompile.
 
-        For a netlist that is surely fresh. The compile ticks before and
+        For a netlist that is surely fresh. Only that project's schematic
+        sheets and harness files that are modified or were edited are
+        saved; its board, libraries and project file, other projects and
+        free documents are not written. The compile ticks before and
         after show the recompile happened.
+
+        Args:
+            project_path: The open project (full .PrjPcb path); empty means
+                the focused project.
 
         Returns:
             Dict with recompiled, prev_compile_tick, new_compile_tick,
-            project path.
+            sheets_saved and project path.
         """
         bridge = get_bridge()
+        params = {"project_path": project_path} if project_path else {}
         return await bridge.send_command_async(
-            "project.force_recompile", {}, timeout=120.0
+            "project.force_recompile", params, timeout=120.0
         )
 
     @mcp.tool()
