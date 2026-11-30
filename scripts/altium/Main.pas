@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.11.29.1';
+    SCRIPT_VERSION = '2026.11.29.2';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -1909,6 +1909,7 @@ Var
     ServerDoc : IServerDocument;
     Path : String;
     AgeBefore, AgeAfter : Integer;
+    NowBefore : Integer;
 Begin
     If Doc = Nil Then Exit;
     Try
@@ -1965,6 +1966,8 @@ Begin
         SaveAttempts := SaveAttempts + 1;
         AgeBefore := -1;
         Try AgeBefore := FileAge(Path); Except AgeBefore := -1; End;
+        NowBefore := -1;
+        Try NowBefore := DateTimeToFileDate(Now); Except NowBefore := -1; End;
         Try ServerDoc.SetModified(True); Except { the file age below decides } End;
         Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
         { Once written, a document has nothing pending until the next edit. }
@@ -1976,7 +1979,15 @@ Begin
         Begin
             ForgetDocEdited(Path);
             EdForget(Path, 'S');
-        End;
+        End
+        Else If (AgeAfter < 0) Or (AgeBefore <> NowBefore) Then
+            { NOT WRITTEN: the file's age did not move, so the save raised  }
+            { or was declined. Altium's own error box says so on screen and }
+            { clears Modified, so the age is the only witness. The age has  }
+            { a two-second step: a file already written in the step the     }
+            { save began in would look the same saved again, so that one is }
+            { not reported.                                                 }
+            NoteWriteFailed('save:' + ExtractFileName(Path));
 End;
 
 { Write the project FILE itself. Adding or removing a document changes the  }

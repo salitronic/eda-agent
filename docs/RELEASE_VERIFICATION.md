@@ -1,4 +1,4 @@
-# Release verification: 2026.11.29.1
+# Release verification: 2026.11.29.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -438,7 +438,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.11.29.1`, `version_match` =
+Expect `altium_script_version` = `2026.11.29.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
@@ -4610,7 +4610,7 @@ schematic, then `proj_get_nets` on A with `force_recompile`. It saved B's
 sheet, the free schematic, a free board and three documents of two other
 open projects.
 
-Verified live on 2026.11.29.1, same Altium, file times compared before and
+Verified live on the script of that change, same Altium, file times compared before and
 after each call:
 
 1. The same three edits, the same call on A: A's sheet written, B's sheet
@@ -4620,6 +4620,29 @@ after each call:
    and its board edited, `proj_force_recompile` with its `project_path`:
    the sheet (and Altium's own preview of it) written, the board not,
    `sheets_saved` 1, compiled.
+
+## 96. A save that writes nothing is reported
+
+No new Altium identifier: `SaveOneDocByDocRef` (`Main.pas`) already read
+the file's age before and after `DoFileSave`; when it did not move, the
+document is now named in the reply's `writes_failed_at` (`save:<file>`)
+through the existing `NoteWriteFailed`. Altium clears `Modified` after a
+save it could not write, so the age is the only witness. A file already
+written in the two-second step the save began in is not reported, as a
+second save would leave the same age.
+
+Reproduced first on the previous script, AD 26.12.2.8: a scratch sheet
+made read-only, edited, `proj_force_recompile` with its `project_path`.
+Altium showed "Access to the path ... is denied", the file was not
+written, and the reply said `sheets_saved` 1 with no warning.
+
+Verified live on 2026.11.29.2, same Altium and sheet:
+
+1. Read-only: the file not written, the reply `writes_failed` 1 with
+   `save:ASheet.SchDoc`.
+2. Writable again, about a second later: the file written, no
+   `writes_failed`; the other project's sheet and the free schematic
+   unchanged.
 
 ## Still open, and not blocking
 
