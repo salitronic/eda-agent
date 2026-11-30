@@ -218,8 +218,9 @@ def test_the_defined_once_exemption_is_real():
 
     once = _defined_once()
     assert once, "the exemption came out empty: the derivation broke"
-    pcb = (Path(__file__).resolve().parents[1] / "src" / "eda_agent" / "tools"
-           / "pcb.py").read_text(encoding="utf-8")
+    tools = Path(__file__).resolve().parents[1] / "src" / "eda_agent" / "tools"
+    pcb = "".join((tools / name).read_text(encoding="utf-8")
+                  for name in ("pcb.py", "pcb_calc.py"))
     twice = {n for n in once if re.search(rf"async def {n}\(", pcb)}
     assert not twice, f"also defined for Altium, so they CAN drift: {twice}"
 

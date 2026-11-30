@@ -35,7 +35,7 @@ SECTION_FILES: dict[str, tuple[str, ...]] = {
     # The README section's table includes the audit_* design-lint checks,
     # so its header count covers both source files.
     "Schematic and general":  ("generic.py", "audit.py"),
-    "PCB":                    ("pcb.py",),
+    "PCB":                    ("pcb.py", "pcb_calc.py"),
     "Design agent":           ("design.py",),
     "Routing":                ("route.py",),
 }

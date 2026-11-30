@@ -2,7 +2,7 @@
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """A tool name means the same thing on every backend that registers it.
 
-``pcb_calc_*`` is defined TWICE: in tools/pcb.py for the Altium backend
+``pcb_calc_*`` is defined TWICE: in tools/pcb_calc.py for the Altium backend
 and in tools/calc.py for KiCad and EasyEDA. Both delegate to the same
 design/* functions, so the physics agrees and cannot drift. The
 wrappers do not: five of the six take different ARGUMENTS depending on
@@ -93,7 +93,7 @@ def test_the_two_current_capacity_implementations_agree_numerically():
     """The arithmetic is duplicated, so pin the NUMBERS, not the imports.
 
     calc.py delegates to design.trace_sizing.current_capacity_amps.
-    pcb.py does NOT: it computes IPC-2221 inline with its own copies of
+    pcb_calc.py does NOT: it computes IPC-2221 inline with its own copies of
     k, the 0.44 and 0.725 exponents, and the 1.378 mils-per-ounce
     thickness. Measured, they agree to 0.000% across a sweep,
     which is the same "all agreed, by luck" state the mils-to-mm factor
@@ -108,7 +108,7 @@ def test_the_two_current_capacity_implementations_agree_numerically():
     from eda_agent.design.trace_sizing import current_capacity_amps
 
     def inline(width_mils, copper_oz, delta_t, layer):
-        # Verbatim from tools/pcb.py's pcb_calc_track_current_capacity.
+        # Verbatim from tools/pcb_calc.py's pcb_calc_track_current_capacity.
         thickness_mils = copper_oz * 1.378
         k = 0.024 if layer == "internal" else 0.048
         return k * (delta_t ** 0.44) * (
