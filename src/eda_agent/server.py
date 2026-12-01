@@ -447,6 +447,61 @@ def _text_as_values(server, name: str, args):
     return args if out is None else out
 
 
+#: Beside any tool's own arguments: the document (and project) the call is
+#: about, by full path. Altium's Ensure puts it in front, inside its
+#: project, before the tool runs, or refuses and nothing runs (#428, #491).
+TARGET_KEYS = ("target_document", "target_project")
+
+
+def _take_target(name: str, arguments: dict) -> tuple[dict, Optional[dict]]:
+    """The call's arguments without ``target_document`` / ``target_project``,
+    and the target they named (None when they named none). tool_invoke's
+    may be given in its own arguments or in the tool's."""
+    from .bridge.path_spelling import backslashed
+
+    def take(args: dict) -> tuple[dict, dict]:
+        found = {}
+        for key in TARGET_KEYS:
+            value = args.get(key)
+            if value is None or value == "":
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"{key} is a full path, not {type(value).__name__}")
+            found[key] = backslashed(value.strip())
+        if not any(k in args for k in TARGET_KEYS):
+            return args, found
+        return {k: v for k, v in args.items() if k not in TARGET_KEYS}, found
+
+    if not isinstance(arguments, dict):
+        return arguments, None
+    arguments, target = take(arguments)
+    inner = arguments.get("arguments") if name == "tool_invoke" else None
+    if isinstance(inner, dict):
+        inner, also = take(inner)
+        for key, value in also.items():
+            if target.get(key, value) != value:
+                raise ValueError(f"{key} is named twice, as {target[key]} and {value}")
+            target[key] = value
+        arguments = {**arguments, "arguments": inner}
+    if target and str(ACTIVE_BACKEND).strip().lower() not in ("altium", "both"):
+        raise ValueError(", ".join(target) + " names an Altium document; "
+                         f"this server runs the {ACTIVE_BACKEND} backend")
+    return arguments, (target or None)
+
+
+async def _ensure_target(target: dict) -> None:
+    """Have Altium put the call's target in front, or raise its refusal
+    with the code, before the tool's first command."""
+    from .bridge.altium_bridge import get_bridge
+    from .bridge.exceptions import AltiumError
+    try:
+        await get_bridge().ensure_target_async(
+            target.get("target_document", ""), target.get("target_project", ""))
+    except AltiumError as exc:
+        code = getattr(exc, "code", "") or "TARGET_FAILED"
+        raise ValueError(f"{code}: {exc}") from exc
+
+
 def _lengths_in(server, name: str, arguments: dict):
     """The call's arguments as the tool takes them, and how to read its
     reply: ``(arguments, plan)``. A tool run through another (tool_invoke,
@@ -594,9 +649,12 @@ class _CompactFastMCP(FastMCP):
         # work in their own (lengths.py). Only the outermost call converts:
         # tool_invoke and the family tools call others through here.
         from . import lengths
+        target = None
         if lengths.inside():
             plan = None
         else:
+            # A document named beside the arguments is put in front first.
+            arguments, target = _take_target(name, arguments or {})
             arguments, plan = _lengths_in(self, name, arguments or {})
         # Its commands to Altium take one turn together (Main.pas
         # ScanForRequestFile), and the turn passes on when it returns.
@@ -607,6 +665,8 @@ class _CompactFastMCP(FastMCP):
         token = lengths.enter()
         try:
             with tool_call(name):
+                if target:
+                    await _ensure_target(target)
                 result = await super().call_tool(name, arguments)
         except BaseException:
             if outermost:

@@ -83,6 +83,16 @@ _PROJECT_ALTIUM = (
     "proj_get_net_items what names each net.\n"
 )
 
+#: Any tool call can name its document: the server has Altium's Ensure put
+#: it in front, inside its project, before the tool runs (#428, #491).
+_TARGET_ALTIUM = (
+    "Any call can name its document: give target_document (the file's\n"
+    "full path) and target_project beside the tool's own arguments.\n"
+    "Altium opens the project and the document inside it and puts it in\n"
+    "front before the tool runs, or refuses and the tool does not run.\n"
+    "With two open projects holding files of one name, this says which.\n"
+)
+
 _OUTJOB_ALTIUM = (
     "proj_create_outjob makes an OutJob, proj_list_outjob_containers\n"
     "lists its outputs, proj_run_outjob runs one container and\n"
@@ -91,11 +101,11 @@ _OUTJOB_ALTIUM = (
 
 _BRIEFINGS: dict[str, dict[str, str]] = {
     "altium": {
-        "board": _BOARD_ALTIUM + "\n" + _OBJ_TEXT_ALTIUM,
-        "schematic": _SCHEMATIC_ALTIUM + "\n" + _OBJ_TEXT_ALTIUM,
+        "board": _BOARD_ALTIUM + "\n" + _OBJ_TEXT_ALTIUM + "\n" + _TARGET_ALTIUM,
+        "schematic": _SCHEMATIC_ALTIUM + "\n" + _OBJ_TEXT_ALTIUM + "\n" + _TARGET_ALTIUM,
         "pcblib": _PCBLIB_ALTIUM,
         "schlib": _SCHLIB_ALTIUM,
-        "project": _PROJECT_ALTIUM,
+        "project": _PROJECT_ALTIUM + "\n" + _TARGET_ALTIUM,
         "outjob": _OUTJOB_ALTIUM,
     },
     "easyeda": {"schematic": _SCHEMATIC_EASYEDA},

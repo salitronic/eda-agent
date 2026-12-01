@@ -2236,6 +2236,35 @@ class AltiumBridge:
             "application.set_active_document", {"file_path": path})
         return await self.send_command_direct(command, params, timeout)
 
+    async def ensure_target_async(self, target_document: str = "",
+                                  target_project: str = "",
+                                  timeout: Optional[float] = None) -> dict:
+        """Put the document a tool call names in front before the tool runs (#491).
+
+        Altium's Ensure (EnsureTarget in StatusForm.pas, #428) opens the
+        project, opens the document inside it and brings it to the front,
+        or refuses with nothing run; it raises the refusal here. The
+        document in front then becomes the session's, so every command of
+        the call, and of later calls until the session moves on, is run on
+        it (SessionFocus). A project alone makes the project focused, and
+        its document in front the session's.
+        """
+        params: dict[str, Any] = {}
+        if target_document:
+            params["target_document"] = target_document
+        if target_project:
+            params["target_project"] = target_project
+        if not params:
+            return {}
+        data = await self.send_command_direct(
+            "application.get_active_document", params, timeout)
+        front = str((data or {}).get("file_path") or "") if isinstance(data, dict) else ""
+        doc = front or target_document
+        if doc and "://" not in doc:
+            self._session_doc = doc
+            self._session_doc_at = keep_session_doc(self.config.workspace_dir, doc)
+        return data if isinstance(data, dict) else {}
+
     async def _library_to_focus(self, command: str, exc: Exception) -> str:
         """The only open library of the kind a refused ``library.*``
         command needs, else empty."""
