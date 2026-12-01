@@ -6785,6 +6785,56 @@ Begin
     Result := True;
 End;
 
+{ Read-only PCB properties (such as Poured) cannot be written. Check keyed
+  batch items before earlier items mutate the board. }
+Function BatchModifyPreflight(Operations : String; RequestId : String) : String;
+Var
+    Remaining, Op, RawTyp, Sets, Rows, Row, BadProp, FailReason : String;
+    ItemIndex, FailedAt, Total : Integer;
+Begin
+    Result := '';
+    If Copy(Operations, 1, 6) <> 'scope=' Then Exit;
+    Remaining := Operations;
+    FailedAt := -1;
+    FailReason := '';
+    Total := 0;
+    While Remaining <> '' Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        RawTyp := GetBatchField(Op, 'object_type');
+        Sets := GetBatchTail(Op, 'set');
+        If (FailedAt < 0) And (ObjectTypeFromString(RawTyp) = -1)
+            And (ObjectTypeFromStringPCB(RawTyp) <> -1) Then
+        Begin
+            BadProp := ReadOnlyPCBPropertyInSet(Sets);
+            If BadProp <> '' Then
+            Begin
+                FailedAt := Total;
+                If BadProp = 'Poured' Then
+                    FailReason := 'Poured is read-only on polygons; use pcb_repour_polygons instead'
+                Else
+                    FailReason := BadProp + ' is read-only on PCB objects and cannot be modified';
+            End;
+        End;
+        Inc(Total);
+    End;
+    If FailedAt < 0 Then Exit;
+    Rows := '';
+    For ItemIndex := 0 To Total - 1 Do
+    Begin
+        If Rows <> '' Then Rows := Rows + ',';
+        If ItemIndex = FailedAt Then Row := 'failed' Else Row := 'skipped';
+        Rows := Rows + '{"index":' + IntToStr(ItemIndex) + ',"status":"' + Row
+            + '","committed":false,"matched":0,"note":"batch_preflight_failed"}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"success":false,"stage":"preflight","error":"UNSUPPORTED_PROPERTY",'
+        + '"reason":"' + EscapeJsonString(FailReason) + '",'
+        + '"partial":false,"rollback_performed":false,"operations_processed":0,'
+        + '"operations_failed":1,"operations_skipped":' + IntToStr(Total - 1)
+        + ',"total_matched":0,"results":[' + Rows + ']}');
+End;
+
 Function Gen_BatchModify(Params : String; RequestId : String) : String;
 Var
     Operations, OpStr, Remaining, OpResult, Note : String;
@@ -6801,6 +6851,9 @@ Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'operations parameter is required');
         Exit;
     End;
+
+    Result := BatchModifyPreflight(Operations, RequestId);
+    If Result <> '' Then Exit;
 
     TotalMatched := 0;
     OpCount := 0;

@@ -708,6 +708,49 @@ def template_guid(value: Any) -> Optional[str]:
     return text if _TEMPLATE_GUID.fullmatch(text) else None
 
 
+_READONLY_PCB_PROPS = frozenset({
+    "Poured", "PourIndex", "ObjectId", "Descriptor", "DetailString",
+    "DRCError", "UniqueID", "UniqueId", "IsElectricalPrim", "InComponent",
+    "Component", "InPolygon", "IsRedundant", "TopShapeName",
+    "IsTestpoint_Top", "IsTestpoint_Bottom",
+    "IsAssyTestpoint_Top", "IsAssyTestpoint_Bottom",
+    "BoundsLeft", "BoundsBottom", "BoundsRight", "BoundsTop", "Identifier",
+})
+
+_PCB_OBJECT_TYPES = frozenset({
+    "etrackobject", "track", "epadobject", "pad", "eviaobject", "via",
+    "earcobject", "arc", "efillobject", "fill", "epolyobject", "poly",
+    "polygon", "eregionobject", "region", "etextobject", "pcbtext",
+    "ecomponentobject", "component", "ecomponentbodyobject", "componentbody",
+    "edimensionobject", "dimension", "eroomobject", "room",
+})
+
+
+def _readonly_pcb_modify(object_type: str, assignments: str) -> str:
+    """Refuse known read-only PCB properties before any batch item mutates."""
+    if object_type.strip().lower() not in _PCB_OBJECT_TYPES:
+        return ""
+    for a in assignments.split("|"):
+        prop = a.partition("=")[0].strip()
+        if prop in _READONLY_PCB_PROPS:
+            if prop == "Poured":
+                return "Poured is read-only on polygons; use pcb_repour_polygons instead"
+            return f"{prop} is read-only on PCB objects and cannot be modified"
+    return ""
+
+
+def _modify_preflight_failure(operations: list, index: int, reason: str) -> dict:
+    return {"success": False, "ok": False, "error": "UNSUPPORTED_PROPERTY",
+            "reason": reason, "stage": "preflight", "partial": False,
+            "rollback_performed": False, "operations_processed": 0,
+            "operations_failed": 1, "operations_skipped": len(operations) - 1,
+            "total_matched": 0,
+            "results": [{"index": i, "status": "failed" if i == index else "skipped",
+                         "committed": False, "matched": 0,
+                         "note": reason if i == index else "batch_preflight_failed"}
+                        for i in range(len(operations))]}
+
+
 def register_generic_tools(mcp):
     """Register generic primitive tools with the MCP server."""
 
@@ -1068,6 +1111,9 @@ def register_generic_tools(mcp):
         if not object_type or not set:
             return {"ok": False, "reason":
                     "obj_modify needs object_type and set, or items"}
+        unsupported = _readonly_pcb_modify(object_type, set)
+        if unsupported:
+            return _modify_preflight_failure([{}], 0, unsupported)
         bad = filter_problem(filter)
         if bad:
             return bad_filter(bad, matched=0)
@@ -1875,6 +1921,9 @@ def register_generic_tools(mcp):
                 return {"ok": False, "reason":
                         f"operations[{i}] needs object_type and set; "
                         "nothing was sent", "operations_processed": 0}
+            unsupported = _readonly_pcb_modify(obj_type, set_str)
+            if unsupported:
+                return _modify_preflight_failure(operations, i, unsupported)
             bad = filter_problem(filt)
             if bad:
                 return bad_filter(bad, operations_processed=0)
