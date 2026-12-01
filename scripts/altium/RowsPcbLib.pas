@@ -109,6 +109,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I : Integer;
     Keep, More, Stop : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -226,12 +227,14 @@ Begin
                                             For I := 0 To Fields.Count - 1 Do
                                             Begin
                                                 F := Fields.Strings[I];
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I],
-                                                    RowsPcbLibTrackGet(Track, F, FpName, FpDesc,
-                                                    XOrg, YOrg, Units, PcbLib.Board), I, CellCache);
+                                                CellV := RowsPcbLibTrackGet(Track, F, FpName, FpDesc, XOrg, YOrg, Units, PcbLib.Board);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                                                    Line := Line + ',' + CellV
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                         End;
                                     End;
                                 End;
@@ -286,7 +289,12 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, K, I, Written, Failed, Repeats, Pass : Integer;
     Ok : Boolean;
+    Robots, Verify : Boolean;
+    Uni, MoreGuards : Boolean;
+    RowWidth : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -318,12 +326,17 @@ Begin
             Result := BuildErrorResponse(RequestId, Code, Problem);
             Exit;
         End;
+        Uni := RowsGuardNames(RS, RE, FKeys, FVals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
-            FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -337,6 +350,8 @@ Begin
         { Layers that exist: the document's own. Every other value of a  }
         { row is checked by rows.py before it is sent (rows_rules.py).    }
         LayerCache := '';
+        { no row names a layer: nothing to resolve }
+        If Pos(Chr(10) + 'layer' + Chr(13), Chr(10) + FKeys.Text) > 0 Then
         For K := 0 To Ids.Count - 1 Do
         Begin
             S := StrToInt(RS.Strings[K]);
@@ -453,6 +468,7 @@ Begin
                                             Done.Add(Addr);
                                             Ok := True;
                                             Rec := '';
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Track.I_ObjectAddress,
                                                     c_Broadcast, PCBM_BeginModify, c_NoEventData);
@@ -473,11 +489,14 @@ Begin
                                                     XOrg, YOrg, Units, LayerId) Then
                                                     Ok := False;
                                             End;
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Track.I_ObjectAddress,
                                                     c_Broadcast, PCBM_EndModify, c_NoEventData);
                                             Except End;
                                             { Read every written field back. }
+                                            If Verify Then
+                                            Begin
                                             S := StrToInt(RS.Strings[K]);
                                             E := StrToInt(RE.Strings[K]);
                                             For F := S To E - 1 Do
@@ -505,9 +524,10 @@ Begin
                                                 Rec := Rec + ',"' + Key + '":'
                                                     + RowsCell(FTypes.Strings[F], Have);
                                             End;
+                                            End;
                                             If Not Ok Then Inc(Failed);
                                             Inc(Written);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + Rec + '}');
                                         End;
                                     End;

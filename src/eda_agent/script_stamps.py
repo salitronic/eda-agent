@@ -32,7 +32,7 @@ _STAMP = re.compile(
 STAMPED_UNITS = ("Main", "Utils", "Application", "Project", "Library",
                  "PCBGeneric", "PCB", "Generic", "RowsCore", "RowsPcbLib",
                  "RowsPcbLibMore", "RowsPcb", "RowsPadVia", "RowsSchLib",
-                 "RowsSchGraph", "AnnotationMatrix", "Rows", "Audit", "StatusForm")
+                 "RowsSchGraph", "RowsCreate", "AnnotationMatrix", "Rows", "Audit", "StatusForm")
 
 
 def unit_stamp(text: str) -> str:

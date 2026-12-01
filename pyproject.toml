@@ -148,6 +148,7 @@ exclude = [
 "scripts/altium/RowsPadVia.pas" = "eda_agent/scripts/RowsPadVia.pas"
 "scripts/altium/RowsSchLib.pas" = "eda_agent/scripts/RowsSchLib.pas"
 "scripts/altium/RowsSchGraph.pas" = "eda_agent/scripts/RowsSchGraph.pas"
+"scripts/altium/RowsCreate.pas" = "eda_agent/scripts/RowsCreate.pas"
 "scripts/altium/AnnotationMatrix.pas" = "eda_agent/scripts/AnnotationMatrix.pas"
 "scripts/altium/Rows.pas" = "eda_agent/scripts/Rows.pas"
 "scripts/altium/Audit.pas" = "eda_agent/scripts/Audit.pas"

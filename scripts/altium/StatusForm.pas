@@ -1929,6 +1929,7 @@ Begin
         + ',"RowsPadVia":"' + UnitStamp_RowsPadVia(0) + '"'
         + ',"RowsSchLib":"' + UnitStamp_RowsSchLib(0) + '"'
         + ',"RowsSchGraph":"' + UnitStamp_RowsSchGraph(0) + '"'
+        + ',"RowsCreate":"' + UnitStamp_RowsCreate(0) + '"'
         + ',"AnnotationMatrix":"' + UnitStamp_AnnotationMatrix(0) + '"'
         + ',"Rows":"' + UnitStamp_Rows(0) + '"'
         + ',"Audit":"' + UnitStamp_Audit(0) + '"'

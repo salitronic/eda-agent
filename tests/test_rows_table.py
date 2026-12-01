@@ -25,7 +25,7 @@ SPEC = "id:s:r|footprint:s:r|layer:s:w|x1:l:w|width:l:w|keepout:b:r|text:s:w"
 
 _LIFTED = [
     ("RowsCore.pas", n) for n in (
-        "RowsIntStr", "RowsPointListOk", "RowsTypeWord", "RowsFieldAt", "RowsFieldType", "RowsFieldWritable",
+        "RowsIntStr", "RowsPointListOk", "RowsOutlineOk", "RowsTypeWord", "RowsFieldAt", "RowsFieldType", "RowsFieldWritable",
         "RowsSpecNames", "RowsSpecNameList", "RowsTypeProblem", "RowsSplit",
         "RowsFlatAdd", "RowsFlatValue", "RowsParseFlat",
         "RowsTableCut", "RowsDigitLines", "RowsTableTake")]

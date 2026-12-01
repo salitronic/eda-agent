@@ -591,6 +591,8 @@ GAPS: dict[str, str] = {
     "proj_annotation_matrix_get_settings": "Altium's per-sheet annotation options; not written for KiCad",
     "proj_annotation_matrix_get_state": "built on the Altium rows commands; not written for KiCad",
     "proj_annotation_matrix_set_state": "built on the Altium rows commands; not written for KiCad",
+    "rows_create": "the rows commands are Altium bridge commands; not written for KiCad",
+    "rows_delete": "the rows commands are Altium bridge commands; not written for KiCad",
     "lib_set_pin_owner_part": "moving a pin between units not written",
     "lib_set_symbol_parts": "unit count change not written",
     "lib_split_pin_functions": "not written",

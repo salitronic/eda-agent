@@ -340,12 +340,63 @@ Begin
     Result := N >= 2;
 End;
 
+{ RowsOutlineOk - an outline as type o carries it: three or more vertices }
+{ joined by ";", each x,y or x,y,sweep, every number a canonical integer.  }
+{ sweep = the turn of the edge from that vertex to the next in 1/10000     }
+{ degree: 0 or left out a straight edge, positive counter-clockwise; less  }
+{ than a full turn.                                                        }
+Function RowsOutlineOk(Text : String) : Boolean;
+Var
+    Rest, Pt, A, B, C : String;
+    I, N : Integer;
+Begin
+    Result := False;
+    Rest := Trim(Text);
+    N := 0;
+    While Rest <> '' Do
+    Begin
+        I := Pos(';', Rest);
+        If I > 0 Then
+        Begin
+            Pt := Trim(Copy(Rest, 1, I - 1));
+            Rest := Trim(Copy(Rest, I + 1, Length(Rest)));
+        End
+        Else
+        Begin
+            Pt := Trim(Rest);
+            Rest := '';
+        End;
+        I := Pos(',', Pt);
+        If I < 1 Then Exit;
+        A := Trim(Copy(Pt, 1, I - 1));
+        B := Trim(Copy(Pt, I + 1, Length(Pt)));
+        C := '';
+        I := Pos(',', B);
+        If I > 0 Then
+        Begin
+            C := Trim(Copy(B, I + 1, Length(B)));
+            B := Trim(Copy(B, 1, I - 1));
+        End;
+        If Not RowsIntStr(A) Then Exit;
+        If Not RowsIntStr(B) Then Exit;
+        If C <> '' Then
+        Begin
+            If Not RowsIntStr(C) Then Exit;
+            If Length(C) > 8 Then Exit;
+            If Abs(StrToInt(C)) >= 3600000 Then Exit;
+        End;
+        Inc(N);
+    End;
+    Result := N >= 3;
+End;
+
 { RowsTypeWord - what an integer type counts, for messages. }
 Function RowsTypeWord(T : String) : String;
 Begin
     If T = 'l' Then Result := 'a length in 1/10000 mil'
     Else If T = 'a' Then Result := 'an angle in 1/10000 degree'
     Else If T = 'v' Then Result := 'points x,y;x,y in 1/10000 mil'
+    Else If T = 'o' Then Result := 'x,y;x,y,sweep in 1/10000 mil and 1/10000 degree'
     Else Result := 'an integer';
 End;
 
@@ -364,7 +415,10 @@ Begin
         Result := Name + ' takes true or false, not "' + Value + '"'
     Else If (T = 'v') And (Not RowsPointListOk(V)) Then
         Result := Name + ' takes two or more points, x,y;x,y (' + RowsTypeWord(T)
-            + ', whole numbers), not "' + Value + '"';
+            + ', whole numbers), not "' + Value + '"'
+    Else If (T = 'o') And (Not RowsOutlineOk(V)) Then
+        Result := Name + ' takes three or more vertices, ' + RowsTypeWord(T)
+            + ' (whole numbers, a sweep under a full turn), not "' + Value + '"';
 End;
 
 { RowsValueProblem - whether Value suits the field's type: a canonical    }
@@ -510,7 +564,7 @@ End;
 { quoted, an unreadable number or boolean null.                          }
 Function RowsCell(FieldType : String; Value : String) : String;
 Begin
-    If (FieldType = 's') Or (FieldType = 'v') Then
+    If (FieldType = 's') Or (FieldType = 'v') Or (FieldType = 'o') Then
         Result := '"' + EscapeJsonString(Value) + '"'
     Else If Value = '' Then
         Result := 'null'
@@ -1255,11 +1309,65 @@ Begin
     End;
 End;
 
-{ RowsUndoOff - True when the request asks undo=false. Only the library  }
-{ pad / via writers honour it; the dispatcher refuses it elsewhere.     }
+{ RowsUndoOff - True when the request asks undo=false. The PCB library   }
+{ and board writers honour it; the dispatcher refuses it for schematic. }
 Function RowsUndoOff(Params : String) : Boolean;
 Begin
     Result := LowerCase(Trim(ExtractJsonValue(Params, 'undo'))) = 'false';
+End;
+
+{ RowsGuardNames - the container guard of a write's table read BY COLUMN.  }
+{ True when every row has the first row's fields in the first row's order }
+{ (the key list is then that row's keys repeated: ONE native replace tells) }
+{ and carries Guard ('?footprint'): Names then gets the distinct guard      }
+{ values, one read a row. False = the caller reads the guard row by row,    }
+{ by name, as before (0.17-0.33 s a thousand rows, measured 2026-11-30).    }
+{ OtherGuards = the rows carry a guard besides Guard; Width = fields a row. }
+Function RowsGuardNames(RS : TStringList; RE : TStringList; Keys : TStringList;
+    Vals : TStringList; NRows : Integer; Guard : String; Names : TStringList;
+    Var OtherGuards : Boolean; Var Width : Integer) : Boolean;
+Var
+    F, I, OG : Integer;
+    Row0, Key, V, Last, CRLF : String;
+Begin
+    Result := False;
+    OtherGuards := True;
+    Width := 0;
+    If NRows < 1 Then Exit;
+    CRLF := Chr(13) + Chr(10);
+    Width := StrToInt(RE.Strings[0]) - StrToInt(RS.Strings[0]);
+    If (Width <= 0) Or (Keys.Count <> NRows * Width) Then Exit;
+    OG := -1;
+    OtherGuards := False;
+    Row0 := '';
+    For F := 0 To Width - 1 Do
+    Begin
+        Key := Keys.Strings[F];
+        Row0 := Row0 + Key + CRLF;
+        If Key = Guard Then OG := F
+        Else If Copy(Key, 1, 1) = '?' Then OtherGuards := True;
+    End;
+    If OG < 0 Then Exit;
+    If StringReplace(Keys.Text, Row0, '', -1) <> '' Then Exit;
+    Last := Chr(1);
+    For I := 0 To NRows - 1 Do
+    Begin
+        V := Vals.Strings[I * Width + OG];
+        If V <> Last Then
+        Begin
+            Last := V;
+            If Names.IndexOf(V) < 0 Then Names.Add(V);
+        End;
+    End;
+    Result := True;
+End;
+
+{ RowsVerifyOff - True when the request asks verify=false: the writer    }
+{ then reads nothing back after writing and answers no result a row,     }
+{ only its counts. For bulk edits whose caller reads the rows afterwards. }
+Function RowsVerifyOff(Params : String) : Boolean;
+Begin
+    Result := LowerCase(Trim(ExtractJsonValue(Params, 'verify'))) = 'false';
 End;
 
 { RowsTakeRows - a write's rows into the flat table: from table_file when   }
@@ -1471,6 +1579,306 @@ Begin
         Problem := 'The board found (' + Have + ') is not the focused document ('
             + Path + '); nothing was done';
         Result := Nil;
+    End;
+End;
+
+{..............................................................................}
+{ Regions (board and footprint). An outline is the region SHAPE: one vertex   }
+{ per segment, each carrying the edge that leaves it -- a line, or a true arc }
+{ given here by its sweep (type o). A region made from a plain contour has no }
+{ shape segments: its outline is then the contour, all straight.              }
+{..............................................................................}
+
+{ The outline of a region as type o carries it, from XOrg / YOrg. A straight  }
+{ edge has no third number. Empty when it cannot be read.                     }
+Function RowsOutlineOf(Region : IPCB_Region; XOrg : Integer; YOrg : Integer) : String;
+Var
+    Seg : TPolySegment;
+    Contour : IPCB_Contour;
+    I, N, Ix, Iy, Fx, Fy : Integer;
+    Cx, Cy, Rad, A1, A2, Sweep, D1, D2, ToRad, Ex, Ey : Double;
+    S : String;
+Begin
+    Result := '';
+    N := 0;
+    Try N := Region.ShapeSegmentCount; Except N := 0; End;
+    ToRad := 3.14159265358979 / 180.0;
+    S := '';
+    Try
+        If N > 0 Then
+        Begin
+            For I := 0 To N - 1 Do
+            Begin
+                Seg := Region.ShapeSegments(I);
+                Ix := Seg.vx;
+                Iy := Seg.vy;
+                If S <> '' Then S := S + ';';
+                S := S + IntToStr(Ix - XOrg) + ',' + IntToStr(Iy - YOrg);
+                If Seg.Kind <> ePolySegmentLine Then
+                Begin
+                    Cx := Seg.cx * 1.0;
+                    Cy := Seg.cy * 1.0;
+                    Rad := Seg.Radius * 1.0;
+                    A1 := Seg.Angle1;
+                    A2 := Seg.Angle2;
+                    Sweep := A2 - A1;
+                    While Sweep <= 0 Do Sweep := Sweep + 360.0;
+                    While Sweep > 360.0 Do Sweep := Sweep - 360.0;
+                    { the vertex is the start of the arc: at Angle1 when it }
+                    { runs counter-clockwise, at Angle2 when clockwise      }
+                    Ex := Ix - (Cx + Rad * Cos(A1 * ToRad));
+                    Ey := Iy - (Cy + Rad * Sin(A1 * ToRad));
+                    D1 := Ex * Ex + Ey * Ey;
+                    Ex := Ix - (Cx + Rad * Cos(A2 * ToRad));
+                    Ey := Iy - (Cy + Rad * Sin(A2 * ToRad));
+                    D2 := Ex * Ex + Ey * Ey;
+                    If D2 < D1 Then Sweep := -Sweep;
+                    S := S + ',' + IntToStr(Round(Sweep * 10000.0));
+                End;
+            End;
+        End
+        Else
+        Begin
+            Contour := Region.MainContour;
+            N := Contour.Count;
+            Fx := 0;  Fy := 0;
+            For I := 1 To N Do
+            Begin
+                Ix := Contour.x[I];
+                Iy := Contour.y[I];
+                If I = 1 Then
+                Begin
+                    Fx := Ix;
+                    Fy := Iy;
+                End;
+                { a contour that repeats its first point at the end }
+                If (I = N) And (N > 3) And (Ix = Fx) And (Iy = Fy) Then Break;
+                If S <> '' Then S := S + ';';
+                S := S + IntToStr(Ix - XOrg) + ',' + IntToStr(Iy - YOrg);
+            End;
+        End;
+    Except
+        S := '';
+    End;
+    Result := S;
+End;
+
+{ How many edges of a region are true arcs; -1 when it cannot be read. }
+Function RowsRegionArcs(Region : IPCB_Region) : Integer;
+Var
+    Seg : TPolySegment;
+    I, N : Integer;
+Begin
+    Result := 0;
+    Try
+        N := Region.ShapeSegmentCount;
+        For I := 0 To N - 1 Do
+        Begin
+            Seg := Region.ShapeSegments(I);
+            If Seg.Kind <> ePolySegmentLine Then Inc(Result);
+        End;
+    Except
+        Result := -1;
+    End;
+End;
+
+{ Give a region the outline Text (type o, checked by RowsOutlineOk), from    }
+{ XOrg / YOrg. All straight on a region with no shape segments: the plain    }
+{ contour, as the region writers of the library and the board build one.     }
+{ Else shape segments, an arc worked out from its two vertices and its sweep }
+{ (centre left of the edge for a counter-clockwise arc; the angles from the  }
+{ exact centre, so the sweep reads back as given), then the contour from the }
+{ shape. False when an arc joins two equal vertices or Altium raised.        }
+Function RowsOutlineApply(Region : IPCB_Region; Text : String; XOrg : Integer;
+    YOrg : Integer) : Boolean;
+Var
+    Xs, Ys, Ss : TStringList;
+    Rest, Pt, A, B, C : String;
+    Seg : TPolySegment;
+    Contour : IPCB_Contour;
+    I, J, N, Have, X1, Y1, X2, Y2 : Integer;
+    AnyArc : Boolean;
+    Sw, Dx, Dy, Dist, Half, H, Cx, Cy, Rad, Ang1, Ang2, ToRad : Double;
+Begin
+    Result := False;
+    { a table file's values are not type-checked on the way in }
+    If Not RowsOutlineOk(Text) Then Exit;
+    ToRad := 3.14159265358979 / 180.0;
+    Xs := TStringList.Create;
+    Ys := TStringList.Create;
+    Ss := TStringList.Create;
+    Try
+        AnyArc := False;
+        Rest := Trim(Text);
+        While Rest <> '' Do
+        Begin
+            I := Pos(';', Rest);
+            If I > 0 Then
+            Begin
+                Pt := Trim(Copy(Rest, 1, I - 1));
+                Rest := Trim(Copy(Rest, I + 1, Length(Rest)));
+            End
+            Else
+            Begin
+                Pt := Trim(Rest);
+                Rest := '';
+            End;
+            I := Pos(',', Pt);
+            A := Trim(Copy(Pt, 1, I - 1));
+            B := Trim(Copy(Pt, I + 1, Length(Pt)));
+            C := '0';
+            I := Pos(',', B);
+            If I > 0 Then
+            Begin
+                C := Trim(Copy(B, I + 1, Length(B)));
+                B := Trim(Copy(B, 1, I - 1));
+            End;
+            If C = '' Then C := '0';
+            Xs.Add(A);
+            Ys.Add(B);
+            Ss.Add(C);
+            If C <> '0' Then AnyArc := True;
+        End;
+        N := Xs.Count;
+        If N < 3 Then Exit;
+        Try
+            Have := 0;
+            Try Have := Region.ShapeSegmentCount; Except Have := 0; End;
+            If (Not AnyArc) And (Have = 0) Then
+            Begin
+                Contour := Region.MainContour.Replicate;
+                Contour.Count := N;
+                For I := 1 To N Do
+                Begin
+                    Contour.X[I] := XOrg + StrToInt(Xs.Strings[I - 1]);
+                    Contour.Y[I] := YOrg + StrToInt(Ys.Strings[I - 1]);
+                End;
+                Region.SetOutlineContour(Contour);
+                Result := True;
+            End
+            Else
+            Begin
+                Result := True;
+                { every arc can be built, before the shape is touched }
+                For I := 1 To N Do
+                    If Ss.Strings[I - 1] <> '0' Then
+                    Begin
+                        J := I Mod N;
+                        If (Xs.Strings[I - 1] = Xs.Strings[J]) And (Ys.Strings[I - 1] = Ys.Strings[J]) Then
+                            Result := False;
+                    End;
+                If Result Then
+                Begin
+                    If Have > 0 Then Region.ShapeSegmentCount := 0;
+                    For I := 1 To N Do
+                    Begin
+                        Seg := TPolySegment;
+                        X1 := XOrg + StrToInt(Xs.Strings[I - 1]);
+                        Y1 := YOrg + StrToInt(Ys.Strings[I - 1]);
+                        Seg.vx := X1;
+                        Seg.vy := Y1;
+                        If Ss.Strings[I - 1] = '0' Then
+                            Seg.Kind := ePolySegmentLine
+                        Else
+                        Begin
+                            J := I Mod N;
+                            X2 := XOrg + StrToInt(Xs.Strings[J]);
+                            Y2 := YOrg + StrToInt(Ys.Strings[J]);
+                            Sw := StrToInt(Ss.Strings[I - 1]) / 10000.0;
+                            Dx := (X2 * 1.0) - (X1 * 1.0);
+                            Dy := (Y2 * 1.0) - (Y1 * 1.0);
+                            Dist := Sqrt(Dx * Dx + Dy * Dy);
+                            Half := Sw * ToRad / 2.0;
+                            H := Dist * Cos(Half) / (2.0 * Sin(Half));
+                            Cx := ((X1 * 1.0) + (X2 * 1.0)) / 2.0 - H * Dy / Dist;
+                            Cy := ((Y1 * 1.0) + (Y2 * 1.0)) / 2.0 + H * Dx / Dist;
+                            Rad := Dist / (2.0 * Abs(Sin(Half)));
+                            Ang1 := ArcTan2((Y1 * 1.0) - Cy, (X1 * 1.0) - Cx) / ToRad;
+                            If Ang1 < 0 Then Ang1 := Ang1 + 360.0;
+                            Ang2 := ArcTan2((Y2 * 1.0) - Cy, (X2 * 1.0) - Cx) / ToRad;
+                            If Ang2 < 0 Then Ang2 := Ang2 + 360.0;
+                            Seg.Kind := ePolySegmentArc;
+                            Seg.cx := Round(Cx);
+                            Seg.cy := Round(Cy);
+                            Seg.Radius := Round(Rad);
+                            If Sw > 0 Then
+                            Begin
+                                Seg.Angle1 := Ang1;
+                                Seg.Angle2 := Ang2;
+                            End
+                            Else
+                            Begin
+                                Seg.Angle1 := Ang2;
+                                Seg.Angle2 := Ang1;
+                            End;
+                        End;
+                        Region.ShapeSegmentCount := I;
+                        Region.ShapeSegments[I - 1] := Seg;
+                    End;
+                    Region.UpdateContourFromShape(True);
+                End;
+            End;
+        Except
+            Result := False;
+        End;
+    Finally
+        Xs.Free;
+        Ys.Free;
+        Ss.Free;
+    End;
+End;
+
+{ One own field of a region (the fields board and footprint share), from     }
+{ XOrg / YOrg; empty when it cannot be read.                                 }
+Function RowsRegionOwnGet(Region : IPCB_Region; Field : String; XOrg : Integer;
+    YOrg : Integer) : String;
+Var
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T, N : Integer;
+Begin
+    V := '';
+    Try
+        If Field = 'outline' Then V := RowsOutlineOf(Region, XOrg, YOrg)
+        Else If Field = 'name' Then V := Region.Name
+        Else If Field = 'region_kind' Then V := IntToStr(Region.Kind)
+        Else If Field = 'holes' Then V := IntToStr(Region.HoleCount)
+        Else If Field = 'arcs' Then
+        Begin
+            N := RowsRegionArcs(Region);
+            If N >= 0 Then V := IntToStr(N);
+        End
+        Else If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right') Or (Field = 'top') Then
+        Begin
+            Rect := Region.BoundingRectangle;
+            L := Rect.Left;
+            B := Rect.Bottom;
+            R := Rect.Right;
+            T := Rect.Top;
+            If Field = 'left' Then V := IntToStr(L - XOrg)
+            Else If Field = 'bottom' Then V := IntToStr(B - YOrg)
+            Else If Field = 'right' Then V := IntToStr(R - XOrg)
+            Else V := IntToStr(T - YOrg);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ Write one field of a region: layer (resolved by the caller), outline, name. }
+{ False when the write raised or the field is not one of them.                }
+Function RowsRegionSet(Region : IPCB_Region; Field : String; Value : String;
+    XOrg : Integer; YOrg : Integer; Layer : TLayer) : Boolean;
+Begin
+    Result := True;
+    Try
+        If Field = 'layer' Then Region.Layer := Layer
+        Else If Field = 'outline' Then Result := RowsOutlineApply(Region, Value, XOrg, YOrg)
+        Else If Field = 'name' Then Region.Name := Value
+        Else Result := False;
+    Except
+        Result := False;
     End;
 End;
 

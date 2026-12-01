@@ -126,6 +126,23 @@ def _text_value(field: str, v: str) -> str:
         return "rotation must be from 0 to less than 3600000 (1/10000 degree)"
     if field == "text" and not v.strip():
         return "text cannot be empty"
+    whole = canonical_int(v.strip())
+    if field == "text_kind" and (not whole or not 0 <= n <= 2):
+        return "text_kind takes 0 (stroke), 1 (TrueType) or 2 (barcode)"
+    if field == "font_id" and (not whole or not 1 <= n <= 3):
+        return "font_id takes 1 (Default), 2 (Sans Serif) or 3 (Serif)"
+    if field == "font_name" and not v.strip():
+        return "font_name cannot be empty"
+    return ""
+
+
+def _part_value(field: str, v: str) -> str:
+    n = _num(v)
+    if field == "rotation" and not 0 <= n < 3600000:
+        return "rotation must be from 0 to less than 3600000 (1/10000 degree)"
+    if field in ("name_auto", "comment_auto", "union") and (
+            not canonical_int(v.strip()) or n < 0):
+        return f"{field} is 0 or more"
     return ""
 
 
@@ -157,9 +174,21 @@ _SHAPES = "none|arrow|solid arrow|tail|solid tail|circle|square"
 
 
 def _sch_value(field: str, v: str) -> str:
-    """schlib / sch line, polyline and arc."""
+    """schlib / sch line, polyline, arc, polygon, rectangle and text."""
     n = _num(v)
     whole = canonical_int(v.strip())
+    if field == "align" and not _one_of(v, "left|center|right"):
+        return f"align takes left, center or right, not \"{v}\""
+    if field == "margin" and (not whole or n < 0):
+        return "margin is 0 or more"
+    if field in ("fill", "text_color") and (not whole or not 0 <= n <= 16777215):
+        return f"{field} takes a colour, 0 to 16777215"
+    if field == "font_id" and (not whole or n < 1):
+        return "font_id is a font of this Altium session, 1 or more (obj_get_font_id)"
+    if field == "orientation" and (not whole or not 0 <= n <= 3):
+        return f"orientation takes 0, 1, 2 or 3 (quarter turns), not \"{v}\""
+    if field == "justification" and (not whole or not 0 <= n <= 8):
+        return f"justification takes 0 to 8 (bottom left to top right), not \"{v}\""
     if field in ("width", "style", "shape_size") and (not whole or not 0 <= n <= 3):
         return f"{field} takes 0, 1, 2 or 3, not \"{v}\""
     if field == "color" and (not whole or not 0 <= n <= 16777215):
@@ -167,14 +196,16 @@ def _sch_value(field: str, v: str) -> str:
     if field in ("start_shape", "end_shape") and not _one_of(v, _SHAPES):
         return (f"{field} takes None, Arrow, Solid Arrow, Tail, Solid Tail, Circle "
                 f"or Square, not \"{v}\"")
-    if field == "radius" and n <= 0:
-        return "radius must be more than 0"
+    if field in ("radius", "radius_y") and n <= 0:
+        return f"{field} must be more than 0"
+    if field in ("corner_x", "corner_y") and n < 0:
+        return f"{field} is 0 or more"
     if field in ("start_angle", "end_angle") and not 0 <= n <= 3600000:
         return f"{field} must be from 0 to 3600000 (1/10000 degree)"
     return ""
 
 
-def _part_value(field: str, v: str) -> str:
+def _project_part_value(field: str, v: str) -> str:
     """project part (AnnotationMatrix): a designator is never empty (a reset
     is the prefix and a question mark), a part id counts from 1."""
     if field == "designator" and not v.strip():
@@ -184,21 +215,40 @@ def _part_value(field: str, v: str) -> str:
     return ""
 
 
+def _region_value(field: str, v: str) -> str:
+    """A region: every arc of its outline joins two different vertices."""
+    if field != "outline":
+        return ""
+    pts = [p.split(",") for p in v.split(";")]
+    for i, p in enumerate(pts):
+        nxt = pts[(i + 1) % len(pts)]
+        if len(p) > 2 and p[2].strip() not in ("", "0") and p[:2] == nxt[:2]:
+            return f"outline: vertex {i + 1} has an arc to a vertex at the same place"
+    return ""
+
+
 def _value_check(doc: str, kind: str):
-    if doc in ("schlib", "sch") and kind in ("line", "polyline", "arc"):
+    if doc in ("schlib", "sch") and kind in ("line", "polyline", "arc", "polygon",
+                                             "rectangle", "text", "frame",
+                                             "round_rectangle", "ellipse",
+                                             "elliptical_arc"):
         return _sch_value
     if doc == "project" and kind == "part":
-        return _part_value
+        return _project_part_value
     if kind in ("via", "pad"):
         return lambda f, v: _pad_via_value(kind == "via", f, v)
     if kind == "track":
         return _track_value
     if kind == "arc":
         return _arc_value
+    if kind == "part":
+        return _part_value
     if kind == "text":
         return _text_value
     if kind == "pin":
         return _pin_value
+    if kind == "region":
+        return _region_value
     return lambda f, v: ""
 
 
@@ -252,6 +302,12 @@ def _type_problem(t: str, name: str, v: str) -> str:
                 f'not "{v}"')
     if t == "b" and v.strip().lower() not in ("true", "false"):
         return f'{name} takes true or false, not "{v}"'
+    if t == "o":
+        pts = [p.split(",") for p in v.split(";")]
+        if len(pts) < 3 or any(len(p) not in (2, 3) or not all(canonical_int(c) for c in p)
+                               for p in pts):
+            return (f"{name} takes three or more vertices x,y;x,y,sweep (whole "
+                    f'numbers: 1/10000 mil, 1/10000 degree), not "{v}"')
     if t == "v":
         pts = [p.split(",") for p in v.split(";")]
         if len(pts) < 2 or any(len(p) != 2 or not all(canonical_int(c) for c in p)
