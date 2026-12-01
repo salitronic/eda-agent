@@ -689,14 +689,34 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace available');
 End;
 
+{ ADD A DOCUMENT TO A PROJECT. The project's own list is read after the   }
+{ add, and the reply says success only when it names the file. Before,   }
+{ a call with no document_path, or one Altium did not take, answered        }
+{ success and saved the project with nothing added. The path must be full  }
+{ (EnsurePathProblem, the rule of target_document): the read-back compares  }
+{ full paths, and how Altium resolves a relative one was never measured.    }
+{ A file the project already lists is not added a second time (#490).       }
 Function Proj_AddDocument(Params : String; RequestId : String) : String;
 Var
-    ProjectPath, DocumentPath : String;
+    ProjectPath, DocumentPath, Why : String;
     Workspace : IWorkspace;
     Project : IProject;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
-    DocumentPath := ExtractJsonValue(Params, 'document_path');
+    DocumentPath := Trim(ExtractJsonValue(Params, 'document_path'));
+    If DocumentPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+            'document_path is required: the full path of the file to add. Nothing was added.');
+        Exit;
+    End;
+    Why := EnsurePathProblem(DocumentPath, False);
+    If Why <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'document_path ' + DocumentPath
+            + ': ' + Why + '. Name the file by its full absolute path. Nothing was added.');
+        Exit;
+    End;
 
     Workspace := GetWorkspace;
     If Workspace <> Nil Then
@@ -708,15 +728,29 @@ Begin
 
         If Project <> Nil Then
         Begin
+            If EnsureMember(Project, DocumentPath) Then
+            Begin
+                Result := BuildSuccessResponse(RequestId, '{"success":true,"added":false,'
+                    + '"already_listed":true,"project_saved":false}');
+                Exit;
+            End;
             Project.DM_AddSourceDocument(DocumentPath);
+            If Not EnsureMember(Project, DocumentPath) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NOT_ADDED', DocumentPath
+                    + ' is not in the project''s document list after the add, so the'
+                    + ' project was not saved.');
+                Exit;
+            End;
             { Written now, or the add is gone after a reopen. save_project   }
             { false keeps it in memory only, for a document that is taken    }
             { out again before anything is saved.                            }
             If LowerCase(ExtractJsonValue(Params, 'save_project')) = 'false' Then
-                Result := BuildSuccessResponse(RequestId, '{"success":true,"project_saved":false}')
+                Result := BuildSuccessResponse(RequestId,
+                    '{"success":true,"added":true,"project_saved":false}')
             Else
-                Result := BuildSuccessResponse(RequestId, '{"success":true,"project_saved":'
-                    + BoolToJsonStr(SaveProjectFile(Project)) + '}');
+                Result := BuildSuccessResponse(RequestId, '{"success":true,"added":true,'
+                    + '"project_saved":' + BoolToJsonStr(SaveProjectFile(Project)) + '}');
         End
         Else
             Result := BuildErrorResponse(RequestId, 'PROJECT_NOT_FOUND', 'Project not found');
