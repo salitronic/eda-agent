@@ -4397,6 +4397,81 @@ def register_library_tools(mcp):
             "library.set_via_properties", _with_units(params, units))
 
     @mcp.tool()
+    async def lib_set_footprint_mask(
+        footprint_name: str = "",
+        library_path: str = "",
+        kind: str = "both",
+        layer: str = "",
+        selected: bool = False,
+        solder_mode: Optional[str] = None,
+        solder_expansion: Optional[float] = None,
+        paste_mode: Optional[str] = None,
+        paste_expansion: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Set the solder and paste mask of the fills and regions in a
+        footprint of an open PCB library (Altium's Solder / Paste Mask
+        Expansion on a fill or region).
+
+        Every matching fill or region takes the fields given. Values are
+        checked before anything is written. Modes go in before values, and
+        a value switches its mask to manual (a value only counts there), so
+        a value beside a ``none`` or ``rule`` mode for the same mask is
+        refused. Every write is read back.
+
+        Args:
+            footprint_name: The footprint; empty uses the one on screen.
+                A named one is made current.
+            library_path: Full path to the open .PcbLib; it must be the
+                focused library. Empty: the focused library.
+            kind: "fill", "region" or "both".
+            layer: Only objects on this layer (e.g. "TopLayer").
+            selected: Only the objects selected in the editor.
+            solder_mode, paste_mode: "none", "rule" or "manual".
+            solder_expansion, paste_expansion: Expansion, negative allowed.
+
+        Returns:
+            ``matched``, ``changed``, ``all_writes_ran``, ``objects``
+            [{kind, layer, x1, y1, x2, y2 (box from the footprint origin),
+            solder_mode, solder_expansion, paste_mode, paste_expansion}] as
+            read after the writes, and ``failed``: those objects with
+            ``not_written``. ``lib_get_footprint_primitives(mask=True)``
+            reads the same fields.
+        """
+        modes = {"none": "0", "rule": "1", "manual": "2"}
+        params: dict[str, Any] = {}
+        for key, value in (("solder_mode", solder_mode), ("paste_mode", paste_mode)):
+            if value is None:
+                continue
+            word = str(value).strip().lower()
+            if word not in modes:
+                return {"success": False,
+                        "error": f"{key} is none, rule or manual; nothing was changed"}
+            params[key] = modes[word]
+        for key, value in (("solder_expansion_mils", solder_expansion),
+                           ("paste_expansion_mils", paste_expansion)):
+            if value is not None:
+                params[key] = format_length(value)
+        if not params:
+            return {"success": False,
+                    "error": "give solder_mode, solder_expansion, paste_mode or "
+                             "paste_expansion; nothing was changed"}
+        kind_word = (kind or "both").strip().lower()
+        if kind_word not in ("fill", "region", "both"):
+            return {"success": False,
+                    "error": "kind is fill, region or both; nothing was changed"}
+        params["kind"] = kind_word
+        if footprint_name:
+            params["footprint_name"] = footprint_name
+        if library_path:
+            params["library_path"] = library_path
+        if layer:
+            params["layer"] = layer
+        if selected:
+            params["selected"] = "true"
+        bridge = get_bridge()
+        return await bridge.send_command_async("library.set_footprint_mask", params)
+
+    @mcp.tool()
     async def lib_count_layer_objects(library_path: str = "") -> dict[str, Any]:
         """Count what is on each layer across every footprint of a PCB library.
 
@@ -9136,6 +9211,7 @@ def register_library_tools(mcp):
         footprint_name: str,
         library_path: str = "",
         kinds: str = "",
+        mask: bool = False,
     ) -> dict[str, Any]:
         """Every non-pad primitive of one PcbLib footprint, with where it is.
 
@@ -9152,6 +9228,9 @@ def register_library_tools(mcp):
                 region, fill, text, via and body (``"via|body"``); empty
                 reads all. Each kind is its own filtered walk. A comma
                 and a plural are read as meant; any other word is refused.
+            mask: Add each fill's and region's solder_mode, paste_mode
+                (none, rule or manual), paste_enabled (the paste tick)
+                and solder / paste expansion.
 
         Every primitive carries ``selected``. Each via also carries its
         mask (top, bottom, separate, ``mask_expansion_source`` manual or
@@ -9195,6 +9274,8 @@ def register_library_tools(mcp):
                     "for all). Nothing was read: an unknown kind would have "
                     "come back as an empty list")}
             params["kinds"] = wanted
+        if mask:
+            params["mask"] = "true"
         bridge = get_bridge()
         result = await bridge.send_command_async(
             "library.get_footprint_primitives", params)

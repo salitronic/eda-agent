@@ -120,7 +120,10 @@ READONLY_VERB_PREFIXES = (
     "diff_", "compare_",
 )
 
-READONLY_VERBS_EXACT = ("ping", "format_value")
+#: layer_info reads layer facts; pick waits for the person at Altium to
+#: click a point or an object and says what it was. Both change nothing,
+#: so they run in read-only mode too.
+READONLY_VERBS_EXACT = ("ping", "layer_info", "pick", "format_value")
 
 
 def command_is_read_only(command: str) -> bool:

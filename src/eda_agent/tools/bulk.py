@@ -37,6 +37,8 @@ NO_BULK = frozenset({
     "sim_run", "sim_run_deck", "review_design", "proj_convert_to_kicad",
     "proj_import_from_kicad",
     "length_units",
+    # Each pick waits for the person at Altium to click.
+    "pcb_pick",
 })
 
 #: Tools that take their list as their own argument and run it as one

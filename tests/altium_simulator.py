@@ -1756,6 +1756,18 @@ class AltiumSimulator:
                 '{"dispatched":true,"process":"'
                 + _escape_json_string(process_name) + '"}'
             )
+        elif action == "launch_command":
+            # The same process through the command launcher (Gen_LaunchCommand):
+            # dispatched, as above, naming the view it was launched in.
+            command_name = params.get("command", "")
+            if not command_name:
+                return _build_error_response(rid, "MISSING_PARAMS",
+                                             "command parameter is required")
+            return _build_success_response(
+                rid,
+                '{"dispatched":true,"command":"'
+                + _escape_json_string(command_name) + '","view_document":""}'
+            )
         elif action == "get_font_spec":
             font_id = int(params.get("font_id", 1))
             data = ('{"font_id":' + str(font_id) +

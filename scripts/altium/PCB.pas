@@ -8625,6 +8625,203 @@ Begin
     Result := Kind = 'PCBLIB';
 End;
 
+{..............................................................................}
+{ pcb.layer_info: plain facts about the layers of the board in front, or of  }
+{ the library in front (its own board, as pcb.layer_view). Read only.        }
+{   signal_layer_count  the layer stack SignalLayerCount                     }
+{   electrical_layers   Board.ElectricalLayerIterator, in its order          }
+{   names               a comma list, each converted with String2Layer. A     }
+{                       name Altium knows no layer by reads eNoLayer and is   }
+{                       reported unknown, not refused.                        }
+{   used_layers         true: every layer Board.LayerIsUsed says holds a      }
+{                       primitive, the legacy range and every mechanical      }
+{                       layer up to 1024.                                     }
+{ Each layer: id (the layer number), token (Layer2String), layer (the name   }
+{ the other commands take), name (the user name), plane, and used.          }
+{..............................................................................}
+
+Function LiIsPlane(Lyr : TLayer) : Boolean;
+Begin
+    Result := (Lyr >= eInternalPlane1) And (Lyr <= eInternalPlane16);
+End;
+
+{ The user name of a layer, or empty. }
+Function LiUserName(LayerStack : IPCB_LayerStack_V7; Lyr : TLayer) : String;
+Var
+    Obj : IPCB_LayerObject_V7;
+Begin
+    Result := '';
+    If LayerStack = Nil Then Exit;
+    Obj := Nil;
+    Try Obj := LayerStack.LayerObject_V7[Lyr]; Except Obj := Nil; End;
+    If Obj <> Nil Then
+        Try Result := Obj.Name; Except Result := ''; End;
+End;
+
+{ Whether a primitive sits on the layer; False when Altium cannot say. }
+Function LiUsed(Board : IPCB_Board; Lyr : TLayer) : Boolean;
+Begin
+    Result := False;
+    Try Result := Board.LayerIsUsed[Lyr]; Except Result := False; End;
+End;
+
+{ The fields of one layer of the reply, without the braces. }
+Function LiLayerFields(Board : IPCB_Board; LayerStack : IPCB_LayerStack_V7;
+    Lyr : TLayer) : String;
+Var
+    Token : String;
+Begin
+    Token := '';
+    Try Token := Layer2String(Lyr); Except Token := ''; End;
+    Result := '"id":' + IntToStr(Lyr) + ','
+        + '"token":"' + EscapeJsonString(Token) + '",'
+        + '"layer":"' + EscapeJsonString(LayerDisplayName(Lyr)) + '",'
+        + '"name":"' + EscapeJsonString(LiUserName(LayerStack, Lyr)) + '",'
+        + '"plane":' + BoolToJsonStr(LiIsPlane(Lyr)) + ','
+        + '"used":' + BoolToJsonStr(LiUsed(Board, Lyr));
+End;
+
+{ One entry of the names list: what String2Layer makes of the name. matches }
+{ says whether the name is that layer token, bridge name or user name,     }
+{ spaces and case aside; false means Altium read it some other way.        }
+Function LiNameJson(Board : IPCB_Board; LayerStack : IPCB_LayerStack_V7;
+    Name : String) : String;
+Var
+    Lyr : TLayer;
+    Token, Wanted : String;
+    Matches : Boolean;
+Begin
+    Lyr := eNoLayer;
+    Try Lyr := String2Layer(Name); Except Lyr := eNoLayer; End;
+    Result := '{"asked":"' + EscapeJsonString(Name) + '",';
+    If Lyr = eNoLayer Then
+    Begin
+        Result := Result + '"id":' + IntToStr(Lyr) + ',"unknown":true}';
+        Exit;
+    End;
+    Token := '';
+    Try Token := Layer2String(Lyr); Except Token := ''; End;
+    Wanted := NormalizeLayerName(Name);
+    Matches := (Wanted = NormalizeLayerName(Token))
+        Or (Wanted = NormalizeLayerName(LayerDisplayName(Lyr)))
+        Or (Wanted = NormalizeLayerName(LiUserName(LayerStack, Lyr)));
+    Result := Result + '"unknown":false,"matches":' + BoolToJsonStr(Matches) + ','
+        + LiLayerFields(Board, LayerStack, Lyr) + '}';
+End;
+
+Function PCB_LayerInfo(Params : String; RequestId : String) : String;
+Var
+    PcbLib : IPCB_Library;
+    Board : IPCB_Board;
+    LayerStack : IPCB_LayerStack_V7;
+    Iter : IPCB_LayerObjectIterator;
+    Lyr : TLayer;
+    N, SignalCount, Count, Planes : Integer;
+    Rest, Item, Electrical, Named, UsedList, UsedTail, SignalJson, BoardFile : String;
+    More : Boolean;
+Begin
+    { A library in front: its own board, the footprint being edited, and    }
+    { never another open board, also when the library cannot be had.       }
+    PcbLib := Nil;
+    Board := Nil;
+    If LvPcbLibInFront(0) Then
+    Begin
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Board := PcbLib.Board; Except Board := Nil; End;
+    End
+    Else
+        Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB',
+            'No PCB document or PCB library is active');
+        Exit;
+    End;
+    LayerStack := Nil;
+    Try LayerStack := Board.LayerStack_V7; Except LayerStack := Nil; End;
+
+    SignalCount := -1;
+    If LayerStack <> Nil Then
+        Try SignalCount := LayerStack.SignalLayerCount; Except SignalCount := -1; End;
+    If SignalCount < 0 Then SignalJson := 'null'
+    Else SignalJson := IntToStr(SignalCount);
+
+    { The electrical layers in the order the iterator hands them out. The   }
+    { iterator is a plain interface with no Destroy: nothing to give back.  }
+    Electrical := '';
+    Count := 0;
+    Planes := 0;
+    Iter := Nil;
+    Try Iter := Board.ElectricalLayerIterator; Except Iter := Nil; End;
+    If Iter <> Nil Then
+    Begin
+        Try
+            Iter.SetBeforeFirst;
+            More := Iter.Next;
+            While More And (Count < 1024) Do
+            Begin
+                Lyr := Iter.Layer;
+                If Electrical <> '' Then Electrical := Electrical + ',';
+                Electrical := Electrical + '{' + LiLayerFields(Board, LayerStack, Lyr) + '}';
+                Inc(Count);
+                If LiIsPlane(Lyr) Then Inc(Planes);
+                More := Iter.Next;
+            End;
+        Except
+            { the layers read so far stand }
+        End;
+        Iter := Nil;
+    End;
+
+    Named := '';
+    Rest := ExtractJsonValue(Params, 'names');
+    While Rest <> '' Do
+    Begin
+        Item := LvNextItem(Rest);
+        If Item = '' Then Continue;
+        If Named <> '' Then Named := Named + ',';
+        Named := Named + LiNameJson(Board, LayerStack, Item);
+    End;
+
+    { Only the layers something sits on, so the reply stays small: the     }
+    { legacy range as pcb.layer_view lists it, then every mechanical layer  }
+    { from 17 up, enabled or not (a disabled layer can still hold objects). }
+    UsedTail := '';
+    If LowerCase(Trim(ExtractJsonValue(Params, 'used_layers'))) = 'true' Then
+    Begin
+        UsedList := '';
+        For Lyr := eTopLayer To eMultiLayer Do
+        Begin
+            If GetLayerString(Lyr) = 'Unknown' Then Continue;
+            If Not LiUsed(Board, Lyr) Then Continue;
+            If UsedList <> '' Then UsedList := UsedList + ',';
+            UsedList := UsedList + '{' + LiLayerFields(Board, LayerStack, Lyr) + '}';
+        End;
+        For N := 17 To 1024 Do
+        Begin
+            Lyr := MechLayerFromNumber(N);
+            If Lyr = eNoLayer Then Break;
+            If Not LiUsed(Board, Lyr) Then Continue;
+            If UsedList <> '' Then UsedList := UsedList + ',';
+            UsedList := UsedList + '{' + LiLayerFields(Board, LayerStack, Lyr) + '}';
+        End;
+        UsedTail := ',"used_layers":[' + UsedList + ']';
+    End;
+
+    BoardFile := '';
+    Try BoardFile := Board.FileName; Except BoardFile := ''; End;
+    Result := BuildSuccessResponse(RequestId, '{'
+        + '"board_path":"' + EscapeJsonString(BoardFile) + '",'
+        + '"library":' + BoolToJsonStr(PcbLib <> Nil) + ','
+        + '"signal_layer_count":' + SignalJson + ','
+        + '"electrical_layer_count":' + IntToStr(Count) + ','
+        + '"plane_layer_count":' + IntToStr(Planes) + ','
+        + '"electrical_layers":[' + Electrical + '],'
+        + '"names":[' + Named + ']'
+        + UsedTail + '}');
+End;
+
 Function PCB_LayerView(Params : String; RequestId : String) : String;
 Var
     PcbLib : IPCB_Library;
@@ -8796,6 +8993,356 @@ Begin
         + '"layers":[' + Items + '],'
         + '"not_applied":[' + NotApplied + '],'
         + '"unknown_layers":[' + Unknown + ']}');
+End;
+
+{..............................................................................}
+{ PCB_Pick - The person at Altium picks a point or an object in the board or  }
+{ the PCB library in front, and the reply says what was picked.               }
+{                                                                              }
+{ Params:                                                                      }
+{   action  location | object | object_at (default object)                    }
+{   prompt  the status bar text Altium shows while it waits                   }
+{   x, y    object_at only: the point, absolute board coordinates in mils     }
+{   kinds   comma list of the object kinds a pick may return: track, arc,    }
+{           via, pad, fill, region, text, polygon, component, body,           }
+{           dimension, connection, split_plane. Empty: every drawn kind but   }
+{           the last two (a plane covers the whole board and would make every }
+{           click ambiguous).                                                  }
+{                                                                              }
+{ location   Board.ChooseLocation shows the prompt and waits for a click.     }
+{            False means the user pressed Esc: cancelled true.                }
+{ object     Board.GetObjectAtCursor waits for a click on an object of the    }
+{            kinds asked. No object comes back for a click that hit none of   }
+{            them, nor for Esc: found false, the two cannot be told apart.    }
+{ object_at  Board.GetObjectAtXYAskUserIfAmbiguous gives the object at x, y;  }
+{            Altium asks the user only when several are there.                }
+{                                                                              }
+{ The first two WAIT FOR THE USER. The handler does not return, and the       }
+{ bridge answers nothing else, until the click or Esc. Nothing is changed.   }
+{                                                                              }
+{ Only the document in front will do: the person clicks in that editor, and   }
+{ a board behind another document cannot be clicked. A board comes from      }
+{ GetPCBBoardAnywhere only while a board is focused, and only when it is the  }
+{ focused document: its fallback can answer from a board that is not in      }
+{ front. With a PcbLib in front the pick acts on the library board, the       }
+{ footprint being edited.                                                    }
+{                                                                              }
+{ The layer set is the legacy AllLayers (TV6_LayerSet), the type these three  }
+{ calls take. It ends at Mechanical16, so an object on Mechanical17 and up   }
+{ may not be pickable through it.                                            }
+{                                                                              }
+{ A picked object is described through GetPCBProperty and PCBPrimitivePos,   }
+{ which ask each member only of the kinds that carry it, so no read here     }
+{ can reach a member the object lacks. BoundsLeft and BoundsBottom come back  }
+{ as the generic query prints them, so filter finds the object again.        }
+{..............................................................................}
+
+{ The kind of the focused document, read through the DM layer, which never   }
+{ loads a server: PCBServer is named only after this says PCB or PCBLIB.     }
+Function PkFocusedKind(Dummy : Integer) : String;
+Var
+    Workspace : IWorkspace;
+    Doc : IDocument;
+Begin
+    Result := '';
+    Workspace := Nil;
+    Try Workspace := GetWorkspace; Except Workspace := Nil; End;
+    If Workspace = Nil Then Exit;
+    Doc := Nil;
+    Try Doc := Workspace.DM_FocusedDocument; Except Doc := Nil; End;
+    If Doc <> Nil Then
+        Try Result := UpperCase(Doc.DM_DocumentKind); Except Result := ''; End;
+End;
+
+{ The kinds a pick may return. A design rule is not a drawn object. }
+Function PkKindAllowed(Oid : Integer) : Boolean;
+Begin
+    Result := (Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)
+        Or (Oid = ePadObject) Or (Oid = eFillObject) Or (Oid = eRegionObject)
+        Or (Oid = eTextObject) Or (Oid = ePolyObject)
+        Or (Oid = eComponentObject) Or (Oid = eComponentBodyObject)
+        Or (Oid = eDimensionObject) Or (Oid = eConnectionObject)
+        Or (Oid = eSplitPlaneObject);
+End;
+
+{ The kinds that carry a net. GetPCBProperty gives a poured region the net  }
+{ of its pour.                                                              }
+Function PkHasNet(Oid : Integer) : Boolean;
+Begin
+    Result := (Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)
+        Or (Oid = ePadObject) Or (Oid = eFillObject) Or (Oid = eRegionObject)
+        Or (Oid = ePolyObject) Or (Oid = eConnectionObject)
+        Or (Oid = eSplitPlaneObject);
+End;
+
+{ The type name obj_query and obj_modify take for a picked object. A PCB    }
+{ component goes as eComponentObject: plain component is the schematic one. }
+Function PkTypeName(Oid : Integer) : String;
+Begin
+    If Oid = eTrackObject Then Result := 'eTrackObject'
+    Else If Oid = eArcObject Then Result := 'eArcObject'
+    Else If Oid = eViaObject Then Result := 'eViaObject'
+    Else If Oid = ePadObject Then Result := 'ePadObject'
+    Else If Oid = eFillObject Then Result := 'eFillObject'
+    Else If Oid = eRegionObject Then Result := 'eRegionObject'
+    Else If Oid = eTextObject Then Result := 'eTextObject'
+    Else If Oid = ePolyObject Then Result := 'ePolyObject'
+    Else If Oid = eComponentObject Then Result := 'eComponentObject'
+    Else If Oid = eComponentBodyObject Then Result := 'eComponentBodyObject'
+    Else If Oid = eDimensionObject Then Result := 'eDimensionObject'
+    Else If Oid = eConnectionObject Then Result := 'eConnectionObject'
+    Else If Oid = eSplitPlaneObject Then Result := 'eSplitPlaneObject'
+    Else Result := '';
+End;
+
+{ One number as GetPCBProperty prints it, or null when it read nothing. }
+Function PkNumField(Name : String; Value : String) : String;
+Begin
+    If Value = '' Then Result := JsonNull(Name)
+    Else Result := JsonRaw(Name, Value);
+End;
+
+{ A point in mils: x, y as the board stores them, and from_origin, the same }
+{ point from the board origin (the editor origin in a library).            }
+Function PkPointJson(Board : IPCB_Board; X : Integer; Y : Integer) : String;
+Var
+    OX, OY : Integer;
+Begin
+    OX := 0;
+    OY := 0;
+    Try OX := Board.XOrigin; Except OX := 0; End;
+    Try OY := Board.YOrigin; Except OY := 0; End;
+    Result := JsonFloat('x', CoordToMilsF(X)) + ','
+        + JsonFloat('y', CoordToMilsF(Y)) + ','
+        + JsonRaw('from_origin', '{' + JsonFloat('x', CoordToMilsF(X - OX)) + ','
+            + JsonFloat('y', CoordToMilsF(Y - OY)) + '}') + ','
+        + JsonRaw('origin', '{' + JsonFloat('x', CoordToMilsF(OX)) + ','
+            + JsonFloat('y', CoordToMilsF(OY)) + '}');
+End;
+
+{ What a picked object is. Every read goes through GetPCBProperty or         }
+{ PCBPrimitivePos, which ask a member only of the kinds that carry it.      }
+Function PkObjectJson(Board : IPCB_Board; Prim : IPCB_Primitive) : String;
+Var
+    Oid, PX, PY : Integer;
+    Found, InComp, InPoly, InDim, Free : Boolean;
+    S, Lb, Bb, Rb, Tb, Owner, Name : String;
+Begin
+    Oid := -1;
+    Try Oid := Prim.ObjectId; Except Oid := -1; End;
+    S := JsonStr('kind', ObjectIDToObjectName(Oid)) + ','
+        + JsonStr('object_type', PkTypeName(Oid)) + ','
+        + JsonStr('layer', GetPCBProperty(Prim, 'Layer'));
+    If PkHasNet(Oid) Then
+        S := S + ',' + JsonStr('net', GetPCBProperty(Prim, 'Net'));
+    { A pad or a component its designator, a region or a pour its name. }
+    Name := GetPCBProperty(Prim, 'Name');
+    If Name <> '' Then S := S + ',' + JsonStr('name', Name);
+    If Oid = eTextObject Then
+        S := S + ',' + JsonStr('text', GetPCBProperty(Prim, 'Text'));
+
+    { A position where the kind has one: a pad, via, component or text, an   }
+    { arc centre, a fill corner, a body on 25 and later. A track has two     }
+    { ends instead.                                                          }
+    Found := False;
+    PX := PCBPrimitivePos(Prim, False, Found);
+    PY := 0;
+    If Found Then PY := PCBPrimitivePos(Prim, True, Found);
+    If Found Then S := S + ',' + PkPointJson(Board, PX, PY);
+    If Oid = eTrackObject Then
+        S := S + ',' + PkNumField('x1', GetPCBProperty(Prim, 'X1'))
+            + ',' + PkNumField('y1', GetPCBProperty(Prim, 'Y1'))
+            + ',' + PkNumField('x2', GetPCBProperty(Prim, 'X2'))
+            + ',' + PkNumField('y2', GetPCBProperty(Prim, 'Y2'));
+
+    { The box as the generic query prints it, and the filter that finds the   }
+    { object again through the spatial route.                                 }
+    Lb := GetPCBProperty(Prim, 'BoundsLeft');
+    Bb := GetPCBProperty(Prim, 'BoundsBottom');
+    Rb := GetPCBProperty(Prim, 'BoundsRight');
+    Tb := GetPCBProperty(Prim, 'BoundsTop');
+    If (Lb <> '') And (Bb <> '') And (Rb <> '') And (Tb <> '') Then
+    Begin
+        S := S + ',' + JsonRaw('bounds', '{' + JsonRaw('left', Lb) + ','
+            + JsonRaw('bottom', Bb) + ',' + JsonRaw('right', Rb) + ','
+            + JsonRaw('top', Tb) + '}');
+        S := S + ',' + JsonStr('filter', 'BoundsLeft=' + Lb + '|BoundsBottom=' + Bb);
+    End;
+
+    { Who owns it. A component is not owned and is no free primitive; the   }
+    { owner flags are read only of primitives, as every walk here reads    }
+    { them. Free is the test the geometry map uses, not IsFreePrimitive,   }
+    { which no handler here calls.                                         }
+    InComp := False;
+    InPoly := False;
+    InDim := False;
+    If Oid <> eComponentObject Then
+    Begin
+        Try InComp := Prim.InComponent; Except InComp := False; End;
+        Try InPoly := Prim.InPolygon; Except InPoly := False; End;
+        Try InDim := Prim.InDimension; Except InDim := False; End;
+    End;
+    Owner := '';
+    If InComp Then Owner := GetPCBProperty(Prim, 'Component');
+    If Owner <> '' Then S := S + ',' + JsonStr('component', Owner);
+    Free := (Oid <> eComponentObject) And (Not InComp) And (Not InPoly) And (Not InDim);
+    Result := S + ',' + JsonBool('in_component', InComp)
+        + ',' + JsonBool('in_polygon', InPoly)
+        + ',' + JsonBool('is_free_primitive', Free);
+End;
+
+Function PCB_Pick(Params : String; RequestId : String) : String;
+Var
+    PcbLib : IPCB_Library;
+    Board : IPCB_Board;
+    Prim : IPCB_Primitive;
+    ObjSet : TObjectSet;
+    Action, Kind, Prompt, Rest, Item, Bad, XStr, YStr, Head, DocPath : String;
+    Oid, X, Y : Integer;
+    Started, Picked, IsLib : Boolean;
+Begin
+    Action := LowerCase(Trim(ExtractJsonValue(Params, 'action')));
+    If Action = '' Then Action := 'object';
+    If (Action <> 'location') And (Action <> 'object') And (Action <> 'object_at') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION',
+            'action = location | object | object_at');
+        Exit;
+    End;
+
+    { The document in front, and nothing else: see the header. }
+    Kind := PkFocusedKind(0);
+    IsLib := Kind = 'PCBLIB';
+    PcbLib := Nil;
+    Board := Nil;
+    If IsLib Then
+    Begin
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Board := PcbLib.Board; Except Board := Nil; End;
+    End
+    Else If Kind = 'PCB' Then
+    Begin
+        Board := GetPCBBoardAnywhere(0);
+        If Board <> Nil Then
+        Begin
+            DocPath := '';
+            Try DocPath := Board.FileName; Except DocPath := ''; End;
+            If UpperCase(DocPath) <> UpperCase(CurrentFocusedDocPath(0)) Then Board := Nil;
+        End;
+    End;
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB',
+            'A pick needs the board or PCB library the user clicks in to be '
+            + 'the document in front; bring it forward first (pcb_focus_board '
+            + 'or app_set_active_document).');
+        Exit;
+    End;
+
+    { The kinds, checked before anything waits for the user. }
+    Rest := ExtractJsonValue(Params, 'kinds');
+    Bad := '';
+    Started := False;
+    While Rest <> '' Do
+    Begin
+        Item := LvNextItem(Rest);
+        If Item = '' Then Continue;
+        Oid := ObjectTypeFromStringPCB(Item);
+        If (Oid < 0) Or (Not PkKindAllowed(Oid)) Then
+        Begin
+            If Bad <> '' Then Bad := Bad + ', ';
+            Bad := Bad + Item;
+            Continue;
+        End;
+        If Started Then ObjSet := SetUnion(ObjSet, MkSet(Oid))
+        Else ObjSet := MkSet(Oid);
+        Started := True;
+    End;
+    If Bad <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_KINDS',
+            'Not a kind a pick returns: ' + Bad + '. Kinds: track, arc, via, '
+            + 'pad, fill, region, text, polygon, component, body, dimension, '
+            + 'connection, split_plane.');
+        Exit;
+    End;
+    If Not Started Then
+        ObjSet := MkSet(eTrackObject, eArcObject, eViaObject, ePadObject,
+            eFillObject, eRegionObject, eTextObject, ePolyObject,
+            eComponentObject, eComponentBodyObject, eDimensionObject);
+
+    { The point for object_at, checked before Altium is asked. }
+    X := 0;
+    Y := 0;
+    If Action = 'object_at' Then
+    Begin
+        XStr := Trim(ExtractJsonValue(Params, 'x'));
+        YStr := Trim(ExtractJsonValue(Params, 'y'));
+        If (Not IsFloatStr(XStr)) Or (Not IsFloatStr(YStr)) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+                'object_at needs x and y, in mils');
+            Exit;
+        End;
+        X := MilsToCoordF(StrToFloatDef(XStr, 0));
+        Y := MilsToCoordF(StrToFloatDef(YStr, 0));
+    End;
+
+    Prompt := ExtractJsonValue(Params, 'prompt');
+    If Prompt = '' Then
+    Begin
+        If Action = 'location' Then Prompt := 'Pick a location (Esc cancels)'
+        Else Prompt := 'Pick an object (Esc cancels)';
+    End;
+
+    DocPath := '';
+    Try DocPath := Board.FileName; Except DocPath := ''; End;
+    Head := JsonStr('action', Action) + ',' + JsonStr('document', DocPath) + ','
+        + JsonBool('library', IsLib);
+
+    If Action = 'location' Then
+    Begin
+        Picked := False;
+        Try
+            Picked := Board.ChooseLocation(X, Y, Prompt);
+        Except
+            Picked := False;
+        End;
+        { Asked as a plain test: a script once read this result as a number. }
+        If Picked Then
+            Result := BuildSuccessResponse(RequestId, '{' + Head
+                + ',"cancelled":false,' + PkPointJson(Board, X, Y) + '}')
+        Else
+            Result := BuildSuccessResponse(RequestId, '{' + Head
+                + ',"cancelled":true}');
+        Exit;
+    End;
+
+    Prim := Nil;
+    If Action = 'object' Then
+    Begin
+        Try
+            Prim := Board.GetObjectAtCursor(ObjSet, AllLayers, Prompt);
+        Except
+            Prim := Nil;
+        End;
+    End;
+    If Action = 'object_at' Then
+    Begin
+        Try
+            Prim := Board.GetObjectAtXYAskUserIfAmbiguous(X, Y, ObjSet, AllLayers,
+                eEditAction_Select);
+        Except
+            Prim := Nil;
+        End;
+    End;
+
+    If Prim = Nil Then
+        Result := BuildSuccessResponse(RequestId, '{' + Head + ',"found":false}')
+    Else
+        Result := BuildSuccessResponse(RequestId, '{' + Head + ',"found":true,'
+            + PkObjectJson(Board, Prim) + '}');
 End;
 
 {..............................................................................}
@@ -25358,16 +25905,143 @@ Begin
         + JsonRaw('not_applied', '[' + NotApplied + ']')));
 End;
 
+{ DRAW MODE PER OBJECT KIND, as in the View Configuration panel: full,     }
+{ draft (outlines) or hidden. The option tools take it as DrawMode.kind,   }
+{ kind one of the words below. Board.DrawMode and SystemOptions.DrawMode   }
+{ are one store (a write through either read back through both, measured   }
+{ on AD 26.12): an editor-wide preference for every open board and         }
+{ library, not saved in the document. Altium object id for the kind, -1    }
+{ for any other name.                                                      }
+Function DrawModeObjectId(Name : String) : Integer;
+Var
+    K : String;
+Begin
+    Result := -1;
+    If Copy(Name, 1, 9) <> 'DrawMode.' Then Exit;
+    K := LowerCase(Copy(Name, 10, Length(Name)));
+    If K = 'arc' Then Result := eArcObject
+    Else If K = 'fill' Then Result := eFillObject
+    Else If K = 'pad' Then Result := ePadObject
+    Else If K = 'polygon' Then Result := ePolyObject
+    Else If K = 'dimension' Then Result := eDimensionObject
+    Else If K = 'text' Then Result := eTextObject
+    Else If K = 'track' Then Result := eTrackObject
+    Else If K = 'via' Then Result := eViaObject
+    Else If K = 'coordinate' Then Result := eCoordinateObject
+    Else If K = 'region' Then Result := eRegionObject
+    Else If K = 'body' Then Result := eComponentBodyObject;
+End;
+
+{ A draw mode as Altium numbers it, from its word; -1 for any other word. }
+Function DrawModeNumber(Value : String) : Integer;
+Var
+    W : String;
+Begin
+    W := LowerCase(Trim(Value));
+    Result := -1;
+    If W = 'full' Then Result := eDrawFull
+    Else If W = 'draft' Then Result := eDrawDraft
+    Else If W = 'hidden' Then Result := eDrawHidden;
+End;
+
+{ A draw mode as JSON text: its word, the number itself when it is none   }
+{ of the three, null when it could not be read (below 0).                 }
+Function DrawModeJson(N : Integer) : String;
+Begin
+    If N < 0 Then Result := 'null'
+    Else If N = eDrawFull Then Result := '"full"'
+    Else If N = eDrawDraft Then Result := '"draft"'
+    Else If N = eDrawHidden Then Result := '"hidden"'
+    Else Result := IntToStr(N);
+End;
+
+{ Why a set list (Name=Value separated by bars) cannot be written, judged  }
+{ on its draw modes alone and before anything is written: a kind not       }
+{ offered, or a mode other than full, draft or hidden. Empty when every    }
+{ draw mode in it can be written.                                          }
+Function DrawModeSetProblem(SetStr : String) : String;
+Var
+    Rest, Item, Name, Value : String;
+    PipePos, EqPos : Integer;
+Begin
+    Result := '';
+    Rest := SetStr;
+    While Rest <> '' Do
+    Begin
+        PipePos := Pos('|', Rest);
+        If PipePos = 0 Then Begin Item := Rest; Rest := ''; End
+        Else Begin Item := Copy(Rest, 1, PipePos - 1); Rest := Copy(Rest, PipePos + 1, Length(Rest)); End;
+        EqPos := Pos('=', Item);
+        If EqPos = 0 Then Continue;
+        Name := Trim(Copy(Item, 1, EqPos - 1));
+        Value := Trim(Copy(Item, EqPos + 1, Length(Item)));
+        If Copy(Name, 1, 9) <> 'DrawMode.' Then Continue;
+        If DrawModeObjectId(Name) < 0 Then
+        Begin
+            Result := Name + ' is not offered: the kinds are arc, fill, pad, polygon, '
+                + 'dimension, text, track, via, coordinate, region and body';
+            Exit;
+        End;
+        If DrawModeNumber(Value) < 0 Then
+        Begin
+            Result := Name + ' is full, draft or hidden, not ' + Value;
+            Exit;
+        End;
+    End;
+End;
+
+{ The board an option tool reads and redraws. A PCB library in front: the  }
+{ board of that library, never another open board, also when the library  }
+{ cannot be had. Otherwise the board GetPCBBoardAnywhere resolves.         }
+Function OptionsBoard(Dummy : Integer) : IPCB_Board;
+Var
+    PcbLib : IPCB_Library;
+Begin
+    Result := Nil;
+    If LvPcbLibInFront(0) Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Result := PcbLib.Board; Except Result := Nil; End;
+    End
+    Else
+        Result := GetPCBBoardAnywhere(0);
+End;
+
+{ Redraw what is in front after a view setting changed: the whole view,   }
+{ then the library view (a PCB library in front, as PCB_LayerView does)   }
+{ or the board graphics. A draw mode needed both FullUpdate and           }
+{ GraphicallyInvalidate on a board (AD 26.12).                            }
+Procedure OptionsRedraw(Board : IPCB_Board);
+Var
+    PcbLib : IPCB_Library;
+Begin
+    If Board = Nil Then Exit;
+    Try Board.ViewManager_FullUpdate; Except End;
+    If LvPcbLibInFront(0) Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try PcbLib.RefreshView; Except End;
+    End
+    Else
+        Try Board.GraphicallyInvalidate; Except End;
+End;
+
 { BOARD EDITOR PREFERENCES (Preferences > PCB Editor), Altium's own, kept for }
 { every board. Each is read as JSON text: true / false, or a number.         }
 { 'b' a switch, 'f' a number of 0 or more, 'n' a whole number of 0 or more  }
 { (Altium's own numbering for a choice), 'm' a length in mils, 'r' read     }
 { only, 't' text, '' not one of these. Undo levels are read only: a write did not }
-{ take (measured on AD 26.11, 33 read back as 50).                         }
+{ take (measured on AD 26.11, 33 read back as 50). 'd' a draw mode of one   }
+{ object kind (DrawMode.track and the like): full, draft or hidden.        }
 Function PcbOptionKind(Name : String) : String;
 Begin
     Result := '';
-    If (Name = 'ShowPadNets') Or (Name = 'ShowPadNumbers') Or
+    If DrawModeObjectId(Name) >= 0 Then Result := 'd'
+    Else If (Name = 'ShowPadNets') Or (Name = 'ShowPadNumbers') Or
        (Name = 'ShowViaNets') Or (Name = 'ShowTestPoints') Or
        (Name = 'SingleLayerMode') Or (Name = 'DisplaySpecialStrings') Or
        (Name = 'UseNetColorForHighlight') Or (Name = 'HighlightFull') Or
@@ -25412,8 +26086,18 @@ Begin
 End;
 
 Function PcbOptionGet(Opts : IPCB_SystemOptions; Name : String) : String;
+Var
+    Id, N : Integer;
 Begin
     Result := '';
+    Id := DrawModeObjectId(Name);
+    If Id >= 0 Then
+    Begin
+        N := -1;
+        Try N := Opts.DrawMode[Id]; Except N := -1; End;
+        Result := DrawModeJson(N);
+        Exit;
+    End;
     If Name = 'ShowPadNets' Then Result := BoolToJsonStr(Opts.ShowPadNets)
     Else If Name = 'ShowPadNumbers' Then Result := BoolToJsonStr(Opts.ShowPadNumbers)
     Else If Name = 'ShowViaNets' Then Result := BoolToJsonStr(Opts.ShowViaNets)
@@ -25500,7 +26184,7 @@ Var
     Kind : String;
     B : Boolean;
     F : Double;
-    N : Integer;
+    N, Id : Integer;
 Begin
     Result := False;
     Kind := PcbOptionKind(Name);
@@ -25525,8 +26209,15 @@ Begin
         N := StrToInt(Value);
         If N < 0 Then Exit;
     End
+    Else If Kind = 'd' Then
+    Begin
+        N := DrawModeNumber(Value);
+        If N < 0 Then Exit;
+    End
     Else If Kind <> 't' Then Exit;
-    If Name = 'ShowPadNets' Then Opts.ShowPadNets := B
+    Id := DrawModeObjectId(Name);
+    If Id >= 0 Then Opts.DrawMode[Id] := N
+    Else If Name = 'ShowPadNets' Then Opts.ShowPadNets := B
     Else If Name = 'ShowPadNumbers' Then Opts.ShowPadNumbers := B
     Else If Name = 'ShowViaNets' Then Opts.ShowViaNets := B
     Else If Name = 'ShowTestPoints' Then Opts.ShowTestPoints := B
@@ -25609,26 +26300,36 @@ End;
 { PCB_EditorOptions - read, or set, board editor preferences by name.          }
 { Params: names (comma-separated, to read), set ('Name=Value|Name=Value').    }
 { Every option set is read back: one that reads otherwise is in not_applied, }
-{ a value of the wrong kind in refused, a name not offered in unknown.       }
+{ a value of the wrong kind in refused, a name not offered in unknown. A     }
+{ draw mode (DrawMode.kind) of a kind or mode not offered refuses the whole  }
+{ call before anything is written. A PCB library in front: its own board is }
+{ redrawn, never another open board.                                         }
 {..............................................................................}
 Function PCB_EditorOptions(Params : String; RequestId : String) : String;
 Var
     Opts : IPCB_SystemOptions;
     Board : IPCB_Board;
-    Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got : String;
+    Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got, Problem : String;
     CommaPos, PipePos, EqPos : Integer;
     Changed, Took : Boolean;
 Begin
     Names := ExtractJsonValue(Params, 'names');
     SetStr := ExtractJsonValue(Params, 'set');
-    { The PCB server holds these, and is loaded with the first board: on a   }
-    { fresh Altium with no board open, PCBServer.SystemOptions halted the    }
-    { script (see PCB_PolygonRepourMode).                                    }
-    If GetPCBBoardAnywhere(0) = Nil Then
+    Problem := DrawModeSetProblem(SetStr);
+    If Problem <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', Problem);
+        Exit;
+    End;
+    { The PCB server holds these, and is loaded with the first board or PCB  }
+    { library: on a fresh Altium with neither open, PCBServer.SystemOptions  }
+    { halted the script (see PCB_PolygonRepourMode).                         }
+    Board := OptionsBoard(0);
+    If Board = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PCB',
-            'Open a PCB document first: Altium loads its PCB server, which '
-            + 'holds these preferences, with the first board.');
+            'Open a PCB document or PCB library first: Altium loads its PCB '
+            + 'server, which holds these preferences, with the first one.');
         Exit;
     End;
     Opts := Nil;
@@ -25667,6 +26368,8 @@ Begin
             Took := Abs(StrToFloatDef(Got, -1) - StrToFloatDef(Value, -2)) < 0.0001
         Else If PcbOptionKind(Name) = 't' Then
             Took := Got = '"' + EscapeJsonString(Value) + '"'
+        Else If PcbOptionKind(Name) = 'd' Then
+            Took := Got = '"' + LowerCase(Value) + '"'
         Else
             Took := Got = LowerCase(Value);
         If Not Took Then
@@ -25699,11 +26402,7 @@ Begin
         If Items <> '' Then Items := Items + ',';
         Items := Items + '"' + Name + '":' + PcbOptionGet(Opts, Name);
     End;
-    If Changed Then
-    Begin
-        Board := GetPCBBoardAnywhere(0);
-        Try Board.ViewManager_FullUpdate; Except End;
-    End;
+    If Changed Then OptionsRedraw(Board);
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonRaw('options', '{' + Items + '}') + ','
         + JsonBool('changed', Changed) + ','
@@ -25712,18 +26411,54 @@ Begin
         + JsonRaw('unknown', '[' + Unknown + ']')));
 End;
 
+{ BOARD DISPLAY UNIT, the unit the status bar and the dialogs show (Ctrl+Q }
+{ in the editor). Board.DisplayUnit reads THE OTHER WAY ROUND from the    }
+{ TUnit constant names (eImperial = 0, eMetric = 1): 0 is metric on       }
+{ screen and 1 imperial. Measured on AD 26.12 against the status bar, on  }
+{ a board and on a PCB library: written 1, the status bar read mil; 0, mm }
+{ (and older scripts say the same). So the raw numbers are used here, not }
+{ the names. A unit that is neither reads as an empty name.              }
+Function DisplayUnitName(U : Integer) : String;
+Begin
+    If U = 1 Then Result := 'mil'
+    Else If U = 0 Then Result := 'mm'
+    Else Result := '';
+End;
+
+{ The raw unit to write for mil (1), mm (0) or toggle (the other one of   }
+{ Current); -1 for any other word.                                        }
+Function DisplayUnitWanted(Value : String; Current : Integer) : Integer;
+Var
+    W : String;
+Begin
+    W := LowerCase(Trim(Value));
+    Result := -1;
+    If W = 'mil' Then Result := 1
+    Else If W = 'mm' Then Result := 0
+    Else If W = 'toggle' Then
+    Begin
+        If Current = 1 Then Result := 0 Else Result := 1;
+    End;
+End;
+
 {..............................................................................}
 { PCB_BoardOptions - read, or set, settings kept in the board itself: the     }
 { template Altium names pours from (PolygonNameTemplate, Altium's number),    }
-{ read back; and whether split planes are made automatically, read only: a   }
-{ write did not take (measured on AD 26.11).                                 }
-{ Params: polygon_name_template (whole number of 0 or more; empty = keep).   }
+{ read back; whether split planes are made automatically, read only: a       }
+{ write did not take (measured on AD 26.11); and the display unit            }
+{ (DisplayUnit), read back, with its raw number. A PCB library in front: its }
+{ own board, never another open board, and the display unit only (the pour  }
+{ settings read null and a template is refused: a library has no pours).     }
+{ Params: polygon_name_template (whole number of 0 or more; empty = keep),   }
+{ display_unit (mil, mm or toggle; empty = keep). Every argument is checked  }
+{ before anything is written.                                                }
 {..............................................................................}
 Function PCB_BoardOptions(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    TemplStr, NotApplied : String;
-    Changed : Boolean;
+    TemplStr, UnitStr, NotApplied, PourJson : String;
+    Changed, IsLib : Boolean;
+    UnitNow, UnitWanted : Integer;
 Begin
     TemplStr := ExtractJsonValue(Params, 'polygon_name_template');
     If (TemplStr <> '') And (Not IsIntStr(TemplStr)) Then
@@ -25731,10 +26466,23 @@ Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'polygon_name_template is a whole number');
         Exit;
     End;
-    Board := GetPCBBoardAnywhere(0);
+    UnitStr := LowerCase(Trim(ExtractJsonValue(Params, 'display_unit')));
+    If (UnitStr <> '') And (DisplayUnitWanted(UnitStr, 1) < 0) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'display_unit is mil, mm or toggle');
+        Exit;
+    End;
+    IsLib := LvPcbLibInFront(0);
+    Board := OptionsBoard(0);
     If Board = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document or PCB library is active');
+        Exit;
+    End;
+    If IsLib And (TemplStr <> '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+            'polygon_name_template is a board setting: a PCB library has no pours');
         Exit;
     End;
     NotApplied := '';
@@ -25746,11 +26494,35 @@ Begin
         If Board.PolygonNameTemplate <> StrToInt(TemplStr) Then
             NotApplied := NotApplied + '"polygon_name_template",';
     End;
+    UnitNow := -1;
+    Try UnitNow := Board.DisplayUnit; Except UnitNow := -1; End;
+    If UnitStr <> '' Then
+    Begin
+        UnitWanted := DisplayUnitWanted(UnitStr, UnitNow);
+        Try Board.DisplayUnit := UnitWanted; Except { read back below } End;
+        Changed := True;
+        UnitNow := -1;
+        Try UnitNow := Board.DisplayUnit; Except UnitNow := -1; End;
+        If UnitNow <> UnitWanted Then
+            NotApplied := NotApplied + '"display_unit",';
+    End;
     If NotApplied <> '' Then NotApplied := Copy(NotApplied, 1, Length(NotApplied) - 1);
-    If Changed Then MarkDocDirtyByPath(Board.FileName);
+    If Changed Then
+    Begin
+        { So the status bar and the coordinates shown follow the new unit. }
+        If UnitStr <> '' Then OptionsRedraw(Board);
+        MarkDocDirtyByPath(Board.FileName);
+    End;
+    If IsLib Then
+        PourJson := JsonRaw('polygon_name_template', 'null') + ','
+            + JsonRaw('automatic_split_planes', 'null')
+    Else
+        PourJson := JsonInt('polygon_name_template', Board.PolygonNameTemplate) + ','
+            + JsonBool('automatic_split_planes', Board.AutomaticSplitPlanes);
     Result := BuildSuccessResponse(RequestId, JsonObj(
-        JsonInt('polygon_name_template', Board.PolygonNameTemplate) + ','
-        + JsonBool('automatic_split_planes', Board.AutomaticSplitPlanes) + ','
+        PourJson + ','
+        + JsonStr('display_unit', DisplayUnitName(UnitNow)) + ','
+        + JsonInt('display_unit_raw', UnitNow) + ','
         + JsonBool('changed', Changed) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']')));
 End;
@@ -34322,7 +35094,9 @@ Begin
         'get_selected_objects':    Result := PCB_GetSelectedObjects(Params, RequestId);
         'cockpit_state':           Result := PCB_CockpitState(Params, RequestId);
         'set_layer_visibility':    Result := PCB_SetLayerVisibility(Params, RequestId);
+        'pick':                    Result := PCB_Pick(Params, RequestId);
         'layer_view':              Result := PCB_LayerView(Params, RequestId);
+        'layer_info':              Result := PCB_LayerInfo(Params, RequestId);
         'view':                    Result := PCB_View(Params, RequestId);
         'repour_polygons':         Result := PCB_RepourPolygons(Params, RequestId);
         'place_via':               Result := PCB_PlaceVia(Params, RequestId);

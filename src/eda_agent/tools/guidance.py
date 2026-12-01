@@ -1578,6 +1578,43 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": "Altium's own preferences, for every board; a board must be open.",
     },
     {
+        "task": "Hide one kind of object (tracks, vias, pads, text) or draw it in draft on boards",
+        "keywords": ("hide", "hidden", "draft", "outline", "draw", "mode",
+                     "kind", "object", "objects", "tracks", "vias", "pads",
+                     "visibility", "screenshot"),
+        "when": (("draw", "mode"), ("draft", "tracks"), ("hide", "tracks"),
+                 ("hide", "vias"), ("hide", "pads"), ("object", "visibility")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_view_options"],
+        "avoid": [("pcb_set_layer_visibility", "hides whole layers, not one "
+                   "kind of object on every layer")],
+        "note": ("pcb_view_options draw_modes {kind: full, draft or hidden}, kinds "
+                 "arc, fill, pad, polygon, dimension, text, track, via, "
+                 "coordinate, region, body: the View Configuration object "
+                 "visibility. One setting for the whole editor: every open "
+                 "board and library changes and nothing is saved in the "
+                 "document. Read draw_modes first and set it back when done "
+                 "(after a screenshot or a render). A .PcbLib in front works "
+                 "too."),
+    },
+    {
+        "task": "Switch the board's display unit between mil and mm",
+        "keywords": ("display", "unit", "units", "mil", "mils", "mm", "metric",
+                     "imperial", "toggle", "status", "bar"),
+        "when": (("display", "unit"), ("toggle", "units"), ("metric", "imperial"),
+                 ("status", "bar", "unit")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_board_options"],
+        "avoid": [("length_units", "sets the unit of this session's tool "
+                   "arguments and replies, not the unit Altium shows")],
+        "note": ("pcb_board_options display_unit mil, mm or toggle (as Ctrl+Q) "
+                 "sets the unit Altium shows in its status bar and dialogs, "
+                 "saved in the board, or in the .PcbLib in front; "
+                 "display_unit_raw is Altium's number for it."),
+    },
+    {
         "task": "Change the board editor's rotation step or selection behaviour",
         "keywords": ("rotation", "step", "rotate", "locked", "protect",
                      "selection", "inspector", "duplicate", "designators",
@@ -1704,6 +1741,46 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": ("obj_modify IsPreRoute on tracks, arcs and vias; on pads "
                  "PasteMaskUsePercent with PasteMaskPercent, and the mask "
                  "modes (Altium's numbers: rule or manual)."),
+    },
+    {
+        "task": "Set the solder or paste mask expansion of a fill or region",
+        "keywords": ("fill", "fills", "region", "regions", "mask", "paste",
+                     "solder", "soldermask", "expansion", "opening", "manual",
+                     "free"),
+        "when": (("fill", "mask"), ("region", "mask"), ("fill", "paste"),
+                 ("region", "paste"), ("fill", "expansion"),
+                 ("region", "expansion")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["obj_query", "obj_modify"],
+        "avoid": [],
+        "note": ("On eFillObject and eRegionObject: SolderMaskExpansionMode "
+                 "and PasteMaskExpansionMode (0 no mask, 1 rule, 2 manual), "
+                 "SolderMaskExpansion and PasteMaskExpansion in mils, "
+                 "negative allowed. A value switches its mask to manual; in "
+                 "one set string the modes go in first, and a value beside "
+                 "another mode for its mask is refused. Every write is read "
+                 "back. IsFreePrimitive (read only, any board object) is "
+                 "Altium's own test for an object no part owns. In a PcbLib "
+                 "footprint: lib_set_footprint_mask."),
+    },
+    {
+        "task": "Set the solder or paste mask expansion of a footprint's fills or regions",
+        "keywords": ("fill", "fills", "region", "regions", "mask", "paste",
+                     "solder", "soldermask", "expansion", "opening", "footprint",
+                     "library", "pcblib"),
+        "when": (("footprint", "mask"), ("library", "mask"), ("footprint", "paste"),
+                 ("pcblib", "mask"), ("footprint", "fill"), ("footprint", "region")),
+        "document_kind": "library",
+        "backends": ("altium",),
+        "use": ["lib_set_footprint_mask", "lib_get_footprint_primitives"],
+        "avoid": [("obj_modify", "acts on a board; with a library in front it "
+                                 "reaches another open board or none")],
+        "note": ("lib_set_footprint_mask(kind, layer, selected, solder_mode / "
+                 "paste_mode none, rule or manual, solder_expansion / "
+                 "paste_expansion): modes go in first, a value makes its mask "
+                 "manual, every write is read back. "
+                 "lib_get_footprint_primitives(mask=True) reads them."),
     },
     {
         "task": "Set up a rigid-flex board: split it into regions, give each a layer stack, add bend lines",
@@ -2117,6 +2194,21 @@ _RECIPES: tuple[dict[str, Any], ...] = (
             "board's own name."),
     },
     {
+        "task": "Count the signal layers, or find which layers hold anything",
+        "keywords": ("signal", "electrical", "used", "empty", "count",
+                     "layers"),
+        "when": (("signal", "layers"), ("layer", "used"), ("empty", "layer"),
+                 ("electrical", "layers")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_layer_info"],
+        "avoid": [],
+        "note": ("pcb_layer_info gives signal_layer_count, the electrical "
+                 "layers in stack order with used for each, and with "
+                 "used_layers=True every layer anything sits on, Mechanical17 "
+                 "and up included; it also reads a PcbLib in front."),
+    },
+    {
         "task": "Change many pads of a footprint at once",
         "keywords": ("pad", "pads", "resize", "size", "mask", "paste",
                      "corner", "shape", "selected"),
@@ -2202,6 +2294,23 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "use": ["pcb_view", "obj_zoom"],
         "avoid": [],
         "note": "pcb_view action get, then set with what it gave.",
+    },
+    {
+        "task": "Let the user pick a point or an object with a click",
+        "keywords": ("pick", "click", "cursor", "clicked"),
+        "when": (("user", "click"), ("user", "pick"), ("pick", "object"),
+                 ("pick", "point"), ("pick", "location")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_pick"],
+        "avoid": [("app_ui", "clicks the interface itself; pcb_pick waits "
+                             "for the person's own click and says what it "
+                             "hit")],
+        "note": ("pcb_pick location / object wait for the click in Altium "
+                 "(Esc cancels) and hold the bridge meanwhile: say what to "
+                 "click first. object_at reads the object at a point. Its "
+                 "filter and object_type reach the object again with "
+                 "obj_query."),
     },
     {
         "task": "Measure the distance between two board objects",
