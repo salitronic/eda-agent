@@ -80,9 +80,18 @@ eCustomShape
 eDesignator
 eDifferentialPairObject
 eDimensionObject
+# TDrawMode, a kind of object drawn full, draft or hidden (PCB API
+# constants 0-2; IPCB_SystemOptions.DrawMode and IPCB_Board.DrawMode)
+eDrawDraft
+eDrawFull
+eDrawHidden
 eDrillDrawing
 eDrillGuide
 eDXP
+# TEditingAction of IPCB_Board.GetObjectAtXYAskUserIfAmbiguous (PCB API
+# reference, Constants: eEditAction_Select = 4); Altium's SelectConnectedTrack
+# and CopyAngleToComponent example scripts pass it.
+eEditAction_Select
 eElectricHiZ
 eElectricInput
 eElectricIO
@@ -351,6 +360,10 @@ rfReplaceAll
 TCoordPoint
 TDimensionReference
 AddStringParameter
+# The legacy TV6_LayerSet of every layer up to Mechanical16, the type
+# IPCB_Board.GetObjectAtCursor and GetObjectAtXYAskUserIfAmbiguous take
+# (PCB API reference); Altium's own pick scripts pass it.
+AllLayers
 AnsiLowerCase
 AnsiUpperCase
 Append
@@ -404,10 +417,16 @@ RunProcess
 SameText
 SchServer
 Screen
+# DelphiScript set union (Global functions reference: SetUnion(aset1,
+# aset2)); example scripts build an object set with it.
+SetUnion
 ShowMessage
 SignalLayers
 Sin
 Sleep
+# Layer name to layer number, Layer2String's inverse (DelphiScript global
+# functions reference; used so by Altium's own example scripts).
+String2Layer
 StringOfChar
 StringReplace
 TADOConnection

@@ -2334,6 +2334,8 @@ Begin
         Or ActionHasPrefix(Verb, 'diff_')
         Or ActionHasPrefix(Verb, 'compare_')
         Or (Verb = 'ping')
+        Or (Verb = 'layer_info')
+        Or (Verb = 'pick')
         Or (Verb = 'format_value');
 End;
 

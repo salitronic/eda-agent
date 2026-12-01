@@ -3725,6 +3725,54 @@ def register_project_tools(mcp):
         return out
 
     @mcp.tool()
+    async def proj_get_physical_designators(
+        project_path: Optional[str] = None,
+        designators: Optional[list[str]] = None,
+        pins: bool = False,
+    ) -> dict[str, Any]:
+        """List each compiled component's designators on every sheet instance.
+
+        A compile makes one physical document per sheet, and one per
+        channel of a repeated sheet. Each entry in ``documents`` gives
+        the ``instance``, ``instance_path``, ``channel_index``,
+        ``channel_prefix`` and ``sheet`` file, and its ``components``:
+        ``physical``, ``full_physical``, ``logical``, ``full_logical``,
+        ``calculated`` and ``unique_id``. A part of a repeated sheet is
+        listed once per channel; a multi-part part on each sheet holding
+        one of its parts.
+
+        Args:
+            project_path: The .PrjPcb. Default: the focused project.
+            designators: Only the components answering to one of these by
+                any of their four designators, case ignored; a document
+                with none is left out, and ``not_found`` names the ones
+                nothing answered to. Default: every component.
+            pins: Also list each component's pins on that copy: ``pin``,
+                ``name``, ``full_name`` and the ``net`` the pin joins
+                across the project. A multi-part part's pins answer a net
+                only for the part on that sheet ("?" for the rest). Large
+                on a big project: name the designators.
+
+        Returns:
+            ``project``, ``physical_documents`` (false: the project had
+            none and its sheets were read instead), ``document_count``,
+            ``component_count``, ``read_errors``, ``not_found`` and
+            ``documents``.
+        """
+        cleaned = [str(d).strip() for d in (designators or []) if str(d).strip()]
+        if any("~~" in d for d in cleaned):
+            return {"ok": False, "reason": "a designator cannot contain '~~'"}
+        params: dict[str, Any] = {}
+        if project_path:
+            params["project_path"] = project_path
+        if cleaned:
+            params["designators"] = "~~".join(cleaned)
+        if pins:
+            params["pins"] = "true"
+        return await get_bridge().send_command_async(
+            "project.get_physical_designators", params, timeout=180.0)
+
+    @mcp.tool()
     async def proj_component_models(project_path: str = "", designator: str = "",
                                     limit: int = 300) -> dict[str, Any]:
         """Show where each part's models resolve, as Altium finds them.

@@ -1022,7 +1022,7 @@ def register_generic_tools(mcp):
                 pad JumperID, SwapID_Pad, SwapID_Part, SwappedPadName and
                 OwnerPart_ID; on pads and vias PasteMaskExpansionMode and
                 SolderMaskExpansionMode (Altium's numbers: from the rule or
-                manual), PasteMaskUsePercent, PasteMaskPercent and
+                manual; fills and regions too), PasteMaskUsePercent, PasteMaskPercent and
                 PasteMaskEnabled; on any board object DetailString,
                 DRCError, UniqueID and IsElectricalPrim (reads); on any
                 schematic object DescriptionString, IdentifierString and
@@ -1949,6 +1949,7 @@ def register_generic_tools(mcp):
     async def obj_run_process(
         process_name: str,
         parameters: str = "",
+        launcher: bool = False,
     ) -> dict[str, Any]:
         """Run an Altium process command via the generic primitive layer.
 
@@ -1963,6 +1964,10 @@ def register_generic_tools(mcp):
                 (AUTOROUTER_NOT_ALLOWED) unless the user has set "Altium
                 autorouter" to Allowed on the Config tab: route with
                 pcb_route_brief and pcb_route_round.
+            launcher: True sends it through Altium's command launcher
+                instead, with the view in front as its context and the
+                parameters as one text (the reply names that view's
+                document). The same refusals apply.
 
         Returns:
             Dictionary with execution result. Success means the process
@@ -1979,13 +1984,19 @@ def register_generic_tools(mcp):
                     "reason": refusal, "process": process_name}
 
         bridge = get_bridge()
-        result = await bridge.send_command_async(
-            "generic.run_process",
-            {
-                "process": process_name,
-                "params": parameters,
-            },
-        )
+        if launcher:
+            result = await bridge.send_command_async(
+                "generic.launch_command",
+                {"command": process_name, "parameters": parameters},
+            )
+        else:
+            result = await bridge.send_command_async(
+                "generic.run_process",
+                {
+                    "process": process_name,
+                    "params": parameters,
+                },
+            )
         if isinstance(result, dict):
             out = {"success": True, **result}
         elif result:

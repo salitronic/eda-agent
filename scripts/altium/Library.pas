@@ -3175,6 +3175,346 @@ Begin
     Result := ',"keepout":' + BoolToJsonStr(IsKeep) + S;
 End;
 
+{ ---- SOLDER AND PASTE MASK ON A FILL OR A REGION ------------------------- }
+{ Altium's Properties panel gives a fill and a region a Solder Mask          }
+{ Expansion and a Paste Mask Expansion, each none, from the rule or manual   }
+{ with a value. Here they are SolderMaskExpansionMode and                    }
+{ PasteMaskExpansionMode, Altium's TMaskExpansionMode numbers as on pads and }
+{ vias (0 no mask, 1 the rule, 2 manual), and SolderMaskExpansion and        }
+{ PasteMaskExpansion in decimal mils, negative allowed. A pad or a via keeps }
+{ its own routes (PCBGetExtra, PCBGetMask): the caller asks by ObjectId      }
+{ first. Two callers: the generic layer on a board (GetPCBProperty,         }
+{ SetPCBProperty, PCBGeneric.pas) and library.set_footprint_mask on a        }
+{ footprint; here because this unit builds before PCBGeneric.pas.           }
+{                                                                            }
+{ THE MODE GOES IN BEFORE THE VALUE. A value counts only in manual mode, so  }
+{ a value written while the mode is anything else switches the mode to      }
+{ manual first, and in one set string the modes are applied before every    }
+{ other property whatever order the caller gave (ApplySetPropertiesPCB; the  }
+{ library action writes each object's modes first itself). A             }
+{ set string that asks for another mode AND a value for the same mask asks  }
+{ for two things that cannot both hold: the mode is written and the value   }
+{ refused (FillMaskValueContradicted).                                       }
+{                                                                            }
+{ THE VALUE GOES IN THROUGH ITS SetState_ METHOD, NEVER BY ASSIGNMENT. An    }
+{ old library script set the mode on a top-layer fill by assignment, which   }
+{ took, then assigned SolderMaskExpansion, and Altium stopped with an access }
+{ violation; the same assignment on a via faults too (see                    }
+{ PCB_SetViaSoldermaskRelief). The base primitive declares that property     }
+{ read only, which is most likely why. Third-party scripts write the modes   }
+{ with the SetState_ setters on regions, tracks, arcs and pads; the value    }
+{ setter had not been called from a script here before. So every write is   }
+{ in FillMaskWriteMode and FillMaskWriteValue alone and every write is read  }
+{ back: the live test of this change is what settles the route, and if it   }
+{ needs another one, only those two routines change.                         }
+
+{ True for the five names a fill or a region answers here. }
+Function FillMaskProperty(PropName : String) : Boolean;
+Begin
+    Result := (PropName = 'SolderMaskExpansionMode') Or
+        (PropName = 'PasteMaskExpansionMode') Or
+        (PropName = 'SolderMaskExpansion') Or (PropName = 'PasteMaskExpansion') Or
+        (PropName = 'PasteMaskEnabled');
+End;
+
+{ True for the objects whose mask is read and written here. }
+Function FillMaskOwner(Oid : Integer) : Boolean;
+Begin
+    Result := (Oid = eFillObject) Or (Oid = eRegionObject);
+End;
+
+{ True for the paste mask, False for the solder mask. }
+Function FillMaskIsPaste(PropName : String) : Boolean;
+Begin
+    Result := (PropName = 'PasteMaskExpansionMode') Or (PropName = 'PasteMaskExpansion') Or
+        (PropName = 'PasteMaskEnabled');
+End;
+
+{ The mode, Altium's number, or -1 on any other object. A fill through      }
+{ IPCB_Fill and a region through IPCB_Region, never one for the other, by    }
+{ the GetState_ getter third-party scripts read on regions.                  }
+Function FillMaskModeOf(Obj : IPCB_Primitive; Paste : Boolean) : Integer;
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    Result := -1;
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Result := Fill.GetState_PasteMaskExpansionMode;
+        If Not Paste Then Result := Fill.GetState_SolderMaskExpansionMode;
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Result := Rgn.GetState_PasteMaskExpansionMode;
+        If Not Paste Then Result := Rgn.GetState_SolderMaskExpansionMode;
+    End;
+End;
+
+{ The value in coordinates, 0 on any other object: the property the base    }
+{ primitive declares, read the way an object inspector script reads it on   }
+{ fills and regions.                                                         }
+Function FillMaskValueOf(Obj : IPCB_Primitive; Paste : Boolean) : TCoord;
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    Result := 0;
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Result := Fill.PasteMaskExpansion;
+        If Not Paste Then Result := Fill.SolderMaskExpansion;
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Result := Rgn.PasteMaskExpansion;
+        If Not Paste Then Result := Rgn.SolderMaskExpansion;
+    End;
+End;
+
+{ THE ONE ROUTE FOR THE MODE: the SetState_ setter, as the region builders  }
+{ in the third-party scripts call it.                                        }
+Procedure FillMaskWriteMode(Obj : IPCB_Primitive; Paste : Boolean; M : Integer);
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Fill.SetState_PasteMaskExpansionMode(M);
+        If Not Paste Then Fill.SetState_SolderMaskExpansionMode(M);
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Rgn.SetState_PasteMaskExpansionMode(M);
+        If Not Paste Then Rgn.SetState_SolderMaskExpansionMode(M);
+    End;
+End;
+
+{ THE ONE ROUTE FOR THE VALUE: the SetState_ setter, never an assignment to }
+{ the property (see the note above this section). C in coordinates.         }
+Procedure FillMaskWriteValue(Obj : IPCB_Primitive; Paste : Boolean; C : TCoord);
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Fill.SetState_PasteMaskExpansion(C);
+        If Not Paste Then Fill.SetState_SolderMaskExpansion(C);
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Rgn.SetState_PasteMaskExpansion(C);
+        If Not Paste Then Rgn.SetState_SolderMaskExpansion(C);
+    End;
+End;
+
+{ THE PASTE MASK HAS AN ON / OFF OF ITS OWN: the tick beside the value in  }
+{ Altium's Properties panel, PasteMaskEnabled. MEASURED on AD 26.12: a      }
+{ paste mask written manual with that tick off read back manual in the     }
+{ session, but the panel showed the tick off and Altium SAVED it as no     }
+{ paste mask (the saved mask record said None and a reopen read mode 0),   }
+{ while a paste on the rule and every solder mask were saved as set. So a  }
+{ manual paste write turns the tick on and reads it back; the tick is also }
+{ read and written by its own name. A fill and a region each through their }
+{ own interface, as the routines above.                                     }
+Function FillMaskPasteOn(Obj : IPCB_Primitive) : Boolean;
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    Result := False;
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        Result := Fill.GetState_PasteMaskEnabled;
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        Result := Rgn.GetState_PasteMaskEnabled;
+    End;
+End;
+
+{ Turns the paste mask tick on (IsOn) or off, through its SetState_ setter. }
+Procedure FillMaskSetPasteOn(Obj : IPCB_Primitive; IsOn : Boolean);
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        Fill.SetState_PasteMaskEnabled(IsOn);
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        Rgn.SetState_PasteMaskEnabled(IsOn);
+    End;
+End;
+
+{ One of the five names as text: a mode as its number, a value in decimal   }
+{ mils, the paste tick true or false; '' on any other object.               }
+Function FillMaskRead(Obj : IPCB_Primitive; PropName : String) : String;
+Var
+    Paste : Boolean;
+Begin
+    Result := '';
+    If Not FillMaskOwner(Obj.ObjectId) Then Exit;
+    Paste := FillMaskIsPaste(PropName);
+    If (PropName = 'SolderMaskExpansionMode') Or (PropName = 'PasteMaskExpansionMode') Then
+        Result := IntToStr(FillMaskModeOf(Obj, Paste))
+    Else If (PropName = 'SolderMaskExpansion') Or (PropName = 'PasteMaskExpansion') Then
+        Result := FloatToJsonStr(CoordToMilsF(FillMaskValueOf(Obj, Paste)))
+    Else If PropName = 'PasteMaskEnabled' Then
+        Result := BoolToJsonStr(FillMaskPasteOn(Obj));
+End;
+
+{ A mode as text: 0, 1 or 2, a whole number. }
+Function FillMaskModeOk(Value : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(Value) Then Exit;
+    F := StrToFloatDef(Value, -1);
+    Result := (Round(F) = F) And (F >= 0) And (F <= 2);
+End;
+
+{ A value as text: decimal mils within 99999 either way. }
+Function FillMaskValueOk(Value : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(Value) Then Exit;
+    F := StrToFloatDef(Value, 0);
+    Result := (F <= 99999) And (F >= -99999);
+End;
+
+{ 1 written and read back, -1 refused or not kept. A mode is 0, 1 or 2 (2  }
+{ is manual, FillMaskModeOk); a value is decimal mils (FillMaskValueOk),    }
+{ written after the mode is switched to manual when it was not, and only    }
+{ reported written when the value AND the manual mode read back. A manual  }
+{ paste (the mode 2, or a paste value) also turns the paste tick on, after }
+{ the mode and before the value, and needs it read back on (see           }
+{ FillMaskPasteOn). PasteMaskEnabled takes true or false. Nothing is       }
+{ written for a value that is refused.                                       }
+Function FillMaskWrite(Obj : IPCB_Primitive; PropName : String; Value : String) : Integer;
+Var
+    Paste, Want : Boolean;
+    M : Integer;
+    C, Back : TCoord;
+    W : String;
+Begin
+    Result := -1;
+    If Not FillMaskOwner(Obj.ObjectId) Then Exit;
+    Paste := FillMaskIsPaste(PropName);
+    If PropName = 'PasteMaskEnabled' Then
+    Begin
+        W := LowerCase(Trim(Value));
+        If (W <> 'true') And (W <> 'false') Then Exit;
+        Want := W = 'true';
+        FillMaskSetPasteOn(Obj, Want);
+        If FillMaskPasteOn(Obj) = Want Then Result := 1;
+        Exit;
+    End;
+    If (PropName = 'SolderMaskExpansionMode') Or (PropName = 'PasteMaskExpansionMode') Then
+    Begin
+        If Not FillMaskModeOk(Value) Then Exit;
+        M := Round(StrToFloatDef(Value, 0));
+        FillMaskWriteMode(Obj, Paste, M);
+        If FillMaskModeOf(Obj, Paste) <> M Then Exit;
+        If Paste And (M = 2) Then
+        Begin
+            FillMaskSetPasteOn(Obj, True);
+            If Not FillMaskPasteOn(Obj) Then Exit;
+        End;
+        Result := 1;
+        Exit;
+    End;
+    If (PropName <> 'SolderMaskExpansion') And (PropName <> 'PasteMaskExpansion') Then Exit;
+    If Not FillMaskValueOk(Value) Then Exit;
+    C := MilsToCoordF(StrToFloatDef(Value, 0));
+    { The mode first: a value counts only in manual (2). }
+    If FillMaskModeOf(Obj, Paste) <> 2 Then
+    Begin
+        FillMaskWriteMode(Obj, Paste, 2);
+        If FillMaskModeOf(Obj, Paste) <> 2 Then Exit;
+    End;
+    If Paste And (Not FillMaskPasteOn(Obj)) Then
+    Begin
+        FillMaskSetPasteOn(Obj, True);
+        If Not FillMaskPasteOn(Obj) Then Exit;
+    End;
+    FillMaskWriteValue(Obj, Paste, C);
+    Back := FillMaskValueOf(Obj, Paste);
+    If (Abs(Back - C) <= 1) And (FillMaskModeOf(Obj, Paste) = 2) Then Result := 1;
+End;
+
+{ True when a set string asked, for the same mask, for a mode other than    }
+{ manual (SolderModeAsked / PasteModeAsked, '' when it asked for none) and  }
+{ PropName is that mask's value: the value is then refused, not written.    }
+Function FillMaskValueContradicted(PropName : String; SolderModeAsked : String;
+    PasteModeAsked : String) : Boolean;
+Begin
+    Result := False;
+    If PropName = 'SolderMaskExpansion' Then
+        Result := (SolderModeAsked <> '') And (StrToFloatDef(Trim(SolderModeAsked), -1) <> 2)
+    Else If PropName = 'PasteMaskExpansion' Then
+        Result := (PasteModeAsked <> '') And (StrToFloatDef(Trim(PasteModeAsked), -1) <> 2);
+End;
+
+{ A mode by the name the library tool gives it: none, rule or manual; the }
+{ number when Altium answers another.                                      }
+Function FillMaskModeName(M : Integer) : String;
+Begin
+    If M = 0 Then Result := 'none'
+    Else If M = 1 Then Result := 'rule'
+    Else If M = 2 Then Result := 'manual'
+    Else Result := IntToStr(M);
+End;
+
+{ A coordinate length as JSON, in mm or in mils. }
+Function FillMaskLenJson(C : TCoord; InMM : Boolean) : String;
+Begin
+    If InMM Then Result := FloatToJsonStr(CoordToMM(C))
+    Else Result := FloatToJsonStr(CoordToMilsF(C));
+End;
+
+{ A fill's or a region's mask fields with a leading comma: solder_mode and  }
+{ paste_mode by name, paste_enabled (the paste tick, see FillMaskPasteOn),  }
+{ solder_expansion and paste_expansion in mils, or                           }
+{ with InMM in mm under _mm names (the footprint reader's unit). '' on any   }
+{ other object, or when a read raised.                                      }
+Function FillMaskFieldsJson(Obj : IPCB_Primitive; InMM : Boolean) : String;
+Var
+    Suffix : String;
+Begin
+    Result := '';
+    If Not FillMaskOwner(Obj.ObjectId) Then Exit;
+    If InMM Then Suffix := '_mm' Else Suffix := '';
+    Try
+        Result := ',"solder_mode":"' + FillMaskModeName(FillMaskModeOf(Obj, False)) + '"'
+            + ',"solder_expansion' + Suffix + '":' + FillMaskLenJson(FillMaskValueOf(Obj, False), InMM)
+            + ',"paste_mode":"' + FillMaskModeName(FillMaskModeOf(Obj, True)) + '"'
+            + ',"paste_expansion' + Suffix + '":' + FillMaskLenJson(FillMaskValueOf(Obj, True), InMM)
+            + ',"paste_enabled":' + BoolToJsonStr(FillMaskPasteOn(Obj));
+    Except
+        Result := '';
+    End;
+End;
+
 { Batch track authoring: same shape as Lib_AddFootprintPads. A `tracks` array }
 { (~~ / ; / = separators) -- silkscreen outline + assembly outline in one IPC }
 { round-trip instead of one-per-segment. Per-track fields: x1,y1,x2,y2,width, }
@@ -14648,6 +14988,252 @@ Begin
     End;
 End;
 
+{ One fill or region of a footprint as the mask action reports it, without   }
+{ its closing brace: kind, layer, its box in mils from the footprint origin  }
+{ (the frame get_footprint_primitives uses, in mils here) and its four mask }
+{ fields as they read now.                                                   }
+Function FillMaskRowJson(Prim : IPCB_Primitive; Board : IPCB_Board; XOrg : TCoord;
+    YOrg : TCoord) : String;
+Var
+    Box : TCoordRect;
+    KindName, LayerName : String;
+Begin
+    If Prim.ObjectId = eFillObject Then KindName := 'fill' Else KindName := 'region';
+    LayerName := '';
+    Try LayerName := ResolveLayerName(Board, Prim.Layer); Except End;
+    Result := '{"kind":"' + KindName + '","layer":"' + EscapeJsonString(LayerName) + '"';
+    Try
+        Box := Prim.BoundingRectangle;
+        Result := Result
+            + ',"x1":' + FloatToJsonStr(CoordToMilsF(Box.X1 - XOrg))
+            + ',"y1":' + FloatToJsonStr(CoordToMilsF(Box.Y1 - YOrg))
+            + ',"x2":' + FloatToJsonStr(CoordToMilsF(Box.X2 - XOrg))
+            + ',"y2":' + FloatToJsonStr(CoordToMilsF(Box.Y2 - YOrg));
+    Except End;
+    Result := Result + FillMaskFieldsJson(Prim, False);
+End;
+
+{..............................................................................}
+{ Lib_SetFootprintMask - the solder and paste mask of the fills and regions   }
+{ of one PcbLib footprint: the library side of what the generic layer gives   }
+{ a board (FillMaskWrite, shared). footprint_name, else the footprint on      }
+{ screen, made current and checked by PcbLibTarget. Only fills and regions    }
+{ are walked (one filtered group walk, each object once by its address),      }
+{ narrowed by kind (fill, region or both), layer and selected=true.           }
+{ solder_mode and paste_mode are 0 no mask, 1 the rule, 2 manual;             }
+{ solder_expansion_mils and paste_expansion_mils decimal mils, negative       }
+{ allowed. Every value is checked before the first write, and a value beside }
+{ another mode for its own mask refuses the call, since the value counts     }
+{ only in manual. Each object takes its modes first, then its values; a value }
+{ switches its mask to manual, and every write is read back. The reply lists }
+{ every object as it reads afterwards, and under failed the objects with a   }
+{ write that did not take (not_written names it).                            }
+{ Params: library_path (optional: the focused library), footprint_name,     }
+{ kind, layer, selected, solder_mode, solder_expansion_mils, paste_mode,     }
+{ paste_expansion_mils (one of the last four required).                      }
+{..............................................................................}
+Function Lib_SetFootprintMask(Params : String; RequestId : String) : String;
+Var
+    LibPath, TargetProblem, KindStr, LayerStr, SelStr : String;
+    SolderMode, PasteMode, SolderVal, PasteVal : String;
+    Addr, Row, Bad, RowsJson, FailedJson, FpName : String;
+    BySelection, WantFill, WantRegion, Take : Boolean;
+    ServerDoc : IServerDocument;
+    PcbLib : IPCB_Library;
+    Footprint : IPCB_LibComponent;
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Seen : TStringList;
+    WantLayer : TLayer;
+    XOrg, YOrg, Oid, Matched, Changed, NFailed : Integer;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    KindStr := LowerCase(Trim(ExtractJsonValue(Params, 'kind')));
+    LayerStr := Trim(ExtractJsonValue(Params, 'layer'));
+    SelStr := LowerCase(Trim(ExtractJsonValue(Params, 'selected')));
+    BySelection := (SelStr = 'true') Or (SelStr = '1');
+    SolderMode := Trim(ExtractJsonValue(Params, 'solder_mode'));
+    PasteMode := Trim(ExtractJsonValue(Params, 'paste_mode'));
+    SolderVal := Trim(ExtractJsonValue(Params, 'solder_expansion_mils'));
+    PasteVal := Trim(ExtractJsonValue(Params, 'paste_expansion_mils'));
+
+    { Every value before anything is touched. }
+    If (SolderMode = '') And (PasteMode = '') And (SolderVal = '') And (PasteVal = '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'give solder_mode, solder_expansion_mils, paste_mode or '
+            + 'paste_expansion_mils; nothing was changed');
+        Exit;
+    End;
+    If KindStr = '' Then KindStr := 'both';
+    If (KindStr <> 'both') And (KindStr <> 'fill') And (KindStr <> 'region') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'kind is fill, region or both; nothing was changed');
+        Exit;
+    End;
+    WantFill := (KindStr = 'both') Or (KindStr = 'fill');
+    WantRegion := (KindStr = 'both') Or (KindStr = 'region');
+    If ((SolderMode <> '') And (Not FillMaskModeOk(SolderMode)))
+        Or ((PasteMode <> '') And (Not FillMaskModeOk(PasteMode))) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'a mode is 0 (no mask), 1 (the rule) or 2 (manual); nothing was changed');
+        Exit;
+    End;
+    If ((SolderVal <> '') And (Not FillMaskValueOk(SolderVal)))
+        Or ((PasteVal <> '') And (Not FillMaskValueOk(PasteVal))) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'an expansion is a number of mils within 99999 either way; nothing was changed');
+        Exit;
+    End;
+    If ((SolderVal <> '') And FillMaskValueContradicted('SolderMaskExpansion', SolderMode, PasteMode))
+        Or ((PasteVal <> '') And FillMaskValueContradicted('PasteMaskExpansion', SolderMode, PasteMode)) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'an expansion counts only in manual mode (2), and the same call asks '
+            + 'for another mode for that mask; nothing was changed');
+        Exit;
+    End;
+
+    If LibPath <> '' Then
+    Begin
+        ServerDoc := Client.GetDocumentByPath(LibPath);
+        If ServerDoc = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_OPEN',
+                'Open the PCB library in Altium first: the PCB server loads with it.');
+            Exit;
+        End;
+    End;
+    PcbLib := PCBServer.GetCurrentPCBLibrary;
+    If PcbLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCBLIB', 'No PCB library is active');
+        Exit;
+    End;
+    If PcbLibPathProblem(PcbLib, LibPath) <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'WRONG_LIBRARY', PcbLibPathProblem(PcbLib, LibPath));
+        Exit;
+    End;
+    Footprint := PcbLibTarget(PcbLib, ExtractJsonValue(Params, 'footprint_name'), TargetProblem);
+    If Footprint = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_FOOTPRINT', TargetProblem);
+        Exit;
+    End;
+    WantLayer := eNoLayer;
+    If LayerStr <> '' Then
+    Begin
+        WantLayer := ResolveLayerId(PcbLib.Board, LayerStr);
+        If WantLayer = eNoLayer Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'UNKNOWN_LAYER',
+                'Unknown layer name: ' + LayerStr + '; nothing was changed');
+            Exit;
+        End;
+    End;
+    FpName := '';
+    Try FpName := Footprint.Name; Except End;
+    XOrg := FootprintOriginX(Footprint);
+    YOrg := FootprintOriginY(Footprint);
+
+    Matched := 0;
+    Changed := 0;
+    NFailed := 0;
+    RowsJson := '';
+    FailedJson := '';
+    Seen := TStringList.Create;
+    PcbBeginEdit(0);
+    Try
+        GrpIter := Footprint.GroupIterator_Create;
+        Try
+            GrpIter.AddFilter_ObjectSet(MkSet(eFillObject, eRegionObject));
+            Prim := GrpIter.FirstPCBObject;
+            While Prim <> Nil Do
+            Begin
+                { The same object can be listed twice until the next        }
+                { footprint switch: each is taken once, by its address.      }
+                Addr := '';
+                Try Addr := IntToStr(Prim.I_ObjectAddress); Except End;
+                Oid := Prim.ObjectId;
+                Take := ((Oid = eFillObject) And WantFill) Or ((Oid = eRegionObject) And WantRegion);
+                If Take And (Addr <> '') And (Seen.IndexOf(Addr) >= 0) Then Take := False;
+                If Take And (WantLayer <> eNoLayer) Then Take := (Prim.Layer = WantLayer);
+                If Take And BySelection Then Take := Prim.Selected;
+                If Take Then
+                Begin
+                    If Addr <> '' Then Seen.Add(Addr);
+                    Inc(Matched);
+                    Bad := '';
+                    PCBServer.SendMessageToRobots(Prim.I_ObjectAddress, c_Broadcast,
+                        PCBM_BeginModify, c_NoEventData);
+                    Try
+                        { The modes first, then the values. }
+                        If SolderMode <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'SolderMaskExpansionMode', SolderMode) < 0 Then
+                                Bad := Bad + ',"solder_mode"';
+                        End;
+                        If PasteMode <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'PasteMaskExpansionMode', PasteMode) < 0 Then
+                                Bad := Bad + ',"paste_mode"';
+                        End;
+                        If SolderVal <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'SolderMaskExpansion', SolderVal) < 0 Then
+                                Bad := Bad + ',"solder_expansion"';
+                        End;
+                        If PasteVal <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'PasteMaskExpansion', PasteVal) < 0 Then
+                                Bad := Bad + ',"paste_expansion"';
+                        End;
+                    Except
+                        Bad := Bad + ',"raised"';
+                    End;
+                    PCBServer.SendMessageToRobots(Prim.I_ObjectAddress, c_Broadcast,
+                        PCBM_EndModify, c_NoEventData);
+                    Row := FillMaskRowJson(Prim, PcbLib.Board, XOrg, YOrg);
+                    If RowsJson <> '' Then RowsJson := RowsJson + ',';
+                    RowsJson := RowsJson + Row + '}';
+                    If Bad = '' Then
+                        Inc(Changed)
+                    Else
+                    Begin
+                        Inc(NFailed);
+                        If FailedJson <> '' Then FailedJson := FailedJson + ',';
+                        FailedJson := FailedJson + Row + ',"not_written":['
+                            + Copy(Bad, 2, Length(Bad)) + ']}';
+                    End;
+                End;
+                Prim := GrpIter.NextPCBObject;
+            End;
+        Finally
+            Footprint.GroupIterator_Destroy(GrpIter);
+        End;
+    Finally
+        PcbEndEdit(0);
+        Try Seen.Free; Except End;
+    End;
+    If Matched > 0 Then
+    Begin
+        Try PcbLib.Board.ViewManager_FullUpdate; Except End;
+        MarkDocDirtyByPath(PcbLib.Board.FileName);
+    End;
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"footprint":"' + EscapeJsonString(FpName) + '"'
+        + ',"matched":' + IntToStr(Matched)
+        + ',"changed":' + IntToStr(Changed)
+        + ',"all_writes_ran":' + BoolToJsonStr(NFailed = 0)
+        + ',"objects":[' + RowsJson + ']'
+        + ',"failed":[' + FailedJson + ']}');
+End;
+
 { Whether a footprint read was asked for this kind: kinds is a '|' list such }
 { as 'via|body'; empty asks for every kind. Each kind is its own FILTERED    }
 { pass, so leaving one out skips its walk entirely.                          }
@@ -15056,11 +15642,16 @@ Var
     OriginX, OriginY : Double;
     IsCurrent : Boolean;
     OriginJson : String;
+    WithMask : Boolean;
 Begin
     BodyModelsJson := '';
     SelStr := 'null';
     LibPath := ExtractJsonValue(Params, 'library_path');
     Kinds := ExtractJsonValue(Params, 'kinds');
+    { mask=true adds each fill's and region's solder and paste mask        }
+    { (FillMaskFieldsJson). Asked for, not by default: no other read here  }
+    { reaches those members.                                               }
+    WithMask := LowerCase(Trim(ExtractJsonValue(Params, 'mask'))) = 'true';
     FpWanted := ExtractJsonValue(Params, 'footprint_name');
     If FpWanted = '' Then
     Begin
@@ -15306,6 +15897,7 @@ Begin
                             + ',"arc_edges":' + IntToStr(RegionArcs)
                             + ',"selected":' + BoolToJsonStr(Region.Selected);
                         Rec := Rec + KeepoutFieldsJson(Region, LayerId);
+                        If WithMask Then Rec := Rec + FillMaskFieldsJson(Region, True);
                         RgnShape := RegionShapeJson(Region, 10000000.0 / 25.4, XOrg, YOrg, RgnArc);
                         If RgnShape <> '' Then Rec := Rec + ',"shape_mm":' + RgnShape;
                         Rec := Rec + '}';
@@ -15357,7 +15949,9 @@ Begin
                             + ',"x2":' + FloatToJsonStr(CoordToMM(TRect.X2 - XOrg))
                             + ',"y2":' + FloatToJsonStr(CoordToMM(TRect.Y2 - YOrg))
                             + ',"selected":' + SelStr
-                            + KeepoutFieldsJson(FillObj, LayerId) + '}';
+                            + KeepoutFieldsJson(FillObj, LayerId);
+                        If WithMask Then Rec := Rec + FillMaskFieldsJson(FillObj, True);
+                        Rec := Rec + '}';
                     Except
                         Rec := '';
                     End;
@@ -23205,6 +23799,7 @@ Begin
         'uninstall_library':    Result := Lib_UninstallLibrary(Params, RequestId);
         'get_vault_name':       Result := Lib_GetVaultName(Params, RequestId);
         'set_pad_properties':   Result := Lib_SetPadProperties(Params, RequestId);
+        'set_footprint_mask':   Result := Lib_SetFootprintMask(Params, RequestId);
         'set_pad_geometry':     Result := Lib_SetPadGeometry(Params, RequestId);
         'get_vault_component':  Result := Lib_GetVaultComponent(Params, RequestId);
         'find_vault_components': Result := Lib_FindVaultComponents(Params, RequestId);

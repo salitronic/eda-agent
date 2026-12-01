@@ -3496,6 +3496,232 @@ Begin
 End;
 
 {..............................................................................}
+{ PhysWantedRead - the designators asked for, separated by two tildes, into  }
+{ Wanted: trimmed, upper case, each once. An empty text leaves Wanted empty, }
+{ which keeps every component.                                               }
+{..............................................................................}
+Procedure PhysWantedRead(Text : String; Wanted : TStringList);
+Var
+    Remaining, One : String;
+    SepPos : Integer;
+Begin
+    Remaining := Text;
+    While Length(Remaining) > 0 Do
+    Begin
+        SepPos := Pos('~~', Remaining);
+        If SepPos = 0 Then
+        Begin
+            One := Remaining;
+            Remaining := '';
+        End
+        Else
+        Begin
+            One := Copy(Remaining, 1, SepPos - 1);
+            Remaining := Copy(Remaining, SepPos + 2, Length(Remaining));
+        End;
+        One := UpperCase(Trim(One));
+        If (One <> '') And (Wanted.IndexOf(One) < 0) Then Wanted.Add(One);
+    End;
+End;
+
+{..............................................................................}
+{ PhysHit - whether one designator of a component is among those asked for, }
+{ case ignored (Wanted never holds an empty one). A designator that is      }
+{ asked for is added to Hit (once), so the ones no component answered to    }
+{ can be named.                                                              }
+{..............................................................................}
+Function PhysHit(Wanted : TStringList; Hit : TStringList; Designator : String) : Boolean;
+Var
+    Key : String;
+Begin
+    Result := False;
+    Key := UpperCase(Trim(Designator));
+    If Wanted.IndexOf(Key) < 0 Then Exit;
+    Result := True;
+    If Hit.IndexOf(Key) < 0 Then Hit.Add(Key);
+End;
+
+{..............................................................................}
+{ PhysPinsJson - the pins of one compiled component on one physical          }
+{ document: pin number and name, the full pin name the compiler gives it,   }
+{ and the net the pin joins across the project on that copy of the sheet.   }
+{ IComponent.DM_Pins hands out INetItem, which declares all four members;   }
+{ ConnectivityEntries reads the number, name and net of these same pins and }
+{ NetContentsJson the full pin name of a net pin.                            }
+{..............................................................................}
+Function PhysPinsJson(Comp : IComponent; Var Misses : Integer) : String;
+Var
+    Pin : INetItem;
+    K, PinTotal : Integer;
+    PinNum, PinName, FullName, Net : String;
+Begin
+    Result := '';
+    PinTotal := 0;
+    Try PinTotal := Comp.DM_PinCount; Except Inc(Misses); End;
+    For K := 0 To PinTotal - 1 Do
+    Begin
+        Pin := Nil;
+        Try Pin := Comp.DM_Pins(K); Except Pin := Nil; End;
+        If Pin = Nil Then Continue;
+        PinNum := ''; PinName := ''; FullName := ''; Net := '';
+        Try PinNum := Pin.DM_PinNumber; Except Inc(Misses); End;
+        Try PinName := Pin.DM_PinName; Except Inc(Misses); End;
+        Try FullName := Pin.DM_FullPinName; Except Inc(Misses); End;
+        Try Net := Pin.DM_FlattenedNetName; Except Inc(Misses); End;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + JsonObj(JsonStr('pin', PinNum) + ','
+            + JsonStr('name', PinName) + ','
+            + JsonStr('full_name', FullName) + ','
+            + JsonStr('net', Net));
+    End;
+End;
+
+{..............................................................................}
+{ PhysComponentJson - one compiled component under every designator Altium   }
+{ gives it: physical and logical, each also in full, the calculated          }
+{ designator and the unique id, all IComponent members; with WithPins its    }
+{ pins on this physical document.                                            }
+{..............................................................................}
+Function PhysComponentJson(Comp : IComponent; Physical : String; FullPhysical : String;
+    Logical : String; FullLogical : String; WithPins : Boolean; Var Misses : Integer) : String;
+Var
+    Calculated, UniqueId, Body : String;
+Begin
+    Calculated := ''; UniqueId := '';
+    Try Calculated := Comp.DM_CalculatedDesignator; Except Inc(Misses); End;
+    Try UniqueId := Comp.DM_UniqueId; Except Inc(Misses); End;
+    Body := JsonStr('physical', Physical) + ','
+        + JsonStr('full_physical', FullPhysical) + ','
+        + JsonStr('logical', Logical) + ','
+        + JsonStr('full_logical', FullLogical) + ','
+        + JsonStr('calculated', Calculated) + ','
+        + JsonStr('unique_id', UniqueId);
+    If WithPins Then
+        Body := Body + ',' + JsonRaw('pins', '[' + PhysPinsJson(Comp, Misses) + ']');
+    Result := JsonObj(Body);
+End;
+
+{..............................................................................}
+{ Proj_GetPhysicalDesignators - every compiled component of a project under  }
+{ the designators Altium gives it on each sheet instance. After a compile    }
+{ the project holds one physical document per sheet, and one per channel of }
+{ a repeated sheet (as Proj_GetChannels lists them); each carries its own    }
+{ components, so a part of a repeated sheet is listed once per channel with  }
+{ the physical designator of that channel. Each document gives its instance }
+{ name and path, channel index and prefix and the sheet file. A project not }
+{ compiled to physical documents falls back to its logical ones, as         }
+{ GetCompiledDocs does; physical_documents says which.                      }
+{ Params: project_path (optional), designators (optional, separated by two  }
+{ tildes: only the components that answer to one of them by any of their    }
+{ four designators, case ignored; documents left with none are left out),   }
+{ pins (true: each component with its pins and their nets on that copy).    }
+{..............................................................................}
+Function Proj_GetPhysicalDesignators(Params : String; RequestId : String) : String;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Comp : IComponent;
+    ProjectPath, PinsText, ProjectFile, Kind, Items, Comps, NotFound : String;
+    Sheet, Instance, InstancePath, Prefix : String;
+    Physical, FullPhysical, Logical, FullLogical : String;
+    I, J, DocCount, CompTotal, ChanIdx, Listed, Documents, Misses : Integer;
+    UsePhysical, WithPins, ByPhysical, ByFullPhysical, ByLogical, ByFullLogical : Boolean;
+    Wanted, Hit : TStringList;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    PinsText := LowerCase(Trim(ExtractJsonValue(Params, 'pins')));
+    WithPins := (PinsText = 'true') Or (PinsText = '1');
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
+    SmartCompile(Project);
+    Misses := 0;
+    Listed := 0;
+    Documents := 0;
+    Items := '';
+    ProjectFile := '';
+    Try ProjectFile := Project.DM_ProjectFullPath; Except Inc(Misses); End;
+    Wanted := TStringList.Create;
+    Hit := TStringList.Create;
+    Try
+        PhysWantedRead(ExtractJsonValue(Params, 'designators'), Wanted);
+        GetCompiledDocs(Project, DocCount, UsePhysical);
+        For I := 0 To DocCount - 1 Do
+        Begin
+            Doc := GetCompiledDoc(Project, I, UsePhysical);
+            If Doc = Nil Then Continue;
+            Kind := '';
+            Try Kind := UpperCase(Doc.DM_DocumentKind); Except End;
+            If Kind <> 'SCH' Then Continue;
+            Comps := '';
+            CompTotal := 0;
+            Try CompTotal := Doc.DM_ComponentCount; Except Inc(Misses); End;
+            For J := 0 To CompTotal - 1 Do
+            Begin
+                Comp := Nil;
+                Try Comp := Doc.DM_Components(J); Except Comp := Nil; End;
+                If Comp = Nil Then Continue;
+                Physical := ''; FullPhysical := ''; Logical := ''; FullLogical := '';
+                Try Physical := Comp.DM_PhysicalDesignator; Except Inc(Misses); End;
+                Try FullPhysical := Comp.DM_FullPhysicalDesignator; Except Inc(Misses); End;
+                Try Logical := Comp.DM_LogicalDesignator; Except Inc(Misses); End;
+                Try FullLogical := Comp.DM_FullLogicalDesignator; Except Inc(Misses); End;
+                If Wanted.Count > 0 Then
+                Begin
+                    { Each of the four asked separately, so every designator }
+                    { asked for that a component answers to is recorded.     }
+                    ByPhysical := PhysHit(Wanted, Hit, Physical);
+                    ByFullPhysical := PhysHit(Wanted, Hit, FullPhysical);
+                    ByLogical := PhysHit(Wanted, Hit, Logical);
+                    ByFullLogical := PhysHit(Wanted, Hit, FullLogical);
+                    If Not (ByPhysical Or ByFullPhysical Or ByLogical Or ByFullLogical) Then Continue;
+                End;
+                If Comps <> '' Then Comps := Comps + ',';
+                Comps := Comps + PhysComponentJson(Comp, Physical, FullPhysical,
+                    Logical, FullLogical, WithPins, Misses);
+                Inc(Listed);
+            End;
+            If (Wanted.Count > 0) And (Comps = '') Then Continue;
+            Sheet := ''; Instance := ''; InstancePath := ''; Prefix := ''; ChanIdx := -1;
+            Try Sheet := Doc.DM_FileName; Except Inc(Misses); End;
+            Try Instance := Doc.DM_PhysicalInstanceName; Except Inc(Misses); End;
+            Try InstancePath := Doc.DM_PhysicalInstancePath; Except Inc(Misses); End;
+            Try Prefix := Doc.DM_ChannelPrefix; Except Inc(Misses); End;
+            Try ChanIdx := Doc.DM_ChannelIndex; Except Inc(Misses); End;
+            If Items <> '' Then Items := Items + ',';
+            Items := Items + JsonObj(JsonStr('instance', Instance) + ','
+                + JsonStr('instance_path', InstancePath) + ','
+                + JsonInt('channel_index', ChanIdx) + ','
+                + JsonStr('channel_prefix', Prefix) + ','
+                + JsonStr('sheet', Sheet) + ','
+                + JsonRaw('components', '[' + Comps + ']'));
+            Inc(Documents);
+        End;
+        NotFound := '';
+        For I := 0 To Wanted.Count - 1 Do
+        Begin
+            If Hit.IndexOf(Wanted.Strings[I]) >= 0 Then Continue;
+            If NotFound <> '' Then NotFound := NotFound + ',';
+            NotFound := NotFound + '"' + EscapeJsonString(Wanted.Strings[I]) + '"';
+        End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('project', ProjectFile) + ','
+            + JsonBool('physical_documents', UsePhysical) + ','
+            + JsonInt('document_count', Documents) + ','
+            + JsonInt('component_count', Listed) + ','
+            + JsonInt('read_errors', Misses) + ','
+            + JsonRaw('not_found', '[' + NotFound + ']') + ','
+            + JsonRaw('documents', '[' + Items + ']')));
+    Finally
+        Wanted.Free;
+        Hit.Free;
+    End;
+End;
+
+{..............................................................................}
 { Proj_ComponentModels - where each compiled part's models resolve: model    }
 { name and type, each datafile's library, entity and kind, the full path     }
 { Altium finds for it (empty when it finds none), integrated or not.        }
@@ -9210,6 +9436,7 @@ Begin
         'step_options':      Result := Proj_StepOptions(Params, RequestId);
         'get_channels':      Result := Proj_GetChannels(Params, RequestId);
         'get_hierarchy':     Result := Proj_GetHierarchy(Params, RequestId);
+        'get_physical_designators': Result := Proj_GetPhysicalDesignators(Params, RequestId);
         'component_models':  Result := Proj_ComponentModels(Params, RequestId);
         'library_lookup':    Result := Proj_LibraryLookup(Params, RequestId);
         'output_panel':      Result := Proj_OutputPanel(Params, RequestId);

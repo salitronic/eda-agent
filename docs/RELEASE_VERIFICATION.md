@@ -264,6 +264,10 @@ works elsewhere cannot be an undeclared identifier:
 | 93, board custom pads | `LinkCustomShape` and `HasCustomShapes` on a free pad on a board, its region never added to the board | yes, `Library.pas` (the footprint route, step 93) | low; the footprint's call on a board pad, ran live on a scratch board, saved and read back |
 | 93, custom pad arc edges | `GetState_RegionShapeOnLayer` on the pad just made, its shape's segments counted | no, read only, by `Library.pas` (`PadShapeArcEdges`, called by both routes) | low, a read inside Try, -1 when it fails; ran live on a scratch board and library |
 | 94, sensor electrodes | `LinkCustomShape` (step 93) and the top paste opening through lib_set_pad_properties | yes, `Library.pas` (steps 93 and the pad properties writer) | low; no new identifier, each pattern ran live on a scratch library with paste read back off |
+| 97, fill and region mask values | `SetState_SolderMaskExpansion`, `SetState_PasteMaskExpansion` on a fill or region | no, nowhere | high, can stop Altium (assigning the expansion on a fill did, in an old script); the setter ran live on a scratch board and library with no fault |
+| 97, fill and region mask modes | `SetState_SolderMaskExpansionMode`, `SetState_PasteMaskExpansionMode`, `GetState_SolderMaskExpansionMode`, `GetState_PasteMaskExpansionMode` on a fill or region | no, nowhere | medium; ran live, kept over save and reopen |
+| 97, paste tick | `SetState_PasteMaskEnabled`, `GetState_PasteMaskEnabled` on a fill or region | no, nowhere | low; ran live: without it Altium saved a manual paste as no paste mask |
+| 97, free primitive | `IsFreePrimitive` on any board object | no, nowhere | none, read only |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -4643,6 +4647,65 @@ Verified live on 2026.11.29.2, same Altium and sheet:
 2. Writable again, about a second later: the file written, no
    `writes_failed`; the other project's sheet and the free schematic
    unchanged.
+
+## 97. Draw modes, the display unit, fill and region masks, picks, layer facts, the command launcher, physical designators
+
+New Altium identifiers: `DrawMode` on the PCB system options;
+`DisplayUnit` written on a board; on a fill and a region
+`SetState_SolderMaskExpansion` / `SetState_PasteMaskExpansion`, the mode
+getters and setters and `GetState_PasteMaskEnabled` /
+`SetState_PasteMaskEnabled`; `IsFreePrimitive` on any board object;
+`ChooseLocation`, `GetObjectAtCursor` and
+`GetObjectAtXYAskUserIfAmbiguous` on a board; `String2Layer`,
+`SignalLayerCount`, `LayerIsUsed` and the electrical layer iterator;
+`Client.CommandLauncher.LaunchCommand`; `DM_FullPhysicalDesignator` and
+the full logical and calculated designators per physical document.
+
+Verified live on AD 26.12.2.9 on scratch copies of a board, a PCB library
+and a flat project, each closed without saving unless a step below saves
+it:
+
+1. Draw modes: all eleven kinds read; track draft and via hidden read back
+   by a second call, every other kind unchanged, all put back. A kind or
+   a mode not offered is refused before anything is written, and a good
+   option beside it is not written. The same in a library.
+2. Display unit: `Board.DisplayUnit` reads the other way round from the
+   TUnit names. Written 0 the status bar showed mm, written 1 it showed
+   mil, on a board and in a library, so the unit is written by its raw
+   number. mm, mil and toggle each read back, and the status bar showed
+   the unit asked.
+3. Fill and region mask: the modes, then the values (from the rule a
+   value switched the mode to manual; a value beside another mode for its
+   mask and a non-number were refused), no fault from the value setters.
+   A manual paste written with the paste tick off read back manual but
+   Altium saved it as no paste mask (the saved mask record said None and
+   a reopen read mode 0); with the tick turned on the saved record said
+   Manual, -2 mil, and a save, close and reopen read every mode and value
+   back, the paste included. The tick written off reads off; a manual
+   paste mode turns it on again.
+4. In a library, `lib_set_footprint_mask`: modes, values, `kind=fill`
+   alone, a contradiction refused with nothing written, and another
+   footprint by `footprint_name`; every field kept over save and reopen.
+5. `IsFreePrimitive`: true on a placed fill and a free track, false on a
+   part's pad; a write is reported failed.
+6. Picks, on a board and in a library: a click on a point comes back with
+   x, y and the origin; Esc comes back cancelled. A click on a pad with
+   every kind allowed answered the pad once and its part once (a click
+   inside a placed part can answer the part); with kinds pad it answered
+   the pad, with kinds track no pad. `object_at` found the pad at its
+   centre and nothing far outside the board. Each returned filter found
+   the object again. Nothing was modified.
+7. Layer facts: the signal layer count equals the layout model's, the
+   electrical layers come in stack order, used mechanical layers past 16
+   are listed; `String2Layer` takes the long names (Top Layer, Mechanical
+   Layer 2) and answers 0 for TopLayer or an unknown word.
+8. The command launcher ran `PCB:Zoom Action=Redraw` in the copy's view;
+   no command and the scripting system's own commands are refused.
+9. Physical designators on a flat project: 85 components, the full
+   physical designator equal to the physical one, the designator filter
+   and not_found right, pin nets equal to the connectivity read, 0.39 s.
+
+Not run: a multi-channel project for the physical designators, AD 25.
 
 ## Still open, and not blocking
 

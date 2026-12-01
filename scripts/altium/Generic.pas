@@ -6379,6 +6379,89 @@ Begin
 End;
 
 {..............................................................................}
+{ PRIMITIVE 5b: launch_command                                                }
+{ Params: command (Server:Process), parameters (Key=Value|Key=Value)          }
+{                                                                              }
+{ The same process run_process sends, through the client command launcher    }
+{ instead: Client.CommandLauncher.LaunchCommand(name, parameters, size, view) }
+{ with the editor view in front as the context, the call Altium documents    }
+{ for a redraw (PCB:Zoom Action=Redraw). The parameters go as one text, as   }
+{ written, rather than through the global parameter buffer. MaxParameterSize  }
+{ is 255, or the text and one more when it is longer.                        }
+{                                                                              }
+{ DISPATCHED, NOT EXECUTED, as with run_process: Altium accepts an unknown    }
+{ name without error. The reply names the document of the view the command   }
+{ was launched in; read the design back to see what it did. The process     }
+{ policy (no scripting system, the autorouter only when allowed) is applied  }
+{ by obj_run_process before either primitive is sent.                        }
+{..............................................................................}
+
+{ The MaxParameterSize handed to LaunchCommand for a parameter text: 255, }
+{ the size scripts pass, or the text and its terminator when longer.      }
+Function LaunchParamSize(CommandParams : String) : Integer;
+Begin
+    Result := 255;
+    If Length(CommandParams) + 1 > Result Then Result := Length(CommandParams) + 1;
+End;
+
+Function Gen_LaunchCommand(Params : String; RequestId : String) : String;
+Var
+    Launcher : ICommandLauncher;
+    View : IServerDocumentView;
+    ServerDoc : IServerDocument;
+    CommandName, CommandParams, ViewPath : String;
+    MaxSize : Integer;
+Begin
+    CommandName := Trim(ExtractJsonValue(Params, 'command'));
+    CommandParams := ExtractJsonValue(Params, 'parameters');
+    If CommandName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'command parameter is required');
+        Exit;
+    End;
+
+    Launcher := Nil;
+    Try Launcher := Client.CommandLauncher; Except Launcher := Nil; End;
+    If Launcher = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LAUNCHER',
+            'The client command launcher could not be had; obj_run_process '
+            + 'without launcher sends the same process through RunProcess.');
+        Exit;
+    End;
+
+    { The view in front is the context; no view at all is passed as such. }
+    View := Nil;
+    Try View := Client.CurrentView; Except View := Nil; End;
+    ViewPath := '';
+    If View <> Nil Then
+    Begin
+        ServerDoc := Nil;
+        Try ServerDoc := View.OwnerDocument; Except ServerDoc := Nil; End;
+        If ServerDoc <> Nil Then
+            Try ViewPath := ServerDoc.FileName; Except ViewPath := ''; End;
+    End;
+
+    MaxSize := LaunchParamSize(CommandParams);
+
+    Try
+        Launcher.LaunchCommand(CommandName, CommandParams, MaxSize, View);
+    Except
+        Result := BuildErrorResponse(RequestId, 'LAUNCH_FAILED',
+            'The command launcher raised an error for ' + CommandName);
+        Exit;
+    End;
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"dispatched":true,"command":"' + EscapeJsonString(CommandName) + '"'
+        + ',"view_document":"' + EscapeJsonString(ViewPath) + '"'
+        + ',"note":"Altium accepts an unknown command name without error, so '
+        + 'this reports that the command was SENT, not that it ran. Verify by '
+        + 'reading the design."}');
+End;
+
+{..............................................................................}
 { PRIMITIVE 6: get_font_spec                                                 }
 { Params: font_id                                                            }
 {..............................................................................}
@@ -22350,6 +22433,7 @@ Begin
         'delete_objects':   Result := Gen_DeleteObjects(Params, RequestId);
         'batch_modify':     Result := Gen_BatchModify(Params, RequestId);
         'run_process':      Result := Gen_RunProcess(Params, RequestId);
+        'launch_command':   Result := Gen_LaunchCommand(Params, RequestId);
         'get_font_spec':    Result := Gen_GetFontSpec(Params, RequestId);
         'get_font_id':      Result := Gen_GetFontId(Params, RequestId);
         'select_objects':   Result := Gen_SelectObjects(Params, RequestId);

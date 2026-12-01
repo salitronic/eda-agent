@@ -1315,7 +1315,7 @@ Var
     Conn  : IPCB_Connection;
     Oid   : Integer;
     PosVal : Integer;
-    PosFound : Boolean;
+    PosFound, FreeFlag : Boolean;
 Begin
     Result := '';
     Try
@@ -1350,6 +1350,14 @@ Begin
         { Hidden from view (a component's designator or comment switched  }
         { off, say); read only.                                           }
         Else If PropName = 'IsHidden'   Then Result := BoolToJsonStr(Obj.IsHidden)
+        { Owned by no placed part or other group object, by Altium's own     }
+        { test (an IPCB_Primitive member, so any board object answers it);  }
+        { read only.                                                         }
+        Else If PropName = 'IsFreePrimitive' Then
+        Begin
+            FreeFlag := Obj.IsFreePrimitive;
+            Result := BoolToJsonStr(FreeFlag);
+        End
         { 'Net.Name' is accepted as well as 'Net'. Designator.Text and
           Comment.Text are already accepted alongside their bare forms,
           so a caller who used one of those infers a dotted rule that
@@ -1473,6 +1481,10 @@ Begin
         Else If (PropName = 'SizeTop') Or (PropName = 'SizeMid') Or
                 (PropName = 'SizeBottom') Then
             Result := PCBGetStack(Obj, PropName)
+        { A fill's or a region's solder and paste mask, by ObjectId first: }
+        { the same names on a pad or a via take the routes below.          }
+        Else If FillMaskOwner(Oid) And FillMaskProperty(PropName) Then
+            Result := FillMaskRead(Obj, PropName)
         Else If (PropName = 'SolderMaskExpansion') Or
                 (PropName = 'SolderMaskBottomExpansion') Or
                 (PropName = 'SolderMaskSeparate') Or
@@ -1838,6 +1850,7 @@ Begin
         (PropName = 'SizeTop') Or (PropName = 'SizeMid') Or
         (PropName = 'SizeBottom') Or (PropName = 'SolderMaskExpansion') Or
         (PropName = 'SolderMaskBottomExpansion') Or
+        (PropName = 'PasteMaskExpansion') Or
         (PropName = 'BoundsLeft') Or (PropName = 'BoundsBottom') Or
         (PropName = 'BoundsRight') Or (PropName = 'BoundsTop') Or
         (PropName = 'Grid') Or (PropName = 'TrackSize') Or
@@ -1979,6 +1992,13 @@ Begin
         Begin
             Matched := True;
         End
+        { A fill's or a region's solder and paste mask, by ObjectId first   }
+        { (see FillMaskWrite: the mode before the value, a value switching   }
+        { the mode to manual, every write read back).                        }
+        Else If FillMaskOwner(Oid) And FillMaskProperty(PropName) Then
+        Begin
+            If FillMaskWrite(Obj, PropName, Value) < 0 Then Refused := True;
+        End
         Else If (PropName = 'X') Or (PropName = 'Y') Then
         Begin
             { Moved as a DELTA off wherever the primitive currently is, so   }
@@ -2006,6 +2026,13 @@ Begin
         Else If PropName = 'Selected' Then Obj.Selected := StrToBool(Value)
         { Read only: a designator or comment is shown with NameOn / CommentOn. }
         Else If PropName = 'IsHidden' Then
+        Begin
+            NotePropertyDiag('failed', PropName);
+            Result := -1;
+            Exit;
+        End
+        { Read only: what owns an object is not a flag to set. }
+        Else If PropName = 'IsFreePrimitive' Then
         Begin
             NotePropertyDiag('failed', PropName);
             Result := -1;
@@ -2711,6 +2738,8 @@ Begin
         (PropName = 'SolderMaskBottomExpansion') Or
         (PropName = 'SolderMaskSeparate') Or (PropName = 'SolderMaskManual') Or
         (PropName = 'SolderMaskFromHoleEdge') Or
+        (PropName = 'PasteMaskExpansion') Or (PropName = 'IsFreePrimitive') Or
+        (PropName = 'PasteMaskEnabled') Or
         (PropName = 'IsTenting_Top') Or (PropName = 'IsTenting_Bottom') Or
         (PropName = 'IsTestpoint_Top') Or (PropName = 'IsTestpoint_Bottom') Or
         (PropName = 'IsAssyTestpoint_Top') Or
@@ -2785,6 +2814,7 @@ Begin
         + 'SizeTop, SizeMid, SizeBottom, SolderMaskExpansion, '
         + 'SolderMaskBottomExpansion, SolderMaskSeparate, SolderMaskManual, '
         + 'SolderMaskFromHoleEdge, IsTenting_Top, IsTenting_Bottom, '
+        + 'PasteMaskExpansion, PasteMaskEnabled, IsFreePrimitive, '
         + 'IsTestpoint_Top, IsTestpoint_Bottom, IsAssyTestpoint_Top, '
         + 'IsAssyTestpoint_Bottom, BoundsLeft, BoundsBottom, BoundsRight, '
         + 'BoundsTop, UnionIndex, Identifier, Grid, TrackSize, MinTrack, '
@@ -2838,31 +2868,60 @@ Begin
     Result := Result + '}';
 End;
 
+{ ON A FILL OR A REGION THE MASK MODES GO IN FIRST. Pass 1 writes only the }
+{ SolderMaskExpansionMode / PasteMaskExpansionMode assignments, pass 2     }
+{ everything else in the order given, so a value given before its mode is  }
+{ still written in manual mode. A value whose mask the same set string     }
+{ puts in another mode is refused (FillMaskValueContradicted). Every other }
+{ object takes one pass, in the caller's order, as before.                 }
 Procedure ApplySetPropertiesPCB(Obj : IPCB_Primitive; SetStr : String);
 Var
     Remaining, Assignment, PropName, PropValue : String;
-    PipePos, EqPos : Integer;
+    SolderModeAsked, PasteModeAsked : String;
+    PipePos, EqPos, Pass, Passes : Integer;
+    ModesFirst, IsMode : Boolean;
 Begin
-    Remaining := SetStr;
-    While Remaining <> '' Do
+    ModesFirst := FillMaskOwner(Obj.ObjectId);
+    If ModesFirst Then Passes := 2 Else Passes := 1;
+    SolderModeAsked := '';
+    PasteModeAsked := '';
+    For Pass := 1 To Passes Do
     Begin
-        PipePos := Pos('|', Remaining);
-        If PipePos > 0 Then
-        Begin Assignment := Copy(Remaining, 1, PipePos - 1); Remaining := Copy(Remaining, PipePos + 1, Length(Remaining)); End
-        Else Begin Assignment := Remaining; Remaining := ''; End;
-        EqPos := Pos('=', Assignment);
-        If EqPos = 0 Then Continue;
-        PropName := Copy(Assignment, 1, EqPos - 1);
-        PropValue := Copy(Assignment, EqPos + 1, Length(Assignment));
-        SetPCBProperty(Obj, PropName, PropValue);
-        { A lone SolderMaskExpansion is for both sides (issue #61): it is  }
-        { the top value once the sides are separate, so on such a via or   }
-        { pad the old bottom would stay behind. As set_pad_properties does, }
-        { the bottom follows unless the same set string gives it a value.  }
-        If (PropName = 'SolderMaskExpansion') And IsFloatStr(PropValue)
-            And (Pos('SolderMaskBottomExpansion=', SetStr) = 0) Then
+        Remaining := SetStr;
+        While Remaining <> '' Do
         Begin
-            Try PCBSetMask(Obj, 'SolderMaskBottomExpansion', PropValue); Except End;
+            PipePos := Pos('|', Remaining);
+            If PipePos > 0 Then
+            Begin Assignment := Copy(Remaining, 1, PipePos - 1); Remaining := Copy(Remaining, PipePos + 1, Length(Remaining)); End
+            Else Begin Assignment := Remaining; Remaining := ''; End;
+            EqPos := Pos('=', Assignment);
+            If EqPos = 0 Then Continue;
+            PropName := Copy(Assignment, 1, EqPos - 1);
+            PropValue := Copy(Assignment, EqPos + 1, Length(Assignment));
+            If ModesFirst Then
+            Begin
+                IsMode := (PropName = 'SolderMaskExpansionMode') Or
+                    (PropName = 'PasteMaskExpansionMode');
+                If (Pass = 1) And (Not IsMode) Then Continue;
+                If (Pass = 2) And IsMode Then Continue;
+                If PropName = 'SolderMaskExpansionMode' Then SolderModeAsked := PropValue;
+                If PropName = 'PasteMaskExpansionMode' Then PasteModeAsked := PropValue;
+                If FillMaskValueContradicted(PropName, SolderModeAsked, PasteModeAsked) Then
+                Begin
+                    NotePropertyDiag('failed', PropName);
+                    Continue;
+                End;
+            End;
+            SetPCBProperty(Obj, PropName, PropValue);
+            { A lone SolderMaskExpansion is for both sides (issue #61): it is  }
+            { the top value once the sides are separate, so on such a via or   }
+            { pad the old bottom would stay behind. As set_pad_properties does, }
+            { the bottom follows unless the same set string gives it a value.  }
+            If (PropName = 'SolderMaskExpansion') And IsFloatStr(PropValue)
+                And (Pos('SolderMaskBottomExpansion=', SetStr) = 0) Then
+            Begin
+                Try PCBSetMask(Obj, 'SolderMaskBottomExpansion', PropValue); Except End;
+            End;
         End;
     End;
 End;

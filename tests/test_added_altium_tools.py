@@ -996,7 +996,8 @@ def test_board_view_and_edit_options_map_names_both_ways(monkeypatch):
     command, params = bridge.sent[0]
     assert command == "pcb.editor_options"
     assert params["set"] == "ShowPadNets=true|SingleLayerMode=false"
-    assert params["names"].split(",") == list(pcb._PCB_VIEW_OPTIONS.values())
+    assert params["names"].split(",") == list(pcb._PCB_VIEW_OPTIONS.values()) + [
+        "DrawMode." + kind for kind in pcb._PCB_DRAW_MODE_KINDS]
     assert result["options"] == {"show_pad_nets": True, "single_layer_mode": False}
     assert result["not_applied"] == ["single_layer_mode"]
     bridge.sent.clear()
@@ -1018,8 +1019,8 @@ def test_board_options_reach_only_names_the_script_knows():
             continue
         assert f"Opts.{altium} := " in _body("PCB.pas", "PcbOptionSet"), altium
     handler = _body("PCB.pas", "PCB_EditorOptions")
-    # The PCB server holds these and loads with the first board.
-    assert handler.index("GetPCBBoardAnywhere(0) = Nil") < handler.index(
+    # The PCB server holds these and loads with the first board or library.
+    assert handler.index("Board := OptionsBoard(0);") < handler.index(
         "Opts := PCBServer.SystemOptions")
 
 
