@@ -8042,11 +8042,13 @@ def register_pcb_tools(mcp):
         timeout: float = 60.0,
         clean_first: bool = False,
         empty_only: bool = False,
+        restore_shelved: bool = False,
     ) -> dict[str, Any]:
         """Repour poured polygons on the open PCB, in pour order.
 
         Each polygon is rebuilt through the API, so a changed clearance
-        or board-edge rule takes effect. Shelved polygons stay shelved.
+        or board-edge rule takes effect. Shelved polygons stay shelved
+        unless ``restore_shelved=True``.
         ``repoured`` is true only when at least one polygon was rebuilt
         and none failed; each item reports its copper pieces and poured
         area before and after, so a repour that changed nothing shows.
@@ -8076,12 +8078,14 @@ def register_pcb_tools(mcp):
                 none, leaving them with no copper until the next repour.
                 For a command that avoids pour copper, such as
                 Teardrops, so that the pours are poured around its result.
+            restore_shelved: Restore shelved polygons on the board before
+                repouring (Altium restores all shelved polygons at once).
 
         Returns:
             ``repoured``, counts of ``polygons`` (selected), ``skipped``,
-            ``rebuilt``, ``shelved`` and ``failed``, ``clean``, ``empty``
-            and ``cleared_primitives``, per-polygon ``items``, and
-            ``not_found``: requested names no polygon has.
+            ``rebuilt``, ``shelved``, ``restored_shelved`` and ``failed``,
+            ``clean``, ``empty`` and ``cleared_primitives``, per-polygon
+            ``items``, and ``not_found``: requested names no polygon has.
         """
         for name in (names or []) + (exclude or []):
             if "|" in str(name):
@@ -8101,6 +8105,8 @@ def register_pcb_tools(mcp):
             params["clean"] = "true"
         if empty_only:
             params["empty"] = "true"
+        if restore_shelved:
+            params["restore_shelved"] = "true"
         bridge = get_bridge()
         result = await bridge.send_command_async("pcb.repour_polygons", params,
                                                  timeout=timeout)

@@ -3140,10 +3140,45 @@ Begin
         + 'Checker dialog instead, which needs a person to press Run."';
 End;
 
+{ Shelved polygons on Board, comma-separated, or '' when none are shelved.   }
+{ Measured on AD 26.11: Board.RunBatchDesignRuleCheck pops a blocking modal  }
+{ "Design Rule Check" ("Design contains shelved or modified (but not         }
+{ repoured) polygons.") whenever any polygon is shelved, freezing the single-}
+{ threaded script polling loop indefinitely. Checking here fails fast.       }
+Function DrcShelvedPolygons(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Poly : IPCB_Polygon;
+    PolyName : String;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Not Poly.Poured Then
+            Begin
+                PolyName := '';
+                Try PolyName := Poly.Name; Except PolyName := ''; End;
+                If PolyName = '' Then PolyName := '(unnamed)';
+                If Result <> '' Then Result := Result + ', ';
+                Result := Result + PolyName;
+            End;
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
 Function PCB_RunDRC(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    JsonItems, ReportPath, AllowStr, OutputsPath : String;
+    JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys : String;
     ReportPresent, AllowModal, ReportFresh, BatchOk : Boolean;
     ReportBefore, ReportAfter, OutputsBefore, OutputsAfter : Integer;
     BoardDoc : IServerDocument;
@@ -3180,26 +3215,38 @@ Begin
     { deleted first: a report present afterwards is this run's.             }
     If Not AllowModal Then
     Begin
-        ReportPath := WorkspaceDir + 'drc_batch_report.html';
-        Try If FileExists(ReportPath) Then DeleteFile(ReportPath); Except End;
-        BatchOk := False;
-        Try
-            BatchOk := Board.RunBatchDesignRuleCheck(ReportPath, 0, False, False);
-        Except
+        ShelvedPolys := DrcShelvedPolygons(Board);
+        If ShelvedPolys <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'SHELVED_POLYGONS',
+                'Batch DRC refused because shelved polygon(s) trigger a blocking '
+                + 'modal dialog in Altium: ' + ShelvedPolys
+                + '. Call pcb_repour_polygons(restore_shelved=True) first, '
+                + 'or pass allow_modal=true.');
+        End
+        Else
+        Begin
+            ReportPath := WorkspaceDir + 'drc_batch_report.html';
+            Try If FileExists(ReportPath) Then DeleteFile(ReportPath); Except End;
             BatchOk := False;
+            Try
+                BatchOk := Board.RunBatchDesignRuleCheck(ReportPath, 0, False, False);
+            Except
+                BatchOk := False;
+            End;
+            ReportPresent := False;
+            Try ReportPresent := FileExists(ReportPath); Except End;
+            Result := BuildSuccessResponse(RequestId,
+                '{' + DrcViolationsJson(Board) + ','
+                + '"mode":"batch",'
+                + '"board_path":"' + EscapeJsonString(Board.FileName) + '",'
+                + '"drc_triggered":true,'
+                + '"drc_confirmed":' + BoolToJsonStr(ReportPresent) + ','
+                + '"batch_returned":' + BoolToJsonStr(BatchOk) + ','
+                + '"report_present":' + BoolToJsonStr(ReportPresent) + ','
+                + '"report_path":"' + EscapeJsonString(ReportPath) + '"'
+                + DrcBatchReason(ReportPresent) + '}');
         End;
-        ReportPresent := False;
-        Try ReportPresent := FileExists(ReportPath); Except End;
-        Result := BuildSuccessResponse(RequestId,
-            '{' + DrcViolationsJson(Board) + ','
-            + '"mode":"batch",'
-            + '"board_path":"' + EscapeJsonString(Board.FileName) + '",'
-            + '"drc_triggered":true,'
-            + '"drc_confirmed":' + BoolToJsonStr(ReportPresent) + ','
-            + '"batch_returned":' + BoolToJsonStr(BatchOk) + ','
-            + '"report_present":' + BoolToJsonStr(ReportPresent) + ','
-            + '"report_path":"' + EscapeJsonString(ReportPath) + '"'
-            + DrcBatchReason(ReportPresent) + '}');
         Exit;
     End;
 
@@ -9136,6 +9183,60 @@ End;
 { indices add up; exclude wins. board_path names the board, as GeoMapBoard.   }
 {..............................................................................}
 
+{ Restore shelved polygons on Board using Altium's Restore Polygons process  }
+{ (AdvPcb.rcs PLPCB:RestorePolygons: PCB:ShelvePolygons with empty params).  }
+{ Returns how many shelved polygons transitioned to Poly.Poured = True.      }
+Function RestoreShelvedPolygons(Board : IPCB_Board) : Integer;
+Var
+    BoardDoc : IServerDocument;
+    Iter : IPCB_BoardIterator;
+    Poly : IPCB_Polygon;
+    BeforeCount, AfterCount : Integer;
+Begin
+    Result := 0;
+    BeforeCount := 0;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Not Poly.Poured Then Inc(BeforeCount);
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+    If BeforeCount = 0 Then Exit;
+
+    BoardDoc := Nil;
+    Try BoardDoc := Client.GetDocumentByPath(Board.FileName); Except BoardDoc := Nil; End;
+    If BoardDoc <> Nil Then
+        Try Client.ShowDocument(BoardDoc); Except End;
+
+    ResetParameters;
+    RunProcess('PCB:ShelvePolygons');
+
+    AfterCount := 0;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Not Poly.Poured Then Inc(AfterCount);
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+    If BeforeCount > AfterCount Then Result := BeforeCount - AfterCount;
+End;
+
 Function PCB_RepourPolygons(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -9143,9 +9244,9 @@ Var
     Poly, Temp : IPCB_Polygon;
     Polys : TInterfaceList;
     I, J, Rebuilt, Shelved, Failed, Before, After, Idx, Skipped : Integer;
-    RepourMode : Integer;
+    RepourMode, RestoredCount : Integer;
     AreaBefore, AreaAfter : Double;
-    Ok, ExactBefore, ExactAfter, Want, Clean, Empty : Boolean;
+    Ok, ExactBefore, ExactAfter, Want, Clean, Empty, RestoreShelved, AnyShelved : Boolean;
     Items, NetName, NamesStr, IdxStr, ExclStr, PolyName, Why : String;
     GIter : IPCB_GroupIterator;
     Child : IPCB_Primitive;
@@ -9218,6 +9319,17 @@ Begin
     { empty=true stops after that step and rebuilds nothing, so the pours }
     { hold no copper while something that avoids copper runs (Teardrops   }
     { skips a teardrop that would hit pour copper); a repour refills them.}
+    RestoreShelved := LowerCase(ExtractJsonValue(Params, 'restore_shelved')) = 'true';
+    RestoredCount := 0;
+    If RestoreShelved Then
+    Begin
+        AnyShelved := False;
+        For I := 0 To Polys.Count - 1 Do
+            If Not Polys[I].Poured Then AnyShelved := True;
+        If AnyShelved Then
+            RestoredCount := RestoreShelvedPolygons(Board);
+    End;
+
     Empty := LowerCase(ExtractJsonValue(Params, 'empty')) = 'true';
     Clean := Empty Or (LowerCase(ExtractJsonValue(Params, 'clean')) = 'true');
     Cleared := 0;
@@ -9308,7 +9420,7 @@ Begin
         PCBServer.SystemOptions.PolygonRepour := RepourMode;
     End;
 
-    If (Rebuilt > 0) Or (Cleared > 0) Then MarkDocDirtyByPath(Board.FileName);
+    If (Rebuilt > 0) Or (Cleared > 0) Or (RestoredCount > 0) Then MarkDocDirtyByPath(Board.FileName);
 
     Result := BuildSuccessResponse(RequestId,
         '{"repoured":' + BoolToJsonStr((Rebuilt > 0) And (Failed = 0))
@@ -9317,6 +9429,7 @@ Begin
         + ',"skipped":' + IntToStr(Skipped)
         + ',"rebuilt":' + IntToStr(Rebuilt)
         + ',"shelved":' + IntToStr(Shelved)
+        + ',"restored_shelved":' + IntToStr(RestoredCount)
         + ',"failed":' + IntToStr(Failed)
         + ',"clean":' + BoolToJsonStr(Clean)
         + ',"empty":' + BoolToJsonStr(Empty)
