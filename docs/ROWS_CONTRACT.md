@@ -23,11 +23,11 @@ Common parameters:
 
 | Param | Meaning |
 |---|---|
-| `doc` | `pcblib`, `pcb`, `schlib`, `sch` (required). |
+| `doc` | `pcblib`, `pcb`, `schlib`, `sch`, `project` (required). |
 | `kind` | One object kind of that doc (required): `track`, `arc`, `via`, `pad`, `text`, `pin`, `netlabel`, ... |
-| `units` | IGNORED by the bridge: every number on the wire is a scaled integer (see Numbers). The Python tool takes `mm`, `mil` (default `mil` for `schlib` / `sch`, `mm` for `pcblib` / `pcb`) or `coord` and converts. Board coordinates are ABSOLUTE (Altium's own origin, as the layout model and generic X / Y give them); library coordinates are from the footprint's reference. |
+| `units` | IGNORED by the bridge: every number on the wire is a scaled integer (see Numbers). The Python tool takes `mm`, `mil` (default `mil` for `schlib` / `sch` / `project`, `mm` for `pcblib` / `pcb`) or `coord` and converts. Board coordinates are ABSOLUTE (Altium's own origin, as the layout model and generic X / Y give them); library coordinates are from the footprint's reference. |
 | `library_path` | `pcblib` / `schlib`: the library; default the focused document. |
-| `document_path` | `sch`: an open sheet; default the sheet in front (a library in front is refused `NO_SCHDOC`). |
+| `document_path` | `sch`: an open sheet; default the sheet in front (a library in front is refused `NO_SCHDOC`). `project`: an open .PrjPcb; default the focused project. |
 
 ## Fields
 
@@ -92,6 +92,7 @@ object's own fields:
 | `pcb` | `owner` (`free` / `component`), `designator`, `pattern` |
 | `schlib` | `symbol`, `part`, `mode` |
 | `sch` | `doc` (sheet path) |
+| `project` | `sheet` (the part's sheet, full path) |
 
 ## The id
 
@@ -132,6 +133,31 @@ dash dot (lines and polylines), `color` packed BGR, polyline `vertices`
 0..3; line `x1 y1 x2 y2`; arc centre `x y`, `radius`, `start_angle`,
 `end_angle`.
 
+`project` `part` (AnnotationMatrix.pas): one row per PLACED sub-part of
+every sheet of the project. `id` = the sheet's full path, an `@` and the
+part's place: `path@x,y` (the place starts at the LAST `@`). Two parts
+never sit at one place on a sheet, the designator is what a write changes,
+and a unique id repeats on a sheet copied as a file: the place is the key,
+so a swap needs no temporary names. It is NOT an object address: it holds
+across saves and reloads until the part moves. An OPEN sheet is read from
+the sheet itself (its placed parts, first level); a sheet that is not open
+from the project's COMPILED MODEL (`DM_LogicalDocuments` -> `DM_Components`
+-> `DM_SubParts`), without being opened. The model equals the sheet field
+for field on an unchanged sheet, but for an open one it can hold an
+earlier compile: parts placed by script were missing after `DM_Compile`
+(measured AD 26.12). The reply counts `sheets_open` and
+`sheets_from_model`. Fields: `sheet`, `x`, `y` (the place, read-only),
+`designator`, `locked` (designator locked), `part` (part id), `part_locked`
+(writable), `part_count`, `designator_x` / `designator_y`, `unique_id` (the
+part's own id), `lib_ref`, `comment` (read-only). A write loads each sheet
+its rows name (no tab, the focused project kept), finds every row's part
+first (none, or two at one place, refuses the call), refuses a row that
+changes a LOCKED designator or part id unless the same row writes the lock
+or the request says `ignore_locks=true`, skips a row already as asked
+(`unchanged`), and returns each row's values before the write as `was`.
+Nothing is saved; `sheets` names the sheets changed. The
+`annotation_matrix.*` commands are the same reader and writer.
+
 ## Separators
 
 A row's fields, and a `where`'s conditions, are joined by a BACKTICK
@@ -162,6 +188,7 @@ Scope per doc:
 | `pcb` | the FOCUSED board only (`RowsFocusedBoard`). `net`, `designator` (comma list), `pattern` (footprint name, wildcards), `owner` = `free` / `component` / `all` (default `all`), `bounds` = x1,y1,x2,y2; tracks / arcs also `poured` = `exclude` (default) / `include` / `only` -- pour copper is noise to routing edits. Each object is checked against the whole scope again, so a route only saves time, never changes the answer. A bad scope value: `BAD_SCOPE` |
 | `schlib` | `symbol` = name or pattern (default the symbol on screen) |
 | `sch` | `document_path` = one open sheet (default the one in front); its own drawing only (first level) |
+| `project` | `document_path` = an open .PrjPcb (default the focused project); `sheet` = a file name or full path, wildcards; `compile` = `false` reads the model without compiling it first |
 
 `where` rules:
 - the field must be in the kind's table (else `BAD_FIELD`);
@@ -288,7 +315,8 @@ Reply data:
 `BAD_FIELD`, `READ_ONLY_FIELD`, `BAD_VALUE`, `BAD_WHERE`, `BAD_LAYER`,
 `BAD_ROWS`, `ROWS_REFUSED`, `BAD_SCOPE` (an owner / bounds / poured value it
 cannot take), `NO_PCBLIB` / `NO_PCB` / `NO_SCHLIB` / `NO_SCH`, `NO_FOOTPRINT`,
-`NO_SYMBOL` (schlib: no symbol on screen and no `symbol=`).
+`NO_SYMBOL` (schlib: no symbol on screen and no `symbol=`), `NO_PROJECT`
+(project: none focused and no `document_path`).
 
 Shared core helpers every kind uses rather than its own copy:
 `RowsFocusedBoard` (the focused PcbDoc, path-checked, never another board),

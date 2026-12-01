@@ -174,9 +174,21 @@ def _sch_value(field: str, v: str) -> str:
     return ""
 
 
+def _part_value(field: str, v: str) -> str:
+    """project part (AnnotationMatrix): a designator is never empty (a reset
+    is the prefix and a question mark), a part id counts from 1."""
+    if field == "designator" and not v.strip():
+        return "designator may not be empty (a reset is the prefix and ?, e.g. U?)"
+    if field == "part" and (not canonical_int(v.strip()) or _num(v) < 1):
+        return f"part takes a part number from 1, not \"{v}\""
+    return ""
+
+
 def _value_check(doc: str, kind: str):
     if doc in ("schlib", "sch") and kind in ("line", "polyline", "arc"):
         return _sch_value
+    if doc == "project" and kind == "part":
+        return _part_value
     if kind in ("via", "pad"):
         return lambda f, v: _pad_via_value(kind == "via", f, v)
     if kind == "track":

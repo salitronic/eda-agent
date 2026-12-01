@@ -147,6 +147,9 @@ QUESTIONS = [
     ("find the copper connected to pad U1.3", {"pcb_connected_copper"}),
     ("swap the designators R1 and R2 across the project",
      {"sch_rename_designators"}),
+    # AnnotationMatrix: numbering by the caller's own rules.
+    ("annotate with a different designator range on each sheet",
+     {"proj_annotation_matrix_get_state", "proj_annotation_matrix_set_state"}),
     ("place several parts from a dblib", {"sch_place_dblib_rows"}),
     ("move the 3d body of a footprint", {"lib_set_3d_body"}),
     ("is this board ready for dvt", {"design_phase_gate", "design_phase_standing"}),
