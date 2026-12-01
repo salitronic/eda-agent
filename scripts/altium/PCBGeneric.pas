@@ -811,6 +811,40 @@ Begin
     Result := True;
 End;
 
+{ A rule-driven via drops tenting writes on AD 26.11 (see PCB_SetViaTenting); }
+{ switch its mask cache to manual first so the flag sticks.                   }
+Procedure PCBManualMask(Via : IPCB_Via);
+Var
+    AsPad  : IPCB_Pad;
+    AsPrim : IPCB_Primitive;
+    Cache  : TPadCache;
+Begin
+    AsPad := Via;
+    AsPrim := AsPad;
+    Cache := AsPrim.GetState_Cache;
+    If Cache.SolderMaskExpansionValid <> eCacheManual Then
+    Begin
+        Cache.SolderMaskExpansionValid := eCacheManual;
+        AsPrim.SetState_Cache := Cache;
+    End;
+End;
+
+Function PCBTentOk(Via : IPCB_Via; IsTop : Boolean; Value : String) : Boolean;
+Var
+    Low : String;
+    Want : Boolean;
+Begin
+    Low := LowerCase(Value);
+    If (Low <> 'true') And (Low <> 'false') And (Low <> '1') And (Low <> '0') Then
+    Begin
+        Result := False;
+        Exit;
+    End;
+    Want := StrToBool(Value);
+    If IsTop Then Result := (Via.IsTenting_Top = Want)
+    Else Result := (Via.IsTenting_Bottom = Want);
+End;
+
 { The four testpoint flags (fabrication / assembly x top / bottom) on a via  }
 { or a pad, and a via's tenting. The flags are the designer's statement of   }
 { where a probe may land: READ here, never written.                          }
@@ -1234,6 +1268,7 @@ Begin
         Else If PropName = 'DetailString' Then Result := Obj.GetState_DetailString
         Else If PropName = 'DRCError' Then Result := BoolToJsonStr(Obj.DRCError)
         Else If PropName = 'UniqueID' Then Result := Obj.UniqueID
+        Else If PropName = 'UniqueId' Then Result := Obj.UniqueID
         Else If PropName = 'IsElectricalPrim' Then Result := BoolToJsonStr(Obj.IsElectricalPrim)
         Else If PropName = 'Selected'   Then Result := BoolToJsonStr(Obj.Selected)
         { Hidden from view (a component's designator or comment switched  }
@@ -2085,13 +2120,15 @@ Begin
         { then relink -- the order is the caller's, in one set string.       }
         Else If PropName = 'IsTenting_Top' Then
         Begin
-            If Oid = eViaObject Then Begin Via := Obj; Via.IsTenting_Top := StrToBool(Value); End
-            Else Matched := False;
+            If Oid = eViaObject Then Begin Via := Obj; PCBManualMask(Via);
+                Via.IsTenting_Top := StrToBool(Value); Refused := Not PCBTentOk(Via, True, Value);
+            End Else Matched := False;
         End
         Else If PropName = 'IsTenting_Bottom' Then
         Begin
-            If Oid = eViaObject Then Begin Via := Obj; Via.IsTenting_Bottom := StrToBool(Value); End
-            Else Matched := False;
+            If Oid = eViaObject Then Begin Via := Obj; PCBManualMask(Via);
+                Via.IsTenting_Bottom := StrToBool(Value); Refused := Not PCBTentOk(Via, False, Value);
+            End Else Matched := False;
         End
         Else If (PropName = 'Mode') Or (PropName = 'SizeTop') Or
                 (PropName = 'SizeMid') Or (PropName = 'SizeBottom') Then
@@ -2545,7 +2582,7 @@ Begin
         (PropName = 'ObjectId') Or (PropName = 'X') Or (PropName = 'Y') Or
         (PropName = 'Layer') Or (PropName = 'Descriptor') Or
         (PropName = 'DetailString') Or (PropName = 'DRCError') Or
-        (PropName = 'UniqueID') Or (PropName = 'IsElectricalPrim') Or
+        (PropName = 'UniqueID') Or (PropName = 'UniqueId') Or (PropName = 'IsElectricalPrim') Or
         (PropName = 'Selected') Or (PropName = 'IsHidden') Or (PropName = 'Net') Or
         (PropName = 'Net.Name') Or (PropName = 'X1') Or (PropName = 'Y1') Or
         (PropName = 'X2') Or (PropName = 'Y2') Or (PropName = 'Width') Or
@@ -2644,7 +2681,7 @@ End;
 Function KnownPCBPropertyList(Dummy : Integer) : String;
 Begin
     Result := 'ObjectId, X, Y, Layer, Descriptor, DetailString, DRCError, '
-        + 'UniqueID, IsElectricalPrim, Selected, IsHidden, Net, X1, Y1, '
+        + 'UniqueID, UniqueId, IsElectricalPrim, Selected, IsHidden, Net, X1, Y1, '
         + 'X2, Y2, Width, Radius, StartAngle, EndAngle, XCenter, YCenter, '
         + 'HoleSize, Size, TopShape, TopXSize, TopYSize, Rotation, Name, '
         + 'Text, Pattern, Designator, Comment, SourceDesignator, '
