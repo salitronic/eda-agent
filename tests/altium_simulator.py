@@ -957,10 +957,13 @@ class AltiumSimulator:
             return _build_success_response(rid, "[" + ",".join(items) + "]")
 
         elif action == "add_document":
+            if not str(params.get("document_path") or "").strip():
+                return _build_error_response(rid, "MISSING_PARAM",
+                                             "document_path is required")
             project = self._get_project(params)
             if project is None:
                 return _build_error_response(rid, "PROJECT_NOT_FOUND", "Project not found")
-            return _build_success_response(rid, '{"success":true}')
+            return _build_success_response(rid, '{"success":true,"added":true}')
 
         elif action == "remove_document":
             project = self._get_project(params)

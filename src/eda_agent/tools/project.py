@@ -768,11 +768,15 @@ def register_project_tools(mcp):
         """Add an existing document to a project.
 
         Args:
-            document_path: Full path to the document to add
+            document_path: Full absolute path to the document to add. An
+                empty or relative path is refused before anything changes.
             project_path: Optional project path. If None, uses active project.
 
         Returns:
-            Dictionary confirming the operation
+            added (true when the project now lists the file), already_listed
+            (true when it listed it before: nothing added), project_saved.
+            NOT_ADDED when the project does not list the file afterwards;
+            the project is then not saved.
         """
         bridge = get_bridge()
         params = {"document_path": document_path}
