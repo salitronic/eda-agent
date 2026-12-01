@@ -13478,7 +13478,8 @@ End;
 { auditor rounds a 0.65 mm pitch by 10 um, which a tolerance-based comparison }
 { against the datasheet cannot afford). Coordinates are relative to the       }
 { footprint's own origin. Per pad: centre, size, shape (with roundrect        }
-{ corner percentage), rotation, hole (size / width / type / plated), layer,   }
+{ corner percentage), rotation, hole (size / width / type / plated), smd,     }
+{ layer,                                                                       }
 { and the paste / solder mask expansions with whether each is a manual        }
 { override (Cache.*Valid = eCacheManual) or rule-driven.                      }
 { Params: footprint_name (required), library_path (optional, focused).       }
@@ -13683,6 +13684,11 @@ Begin
             Except
                 PadsJson := PadsJson + ',"plated":true';
             End;
+            { Altium stores Plated = False on many surface-mount pads, so     }
+            { plated alone cannot tell a mounting hole from an SMD pad; the  }
+            { pad says which it is (issue #484).                              }
+            Try PadsJson := PadsJson + ',"smd":' + BoolToJsonStr(Pad.IsSurfaceMount);
+            Except PadsJson := PadsJson + ',"smd":null'; End;
             PadsJson := PadsJson + ',"layer":"' + LayerStr + '"';
             { Whether the pad is selected in the editor, so a caller can act on }
             { the pads the user picked; and the stack mode (0 simple, 1 top-    }

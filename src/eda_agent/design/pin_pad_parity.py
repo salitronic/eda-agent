@@ -15,13 +15,24 @@ def _plated(pad: dict[str, Any]) -> bool:
     return str(pad.get("plated", "true")).strip().lower() not in ("false", "0", "no")
 
 
+def _surface_mount(pad: dict[str, Any]) -> bool:
+    return str(pad.get("smd", "false")).strip().lower() in ("true", "1", "yes")
+
+
+def _carries_net(pad: dict[str, Any]) -> bool:
+    """Plated, or surface mount. Altium stores Plated = False on many SMD
+    pads, so only an unplated pad that is not surface mount is a mounting
+    hole (issue #484). A read without ``smd`` goes by plated alone."""
+    return _plated(pad) or _surface_mount(pad)
+
+
 def pin_pad_parity(pins: Iterable[dict[str, Any]],
                    pads: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """``{ok, pins, pads, pins_without_pad, pads_without_pin, ignored_pads}``.
 
-    Every pin number needs a pad of that name, and every named plated pad
-    a pin. Pads with no name, and unplated holes, carry no net and are left
-    out (``ignored_pads``). Several pads of one name (an exposed pad drawn
+    Every pin number needs a pad of that name, and every named plated or
+    surface-mount pad a pin. Pads with no name, and unplated holes, carry
+    no net and are left out (``ignored_pads``). Several pads of one name (an exposed pad drawn
     in parts) and one number on several parts of a symbol are allowed.
     Alternate display modes of a pin are the same pin and count once.
     """
@@ -34,7 +45,7 @@ def pin_pad_parity(pins: Iterable[dict[str, Any]],
     ignored = 0
     for pad in pads:
         name = str(pad.get("name", "")).strip()
-        if not name or not _plated(pad):
+        if not name or not _carries_net(pad):
             ignored += 1
             continue
         named.append(name)
