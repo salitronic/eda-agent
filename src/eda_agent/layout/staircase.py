@@ -135,13 +135,7 @@ def refusal(found: dict[str, Any], what: str) -> dict[str, Any]:
     }
 
 
-def short(tracks: Iterable[Any], pads: Iterable[Any] = (), vias: Iterable[Any] = (),
-          limit: int = 20) -> dict[str, Any]:
-    """Tracks shorter than their own width that are not a stub into a pad
-    or a via: ``short_tracks`` (each ``net``, ``layer``, ``at``, ``length``
-    and ``width``, at most ``limit``) and ``short_track_count``. A track
-    with an end on a pad's copper or in a via is a stub, as is one marked
-    ``stub`` by whoever lists it. A length under the snap is no track."""
+def _land_cells(pads: Iterable[Any], vias: Iterable[Any]) -> dict[tuple[int, int], list]:
     lands = []
     for p in pads:
         for c in getattr(p, "copper", ()) or ():
@@ -155,10 +149,43 @@ def short(tracks: Iterable[Any], pads: Iterable[Any] = (), vias: Iterable[Any] =
         for cx in range(int((x - r) // 100), int((x + r) // 100) + 1):
             for cy in range(int((y - r) // 100), int((y + r) // 100) + 1):
                 cells.setdefault((cx, cy), []).append(land)
+    return cells
 
-    def landed(layer: str, x: float, y: float) -> bool:
-        return any((on is None or on == layer) and math.hypot(x - lx, y - ly) <= r + _SNAP
-                   for on, lx, ly, r in cells.get((int(x // 100), int(y // 100)), ()))
+
+def _point_landed(cells: dict[tuple[int, int], list], layer: str, x: float, y: float) -> bool:
+    return any((on is None or on == layer) and math.hypot(x - lx, y - ly) <= r + _SNAP
+               for on, lx, ly, r in cells.get((int(x // 100), int(y // 100)), ()))
+
+
+def landed_stubs(tracks: Iterable[Any], pads: Iterable[Any] = (),
+                 vias: Iterable[Any] = ()) -> set[int]:
+    """Indices of short tracks (length < width) whose end lands on a pad or via."""
+    cells = _land_cells(pads, vias)
+    stubs: set[int] = set()
+    for idx, t in enumerate(tracks):
+        try:
+            x1, y1 = float(_get(t, "x1")), float(_get(t, "y1"))
+            x2, y2 = float(_get(t, "x2")), float(_get(t, "y2"))
+            width = float(_get(t, "width", default=10))
+        except (TypeError, ValueError):
+            continue
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length <= _SNAP or length >= width:
+            continue
+        layer = str(_get(t, "layer", default="TopLayer"))
+        if _point_landed(cells, layer, x1, y1) or _point_landed(cells, layer, x2, y2):
+            stubs.add(idx)
+    return stubs
+
+
+def short(tracks: Iterable[Any], pads: Iterable[Any] = (), vias: Iterable[Any] = (),
+          limit: int = 20) -> dict[str, Any]:
+    """Tracks shorter than their own width that are not a stub into a pad
+    or a via: ``short_tracks`` (each ``net``, ``layer``, ``at``, ``length``
+    and ``width``, at most ``limit``) and ``short_track_count``. A track
+    with an end on a pad's copper or in a via is a stub, as is one marked
+    ``stub`` by whoever lists it. A length under the snap is no track."""
+    cells = _land_cells(pads, vias)
 
     found = []
     for t in tracks:
@@ -172,7 +199,7 @@ def short(tracks: Iterable[Any], pads: Iterable[Any] = (), vias: Iterable[Any] =
         if length <= _SNAP or length >= width or _get(t, "stub", default=False):
             continue
         layer = str(_get(t, "layer", default="TopLayer"))
-        if landed(layer, x1, y1) or landed(layer, x2, y2):
+        if _point_landed(cells, layer, x1, y1) or _point_landed(cells, layer, x2, y2):
             continue
         found.append({"net": str(_get(t, "net", "net_name", default="")), "layer": layer,
                       "at": [round(x1, 3), round(y1, 3)], "length": round(length, 3),
