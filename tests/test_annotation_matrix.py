@@ -93,8 +93,10 @@ def test_the_reader_opens_nothing_and_reads_an_open_sheet_from_the_sheet():
     for opener in ("SchDocByPathLoading", "OpenDocument", "AmxSheetDoc"):
         assert opener not in body, opener
     # an open sheet (found, never loaded) is walked itself, before the model
-    found = body.index("SchServer.GetSchDocumentByPath(Sheet)")
+    found = body.index("SheetDoc := ProjectSheet(Sheet);")
     assert found < body.index("SchIterator_Create") < body.index("DM_ComponentCount")
+    # a closed sheet is read from the model, so it is not reported as skipped
+    assert "If SheetDoc = Nil Then Dec(SheetsSkipped);" in body
     assert "SetState_IterationDepth(eIterateFirstLevel)" in body
     assert "AmxKeep(True, Comp" in body and "AmxKeep(False, Nil" in body
     # compile is skipped only when asked
