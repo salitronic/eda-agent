@@ -978,9 +978,9 @@ def register_generic_tools(mcp):
                 JumpersVisible, ChannelOffset and GroupNum; on a board
                 pad JumperID, SwapID_Pad, SwapID_Part, SwappedPadName and
                 OwnerPart_ID; on pads and vias PasteMaskExpansionMode and
-                SolderMaskExpansionMode (Altium's numbers: from the rule or
-                manual; fills and regions too), PasteMaskUsePercent, PasteMaskPercent and
-                PasteMaskEnabled; on any board object DetailString,
+                SolderMaskExpansionMode (Altium's numbers: rule or manual;
+                fills and regions too), PasteMaskUsePercent, PasteMaskPercent
+                and PasteMaskEnabled; on any board object DetailString,
                 DRCError, UniqueID and IsElectricalPrim (reads); on any
                 schematic object DescriptionString, IdentifierString and
                 ErrorString (reads); on tracks, arcs and vias IsPreRoute
