@@ -585,15 +585,22 @@ def _queue_is_alive(workspace_dir: Path) -> bool:
     Only ANOTHER session's marker counts: this session has one call in
     flight at a time, so a marker of its own is a leftover, and treating
     it as a queue would hide a dead loop from a session working alone.
+    A marker older than the longest call is a halted handler's leftover
+    too: nothing removes it while the loop is dead, and counting it kept
+    every ping waiting, ``relaunch``'s check for a live bridge included.
     """
+    from .script_crash import CALL_CEILING_S
+
+    now = time.time()
     try:
-        if time.time() - (workspace_dir / "queue.json").stat().st_mtime < _QUEUE_FRESH_S:
+        if now - (workspace_dir / "queue.json").stat().st_mtime < _QUEUE_FRESH_S:
             return True
     except OSError:
         pass
     own = f"progress_{_SESSION_TAG}-"
     try:
         return any(not p.name.lower().startswith(own)
+                   and now - p.stat().st_mtime < CALL_CEILING_S
                    for p in Path(workspace_dir).glob("progress_*.json"))
     except OSError:
         return False
