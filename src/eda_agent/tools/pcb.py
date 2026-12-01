@@ -6485,11 +6485,20 @@ def register_pcb_tools(mcp):
                                "added": len(added)}
         if not removed:
             return {**out, "dry_run": dry_run}
+        from ..layout.staircase import landed_stubs
+        stubs = landed_stubs(added, board.pads, board.vias)
+        create_rows = []
+        for idx, t in enumerate(added):
+            row: dict[str, Any] = {
+                "kind": "track", "layer": t.layer, "width": t.width,
+                "geom": [t.x1, t.y1, t.x2, t.y2], "net": t.net}
+            if idx in stubs:
+                row["stub"] = True
+            create_rows.append(row)
         geometry_map = {
             "delete": [{"kind": "track", "layer": t.layer, "width": t.width,
                         "key": [t.x1, t.y1, t.x2, t.y2]} for t in removed],
-            "create": [{"kind": "track", "layer": t.layer, "width": t.width,
-                        "geom": [t.x1, t.y1, t.x2, t.y2], "net": t.net} for t in added]}
+            "create": create_rows}
         map_path = get_config().workspace_dir / "tidy_tracks_map.json"
         map_path.write_text(json.dumps(geometry_map), encoding="utf-8")
         out["map"] = _map_summary(await pcb_apply_geometry_map(
