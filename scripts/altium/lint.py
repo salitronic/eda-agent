@@ -38,6 +38,7 @@ PAS_FILES = [
     "RowsPadVia.pas",
     "RowsSchLib.pas",
     "RowsSchGraph.pas",
+    "RowsCreate.pas",
     "Rows.pas",
     "Audit.pas",
     "StatusForm.pas",

@@ -37,6 +37,13 @@ Begin
     If Kind = 'line' Then Result := eLine
     Else If Kind = 'polyline' Then Result := ePolyline
     Else If Kind = 'arc' Then Result := eArc
+    Else If Kind = 'polygon' Then Result := ePolygon
+    Else If Kind = 'rectangle' Then Result := eRectangle
+    Else If Kind = 'text' Then Result := eLabel
+    Else If Kind = 'frame' Then Result := eTextFrame
+    Else If Kind = 'round_rectangle' Then Result := eRoundRectangle
+    Else If Kind = 'ellipse' Then Result := eEllipse
+    Else If Kind = 'elliptical_arc' Then Result := eEllipticalArc
     Else Result := 0;
 End;
 
@@ -52,6 +59,28 @@ Begin
     Else If Kind = 'polyline' Then
         Result := Ctx + '|vertices:v:w|points:i:r|width:i:w|style:i:w|color:i:w'
             + '|start_shape:s:w|end_shape:s:w|shape_size:i:w'
+    Else If Kind = 'polygon' Then
+        Result := Ctx + '|vertices:v:w|points:i:r|width:i:w|color:i:w|fill:i:w'
+            + '|solid:b:w|transparent:b:w'
+    Else If Kind = 'rectangle' Then
+        Result := Ctx + '|x1:l:w|y1:l:w|x2:l:w|y2:l:w|width:i:w|color:i:w|fill:i:w'
+            + '|solid:b:w|transparent:b:w'
+    Else If Kind = 'text' Then
+        Result := Ctx + '|x:l:w|y:l:w|text:s:w|font_id:i:w|color:i:w'
+            + '|orientation:i:w|justification:i:w'
+    Else If Kind = 'frame' Then
+        Result := Ctx + '|x1:l:w|y1:l:w|x2:l:w|y2:l:w|text:s:w|font_id:i:w|align:s:w'
+            + '|width:i:w|color:i:w|fill:i:w|text_color:i:w|solid:b:w|border:b:w'
+            + '|wrap:b:w|clip:b:w|margin:l:w'
+    Else If Kind = 'round_rectangle' Then
+        Result := Ctx + '|x1:l:w|y1:l:w|x2:l:w|y2:l:w|corner_x:l:w|corner_y:l:w'
+            + '|width:i:w|color:i:w|fill:i:w|solid:b:w'
+    Else If Kind = 'ellipse' Then
+        Result := Ctx + '|x:l:w|y:l:w|radius:l:w|radius_y:l:w|width:i:w|color:i:w'
+            + '|fill:i:w|solid:b:w|transparent:b:w'
+    Else If Kind = 'elliptical_arc' Then
+        Result := Ctx + '|x:l:w|y:l:w|radius:l:w|radius_y:l:w|start_angle:a:w'
+            + '|end_angle:a:w|width:i:w|color:i:w'
     Else
         Result := Ctx + '|x:l:w|y:l:w|radius:l:w|start_angle:a:w|end_angle:a:w'
             + '|width:i:w|color:i:w';
@@ -107,6 +136,7 @@ End;
 Function RowsSGAnchor(Obj : ISch_GraphicalObject; Kind : String) : String;
 Var
     Poly : ISch_Polyline;
+    Pgn : ISch_Polygon;
     P : TLocation;
 Begin
     Result := '';
@@ -116,6 +146,12 @@ Begin
             Poly := Obj;
             If Poly.VerticesCount < 1 Then Exit;
             P := Poly.Vertex[1];
+        End
+        Else If Kind = 'polygon' Then
+        Begin
+            Pgn := Obj;
+            If Pgn.VerticesCount < 1 Then Exit;
+            P := Pgn.Vertex[1];
         End
         Else
             P := Obj.Location;
@@ -139,6 +175,13 @@ Var
     Ln : ISch_Line;
     Poly : ISch_Polyline;
     Arc : ISch_Arc;
+    Pgn : ISch_Polygon;
+    Rect : ISch_Rectangle;
+    Lbl : ISch_Label;
+    TF : ISch_TextFrame;
+    RR : ISch_RoundRectangle;
+    Ell : ISch_Ellipse;
+    ElArc : ISch_EllipticalArc;
     P : TLocation;
 Begin
     Result := '';
@@ -189,6 +232,132 @@ Begin
             Else If Field = 'radius' Then Result := RowsLen(Arc.Radius, 'coord')
             Else If Field = 'start_angle' Then Result := RowsAngle(Arc.StartAngle)
             Else If Field = 'end_angle' Then Result := RowsAngle(Arc.EndAngle);
+        End
+        Else If Kind = 'polygon' Then
+        Begin
+            Pgn := Obj;
+            If Field = 'width' Then Result := IntToStr(Pgn.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(Pgn.Color)
+            Else If Field = 'fill' Then Result := IntToStr(Pgn.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(Pgn.IsSolid)
+            Else If Field = 'transparent' Then Result := BoolToJsonStr(Pgn.Transparent)
+            Else If Field = 'vertices' Then Result := RowsSGVertices(Pgn)
+            Else If Field = 'points' Then Result := IntToStr(Pgn.VerticesCount);
+        End
+        Else If Kind = 'rectangle' Then
+        Begin
+            Rect := Obj;
+            If Field = 'width' Then Result := IntToStr(Rect.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(Rect.Color)
+            Else If Field = 'fill' Then Result := IntToStr(Rect.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(Rect.IsSolid)
+            Else If Field = 'transparent' Then Result := BoolToJsonStr(Rect.Transparent)
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := Rect.Location;
+                If Field = 'x1' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := Rect.Corner;
+                If Field = 'x2' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'text' Then
+        Begin
+            Lbl := Obj;
+            If Field = 'text' Then Result := Lbl.Text
+            Else If Field = 'font_id' Then Result := IntToStr(Lbl.FontId)
+            Else If Field = 'color' Then Result := IntToStr(Lbl.Color)
+            Else If Field = 'orientation' Then Result := IntToStr(Lbl.Orientation)
+            Else If Field = 'justification' Then Result := IntToStr(Lbl.Justification)
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Lbl.Location;
+                If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'frame' Then
+        Begin
+            TF := Obj;
+            If Field = 'text' Then Result := TF.Text
+            Else If Field = 'font_id' Then Result := IntToStr(TF.FontId)
+            Else If Field = 'width' Then Result := IntToStr(TF.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(TF.Color)
+            Else If Field = 'fill' Then Result := IntToStr(TF.AreaColor)
+            Else If Field = 'text_color' Then Result := IntToStr(TF.TextColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(TF.IsSolid)
+            Else If Field = 'border' Then Result := BoolToJsonStr(TF.ShowBorder)
+            Else If Field = 'wrap' Then Result := BoolToJsonStr(TF.WordWrap)
+            Else If Field = 'clip' Then Result := BoolToJsonStr(TF.ClipToRect)
+            Else If Field = 'margin' Then Result := IntToStr(TF.TextMargin)
+            Else If Field = 'align' Then
+            Begin
+                If TF.Alignment = eHorizontalCentreAlign Then Result := 'center'
+                Else If TF.Alignment = eRightAlign Then Result := 'right'
+                Else Result := 'left';
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := TF.Location;
+                If Field = 'x1' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := TF.Corner;
+                If Field = 'x2' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'round_rectangle' Then
+        Begin
+            RR := Obj;
+            If Field = 'width' Then Result := IntToStr(RR.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(RR.Color)
+            Else If Field = 'fill' Then Result := IntToStr(RR.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(RR.IsSolid)
+            Else If Field = 'corner_x' Then Result := RowsLen(RR.CornerXRadius, 'coord')
+            Else If Field = 'corner_y' Then Result := RowsLen(RR.CornerYRadius, 'coord')
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := RR.Location;
+                If Field = 'x1' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := RR.Corner;
+                If Field = 'x2' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'ellipse' Then
+        Begin
+            Ell := Obj;
+            If Field = 'width' Then Result := IntToStr(Ell.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(Ell.Color)
+            Else If Field = 'fill' Then Result := IntToStr(Ell.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(Ell.IsSolid)
+            Else If Field = 'transparent' Then Result := BoolToJsonStr(Ell.Transparent)
+            Else If Field = 'radius' Then Result := RowsLen(Ell.Radius, 'coord')
+            Else If Field = 'radius_y' Then Result := RowsLen(Ell.SecondaryRadius, 'coord')
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Ell.Location;
+                If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'elliptical_arc' Then
+        Begin
+            ElArc := Obj;
+            If Field = 'width' Then Result := IntToStr(ElArc.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(ElArc.Color)
+            Else If Field = 'radius' Then Result := RowsLen(ElArc.Radius, 'coord')
+            Else If Field = 'radius_y' Then Result := RowsLen(ElArc.SecondaryRadius, 'coord')
+            Else If Field = 'start_angle' Then Result := RowsAngle(ElArc.StartAngle)
+            Else If Field = 'end_angle' Then Result := RowsAngle(ElArc.EndAngle)
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := ElArc.Location;
+                If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
         End;
     Except
         Result := '';
@@ -236,6 +405,13 @@ Var
     Ln : ISch_Line;
     Poly : ISch_Polyline;
     Arc : ISch_Arc;
+    Pgn : ISch_Polygon;
+    Rect : ISch_Rectangle;
+    Lbl : ISch_Label;
+    TF : ISch_TextFrame;
+    RR : ISch_RoundRectangle;
+    Ell : ISch_Ellipse;
+    ElArc : ISch_EllipticalArc;
     P : TLocation;
     Xs, Ys : TStringList;
     I, N : Integer;
@@ -360,6 +536,354 @@ Begin
             Else If Field = 'end_angle' Then
             Begin
                 Arc.EndAngle := RowsAngleDeg(V);
+                Result := True;
+            End;
+        End
+        Else If Kind = 'polygon' Then
+        Begin
+            Pgn := Obj;
+            If Field = 'width' Then
+            Begin
+                Pgn.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Pgn.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                Pgn.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                Pgn.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'transparent' Then
+            Begin
+                Pgn.Transparent := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'vertices' Then
+            Begin
+                Xs := TStringList.Create;
+                Ys := TStringList.Create;
+                Try
+                    If Not RowsSGPoints(V, Xs, Ys) Then Exit;
+                    { an area needs three corners }
+                    If Xs.Count < 3 Then Exit;
+                    Pgn.VerticesCount := Xs.Count;
+                    For I := 1 To Xs.Count Do
+                        Pgn.Vertex[I] := Point(StrToInt(Xs.Strings[I - 1]),
+                            StrToInt(Ys.Strings[I - 1]));
+                    Result := Pgn.VerticesCount = Xs.Count;
+                Finally
+                    Xs.Free;
+                    Ys.Free;
+                End;
+            End;
+        End
+        Else If Kind = 'rectangle' Then
+        Begin
+            Rect := Obj;
+            If Field = 'width' Then
+            Begin
+                Rect.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Rect.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                Rect.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                Rect.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'transparent' Then
+            Begin
+                Rect.Transparent := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := Rect.Location;
+                If Field = 'x1' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Rect.Location := P;
+                Result := True;
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := Rect.Corner;
+                If Field = 'x2' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Rect.Corner := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'text' Then
+        Begin
+            Lbl := Obj;
+            If Field = 'text' Then
+            Begin
+                Lbl.Text := Value;
+                Result := True;
+            End
+            Else If Field = 'font_id' Then
+            Begin
+                { font ids start at 1 and belong to this Altium session }
+                If RowsIntOr(V, 0) < 1 Then Exit;
+                Lbl.FontId := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Lbl.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'orientation' Then
+            Begin
+                If (RowsIntOr(V, -1) < 0) Or (RowsIntOr(V, -1) > 3) Then Exit;
+                Lbl.Orientation := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'justification' Then
+            Begin
+                If (RowsIntOr(V, -1) < 0) Or (RowsIntOr(V, -1) > 8) Then Exit;
+                Lbl.Justification := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Lbl.Location;
+                If Field = 'x' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Lbl.Location := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'frame' Then
+        Begin
+            TF := Obj;
+            If Field = 'text' Then
+            Begin
+                TF.Text := Value;
+                Result := True;
+            End
+            Else If Field = 'font_id' Then
+            Begin
+                If RowsIntOr(V, 0) < 1 Then Exit;
+                TF.FontId := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'width' Then
+            Begin
+                TF.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                TF.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                TF.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'text_color' Then
+            Begin
+                TF.TextColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                TF.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'border' Then
+            Begin
+                TF.ShowBorder := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'wrap' Then
+            Begin
+                TF.WordWrap := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'clip' Then
+            Begin
+                TF.ClipToRect := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'margin' Then
+            Begin
+                If RowsIntOr(V, -1) < 0 Then Exit;
+                TF.TextMargin := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'align' Then
+            Begin
+                If LowerCase(V) = 'center' Then TF.Alignment := eHorizontalCentreAlign
+                Else If LowerCase(V) = 'right' Then TF.Alignment := eRightAlign
+                Else If LowerCase(V) = 'left' Then TF.Alignment := eLeftAlign
+                Else Exit;
+                Result := True;
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := TF.Location;
+                If Field = 'x1' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                TF.Location := P;
+                Result := True;
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := TF.Corner;
+                If Field = 'x2' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                TF.Corner := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'round_rectangle' Then
+        Begin
+            RR := Obj;
+            If Field = 'width' Then
+            Begin
+                RR.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                RR.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                RR.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                RR.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'corner_x' Then
+            Begin
+                RR.CornerXRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'corner_y' Then
+            Begin
+                RR.CornerYRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := RR.Location;
+                If Field = 'x1' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                RR.Location := P;
+                Result := True;
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := RR.Corner;
+                If Field = 'x2' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                RR.Corner := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'ellipse' Then
+        Begin
+            Ell := Obj;
+            If Field = 'width' Then
+            Begin
+                Ell.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Ell.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                Ell.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                Ell.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'transparent' Then
+            Begin
+                Ell.Transparent := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'radius' Then
+            Begin
+                Ell.Radius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'radius_y' Then
+            Begin
+                Ell.SecondaryRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Ell.Location;
+                If Field = 'x' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Ell.Location := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'elliptical_arc' Then
+        Begin
+            ElArc := Obj;
+            If Field = 'width' Then
+            Begin
+                ElArc.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                ElArc.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'radius' Then
+            Begin
+                ElArc.Radius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'radius_y' Then
+            Begin
+                ElArc.SecondaryRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'start_angle' Then
+            Begin
+                ElArc.StartAngle := RowsAngleDeg(V);
+                Result := True;
+            End
+            Else If Field = 'end_angle' Then
+            Begin
+                ElArc.EndAngle := RowsAngleDeg(V);
+                Result := True;
+            End
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := ElArc.Location;
+                If Field = 'x' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                ElArc.Location := P;
                 Result := True;
             End;
         End;

@@ -53,9 +53,63 @@ Begin
         + '|poured:b:r|keepout:b:r|locked:b:r|selected:b:r';
 End;
 
+{ The text table: every text of the board, a part's designator and comment  }
+{ included. role = designator / comment / part (another text a part owns) /  }
+{ free. text = the stored string, shown = what is drawn. left .. top = the   }
+{ box Altium draws it in. A designator's text is not written here: that     }
+{ renames the part. text_kind 0 stroke / 1 TrueType / 2 barcode; font_id 1   }
+{ Default / 2 Sans Serif / 3 Serif (stroke fonts).                           }
+Function RowsPcbTextSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|owner:s:r|designator:s:r|pattern:s:r|role:s:r'
+        + '|layer:s:w|layer_name:s:r|text:s:w|shown:s:r'
+        + '|x:l:w|y:l:w|rotation:a:w|height:l:w|stroke_width:l:w|mirrored:b:w'
+        + '|text_kind:i:w|font_id:i:w|font_name:s:w|bold:b:w|italic:b:w'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|locked:b:r|selected:b:r';
+End;
+
+{ The part table: a placed component. x / y = its origin; a write MOVES the }
+{ part with everything it owns. left .. top = its box without designator   }
+{ and comment. name_auto / comment_auto = Altium's autoposition number (0  }
+{ manual). union = its union number, written to the part and all it owns.  }
+Function RowsPcbPartSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|designator:s:r|pattern:s:r|comment:s:r|layer:s:r|layer_name:s:r'
+        + '|x:l:w|y:l:w|rotation:a:w|locked:b:w|name_on:b:w|comment_on:b:w'
+        + '|name_auto:i:w|comment_auto:i:w|lock_strings:b:w|lock_primitives:b:w'
+        + '|union:i:w|left:l:r|bottom:l:r|right:l:r|top:l:r|height:l:r|selected:b:r';
+End;
+
+{ The region table: outline = every vertex x,y (absolute), with the sweep }
+{ of the edge that leaves it when that edge is a true arc (degrees, positive }
+{ counter-clockwise). name = the tag a tool finds its own regions by.       }
+{ region_kind is Altiums number (0 copper). poured = a piece of a pour.     }
+Function RowsPcbRegionSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|owner:s:r|designator:s:r|pattern:s:r|net:s:r'
+        + '|layer:s:w|layer_name:s:r|outline:o:w|name:s:w'
+        + '|region_kind:i:r|holes:i:r|arcs:i:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r'
+        + '|poured:b:r|keepout:b:r|locked:b:r|selected:b:r';
+End;
+
 Function RowsPcbSpec(Kind : String) : String;
 Begin
-    If Kind = 'arc' Then Result := RowsPcbArcSpec(0) Else Result := RowsPcbTrackSpec(0);
+    If Kind = 'arc' Then Result := RowsPcbArcSpec(0)
+    Else If Kind = 'region' Then Result := RowsPcbRegionSpec(0)
+    Else If Kind = 'text' Then Result := RowsPcbTextSpec(0)
+    Else If Kind = 'part' Then Result := RowsPcbPartSpec(0)
+    Else Result := RowsPcbTrackSpec(0);
+End;
+
+{ The object id a kind walks. }
+Function RowsPcbObjType(Kind : String) : Integer;
+Begin
+    If Kind = 'arc' Then Result := eArcObject
+    Else If Kind = 'region' Then Result := eRegionObject
+    Else If Kind = 'text' Then Result := eTextObject
+    Else If Kind = 'part' Then Result := eComponentObject
+    Else Result := eTrackObject;
 End;
 
 {..............................................................................}
@@ -205,7 +259,7 @@ End;
 { circle, everything else as the core compares an equal.                    }
 Function RowsPcbFieldSame(Spec : String; Field : String; Have : String; Want : String) : Boolean;
 Begin
-    If (Field = 'start_angle') Or (Field = 'end_angle') Then
+    If (Field = 'start_angle') Or (Field = 'end_angle') Or (Field = 'rotation') Then
         Result := RowsAngleSame(Have, Want)
     Else
         Result := RowsCondHolds(RowsFieldType(Spec, Field), Have, '=', Want);
@@ -251,8 +305,14 @@ Begin
     Desig := '';
     Pat := '';
     Try
-        If Not Obj.InComponent Then Exit;
-        Comp := Obj.Component;
+        { a part is its own owner }
+        If Obj.ObjectId = eComponentObject Then
+            Comp := Obj
+        Else
+        Begin
+            If Not Obj.InComponent Then Exit;
+            Comp := Obj.Component;
+        End;
         If Comp = Nil Then Exit;
         Result := True;
         Txt := Comp.Name;
@@ -319,6 +379,241 @@ Begin
     Result := V;
 End;
 
+{ One own field of a board text, '' when unreadable. }
+Function RowsPcbTextOwnGet(Obj : IPCB_Primitive; Field : String; Units : String) : String;
+Var
+    Txt : IPCB_Text;
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Txt := Obj;
+        If Field = 'role' Then
+        Begin
+            If Txt.IsDesignator Then V := 'designator'
+            Else If Txt.IsComment Then V := 'comment'
+            Else If Txt.InComponent Then V := 'part'
+            Else V := 'free';
+        End
+        Else If Field = 'text' Then V := Txt.UnderlyingString
+        Else If Field = 'shown' Then V := Txt.Text
+        Else If Field = 'x' Then V := RowsLen(Txt.XLocation, Units)
+        Else If Field = 'y' Then V := RowsLen(Txt.YLocation, Units)
+        Else If Field = 'rotation' Then V := RowsAngle(Txt.Rotation)
+        Else If Field = 'height' Then V := RowsLen(Txt.Size, Units)
+        Else If Field = 'stroke_width' Then V := RowsLen(Txt.Width, Units)
+        Else If Field = 'mirrored' Then V := BoolToJsonStr(Txt.MirrorFlag)
+        Else If Field = 'text_kind' Then V := IntToStr(Txt.TextKind)
+        Else If Field = 'font_id' Then V := IntToStr(Txt.FontID)
+        Else If Field = 'font_name' Then V := Txt.FontName
+        Else If Field = 'bold' Then V := BoolToJsonStr(Txt.Bold)
+        Else If Field = 'italic' Then V := BoolToJsonStr(Txt.Italic)
+        Else If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right') Or (Field = 'top') Then
+        Begin
+            Rect := Txt.BoundingRectangle;
+            L := Rect.Left;
+            B := Rect.Bottom;
+            R := Rect.Right;
+            T := Rect.Top;
+            If Field = 'left' Then V := RowsLen(L, Units)
+            Else If Field = 'bottom' Then V := RowsLen(B, Units)
+            Else If Field = 'right' Then V := RowsLen(R, Units)
+            Else V := RowsLen(T, Units);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ One own field of a part, '' when unreadable. }
+Function RowsPcbPartOwnGet(Obj : IPCB_Primitive; Field : String; Units : String) : String;
+Var
+    Comp : IPCB_Component;
+    Txt : IPCB_Text;
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Comp := Obj;
+        If Field = 'comment' Then
+        Begin
+            Txt := Comp.Comment;
+            If Txt <> Nil Then V := Txt.Text;
+        End
+        Else If Field = 'x' Then V := RowsLen(Comp.x, Units)
+        Else If Field = 'y' Then V := RowsLen(Comp.y, Units)
+        Else If Field = 'rotation' Then V := RowsAngle(Comp.Rotation)
+        Else If Field = 'name_on' Then V := BoolToJsonStr(Comp.NameOn)
+        Else If Field = 'comment_on' Then V := BoolToJsonStr(Comp.CommentOn)
+        Else If Field = 'name_auto' Then V := IntToStr(Comp.NameAutoPosition)
+        Else If Field = 'comment_auto' Then V := IntToStr(Comp.CommentAutoPosition)
+        Else If Field = 'lock_strings' Then V := BoolToJsonStr(Comp.LockStrings)
+        Else If Field = 'lock_primitives' Then V := BoolToJsonStr(Comp.PrimitiveLock)
+        Else If Field = 'union' Then V := IntToStr(Comp.UnionIndex)
+        Else If Field = 'height' Then V := RowsLen(Comp.Height, Units)
+        Else If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right') Or (Field = 'top') Then
+        Begin
+            Rect := Comp.BoundingRectangleNoNameComment;
+            L := Rect.Left;
+            B := Rect.Bottom;
+            R := Rect.Right;
+            T := Rect.Top;
+            If Field = 'left' Then V := RowsLen(L, Units)
+            Else If Field = 'bottom' Then V := RowsLen(B, Units)
+            Else If Field = 'right' Then V := RowsLen(R, Units)
+            Else V := RowsLen(T, Units);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ Write one field of a board text. False when it raised, the value is not }
+{ one Altium has, or the field is not written here.                        }
+Function RowsPcbTextSet(Obj : IPCB_Primitive; Field : String; Value : String;
+    Units : String; Layer : TLayer) : Boolean;
+Var
+    Txt : IPCB_Text;
+    N : Integer;
+    Flag : Boolean;
+Begin
+    Result := True;
+    Try
+        Txt := Obj;
+        N := RowsIntOr(Trim(Value), -1);
+        Flag := LowerCase(Trim(Value)) = 'true';
+        If Field = 'layer' Then Txt.Layer := Layer
+        Else If Field = 'text' Then
+        Begin
+            { a designator's text is the part's name: not renamed from here }
+            If Txt.IsDesignator Then Result := False
+            Else Txt.Text := Value;
+        End
+        Else If Field = 'x' Then Txt.XLocation := RowsCoord(Value, Units)
+        Else If Field = 'y' Then Txt.YLocation := RowsCoord(Value, Units)
+        Else If Field = 'rotation' Then
+        Begin
+            { A designator turns about its centre and Altium brings its   }
+            { anchor up to date only at the next geometry operation: the  }
+            { zero move does that, so an x / y after it lands (#305).     }
+            Txt.Rotation := RowsAngleDeg(Value);
+            Txt.MoveByXY(0, 0);
+        End
+        Else If Field = 'height' Then Txt.Size := RowsCoord(Value, Units)
+        Else If Field = 'stroke_width' Then Txt.Width := RowsCoord(Value, Units)
+        Else If Field = 'mirrored' Then Txt.MirrorFlag := Flag
+        Else If Field = 'text_kind' Then
+        Begin
+            If (N < 0) Or (N > 2) Then Result := False
+            Else
+            Begin
+                Txt.TextKind := N;
+                Txt.UseTTFonts := N = 1;
+            End;
+        End
+        Else If Field = 'font_id' Then
+        Begin
+            If (N < 1) Or (N > 3) Then Result := False
+            Else Txt.FontID := N;
+        End
+        Else If Field = 'font_name' Then
+        Begin
+            If Trim(Value) = '' Then Result := False
+            Else Txt.FontName := Value;
+        End
+        Else If Field = 'bold' Then Txt.Bold := Flag
+        Else If Field = 'italic' Then Txt.Italic := Flag
+        Else Result := False;
+    Except
+        Result := False;
+    End;
+End;
+
+{ Write one field of a part. x / y MOVE it (assigning x leaves the pads   }
+{ behind); the union goes to the part and everything it owns.             }
+Function RowsPcbPartSet(Obj : IPCB_Primitive; Field : String; Value : String;
+    Units : String) : Boolean;
+Var
+    Comp : IPCB_Component;
+    N, Delta : Integer;
+    Flag : Boolean;
+Begin
+    Result := True;
+    Try
+        Comp := Obj;
+        N := RowsIntOr(Trim(Value), -1);
+        Flag := LowerCase(Trim(Value)) = 'true';
+        If Field = 'x' Then
+        Begin
+            Delta := RowsCoord(Value, Units) - Comp.x;
+            If Delta <> 0 Then Comp.MoveByXY(Delta, 0);
+        End
+        Else If Field = 'y' Then
+        Begin
+            Delta := RowsCoord(Value, Units) - Comp.y;
+            If Delta <> 0 Then Comp.MoveByXY(0, Delta);
+        End
+        Else If Field = 'rotation' Then Comp.Rotation := RowsAngleDeg(Value)
+        Else If Field = 'locked' Then Comp.Moveable := Not Flag
+        Else If Field = 'name_on' Then Comp.NameOn := Flag
+        Else If Field = 'comment_on' Then Comp.CommentOn := Flag
+        Else If Field = 'name_auto' Then
+        Begin
+            If N < 0 Then Result := False Else Comp.ChangeNameAutoposition(N);
+        End
+        Else If Field = 'comment_auto' Then
+        Begin
+            If N < 0 Then Result := False Else Comp.ChangeCommentAutoposition(N);
+        End
+        Else If Field = 'lock_strings' Then Comp.LockStrings := Flag
+        Else If Field = 'lock_primitives' Then Comp.PrimitiveLock := Flag
+        Else If Field = 'union' Then
+        Begin
+            If N < 0 Then Result := False Else PCBSetComponentUnion(Comp, N);
+        End
+        Else Result := False;
+    Except
+        Result := False;
+    End;
+End;
+
+{ One own field of a board region, '' when unreadable. }
+Function RowsPcbRegionOwnGet(Obj : IPCB_Primitive; Field : String) : String;
+Var
+    Rgn : IPCB_Region;
+Begin
+    Result := '';
+    Try
+        Rgn := Obj;
+        Result := RowsRegionOwnGet(Rgn, Field, 0, 0);
+    Except
+        Result := '';
+    End;
+End;
+
+{ Write one field of a board region. False when it raised. }
+Function RowsPcbRegionSet(Obj : IPCB_Primitive; Field : String; Value : String;
+    Layer : TLayer) : Boolean;
+Var
+    Rgn : IPCB_Region;
+Begin
+    Result := False;
+    Try
+        Rgn := Obj;
+        Result := RowsRegionSet(Rgn, Field, Value, 0, 0, Layer);
+        If Result And (Field = 'outline') Then
+            Try Rgn.GraphicallyInvalidate; Except End;
+    Except
+        Result := False;
+    End;
+End;
+
 { One field of a board track or arc as text in the call unit; '' when it   }
 { cannot be read.                                                           }
 Function RowsPcbGet(Obj : IPCB_Primitive; Kind : String; Field : String; Units : String;
@@ -342,6 +637,9 @@ Begin
             'selected':   V := BoolToJsonStr(Obj.Selected);
         Else
             If Kind = 'arc' Then V := RowsPcbArcOwnGet(Obj, Field, Units)
+            Else If Kind = 'region' Then V := RowsPcbRegionOwnGet(Obj, Field)
+            Else If Kind = 'text' Then V := RowsPcbTextOwnGet(Obj, Field, Units)
+            Else If Kind = 'part' Then V := RowsPcbPartOwnGet(Obj, Field, Units)
             Else V := RowsPcbTrackOwnGet(Obj, Field, Units);
         End;
     Except
@@ -359,6 +657,21 @@ Var
     Arc : IPCB_Arc;
 Begin
     Result := True;
+    If Kind = 'text' Then
+    Begin
+        Result := RowsPcbTextSet(Obj, Field, Value, Units, Layer);
+        Exit;
+    End;
+    If Kind = 'part' Then
+    Begin
+        Result := RowsPcbPartSet(Obj, Field, Value, Units);
+        Exit;
+    End;
+    If Kind = 'region' Then
+    Begin
+        Result := RowsPcbRegionSet(Obj, Field, Value, Layer);
+        Exit;
+    End;
     Try
         If Kind = 'arc' Then
         Begin
@@ -409,8 +722,16 @@ Begin
     Try
         If HasLayer Then
             If Obj.Layer <> LayerId Then Exit;
-        InComp := Obj.InComponent;
-        InPoly := Obj.InPolygon;
+        If Obj.ObjectId = eComponentObject Then
+        Begin
+            InComp := True;
+            InPoly := False;
+        End
+        Else
+        Begin
+            InComp := Obj.InComponent;
+            InPoly := Obj.InPolygon;
+        End;
         If Not RowsPcbOwnerKeeps(OwnerWant, PouredWant, InComp, InPoly) Then Exit;
         If (Desigs.Count > 0) Or (PatWant <> '') Then
         Begin
@@ -451,6 +772,7 @@ Var
     Addr, Line, Have : String;
     I, K : Integer;
     Keep : Boolean;
+    CellT, CellV : String;
 Begin
     Result := False;
     Addr := '';
@@ -496,6 +818,12 @@ Begin
     End;
     If Not Keep Then Exit;
     Inc(Matched);
+    { Mode collect (a removal): the object itself, no row. }
+    If Mode = 'collect' Then
+    Begin
+        Found.Add(Obj);
+        Exit;
+    End;
     If Matched <= Offset Then Exit;
     If (Limit > 0) And (Lines.Count >= Limit) Then
     Begin
@@ -506,11 +834,14 @@ Begin
     Line := '';
     For I := 0 To Fields.Count - 1 Do
     Begin
-        If Line <> '' Then Line := Line + ',';
-        Line := Line + RowsCellCached(Types.Strings[I],
-            RowsPcbGet(Obj, Kind, Fields.Strings[I], Units, Board), I, CellCache);
+        CellV := RowsPcbGet(Obj, Kind, Fields.Strings[I], Units, Board);
+        CellT := Types.Strings[I];
+        If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+            Line := Line + ',' + CellV
+        Else
+            Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
     End;
-    Lines.Add('[' + Line + ']');
+    Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
 End;
 
 { THE WALK: one route, every object it hands out visited. Returns the route. }
@@ -537,14 +868,17 @@ Var
     Seen : TStringList;
     Stop, Take : Boolean;
 Begin
-    If Kind = 'arc' Then ObjType := eArcObject Else ObjType := eTrackObject;
+    ObjType := RowsPcbObjType(Kind);
     Route := RowsPcbRoute(NetWant, Desigs.Count, PatWant, OwnerWant, HasBounds);
     Result := Route;
     Stop := False;
     Seen := Nil;
     { Only the net route with pours can hand out one object twice (a pour   }
     { piece is not in the net group, but keep the guard where it is cheap). }
-    If (Route = 'net') And (PouredWant <> 'exclude') Then
+    { A part's designator and comment are handed out by name on the         }
+    { component route, and may be in its group too.                         }
+    If ((Route = 'net') And (PouredWant <> 'exclude'))
+        Or ((Route = 'component') And (Kind = 'text')) Then
     Begin
         Seen := TStringList.Create;
         Seen.Sorted := True;
@@ -659,6 +993,37 @@ Begin
                         Value := '';
                         Try Value := Comp.Pattern; Except End;
                         Take := FilterWildMatch(Value, PatWant);
+                    End;
+                    { the part itself }
+                    If Take And (Kind = 'part') Then
+                    Begin
+                        Stop := RowsPcbVisit(Comp, Board, CellCache, Kind, Mode, Units, HasLayer,
+                            LayerId, OwnerWant, PouredWant, Desigs, PatWant, HasBounds,
+                            BL, BB, BR, BT, Fields, Types, CF, CO, CV, CT, Lines,
+                            Offset, Limit, Matched, More, Ids, Hits, Found, FoundK,
+                            Repeats, Seen, Scanned);
+                        Take := False;
+                    End;
+                    { its designator and comment: the group walk does not hand them out }
+                    If Take And (Kind = 'text') Then
+                    Begin
+                        Txt := Nil;
+                        Try Txt := Comp.Name; Except Txt := Nil; End;
+                        If Txt <> Nil Then
+                            Stop := RowsPcbVisit(Txt, Board, CellCache, Kind, Mode, Units, HasLayer,
+                                LayerId, OwnerWant, PouredWant, Desigs, PatWant, HasBounds,
+                                BL, BB, BR, BT, Fields, Types, CF, CO, CV, CT, Lines,
+                                Offset, Limit, Matched, More, Ids, Hits, Found, FoundK,
+                                Repeats, Seen, Scanned);
+                        Txt := Nil;
+                        Try Txt := Comp.Comment; Except Txt := Nil; End;
+                        If (Txt <> Nil) And (Not Stop) Then
+                            Stop := RowsPcbVisit(Txt, Board, CellCache, Kind, Mode, Units, HasLayer,
+                                LayerId, OwnerWant, PouredWant, Desigs, PatWant, HasBounds,
+                                BL, BB, BR, BT, Fields, Types, CF, CO, CV, CT, Lines,
+                                Offset, Limit, Matched, More, Ids, Hits, Found, FoundK,
+                                Repeats, Seen, Scanned);
+                        If Stop Then Take := False;
                     End;
                     If Take Then
                     Begin
@@ -945,7 +1310,10 @@ Var
     LayerId, WriteLayer : TLayer;
     HasLayer, HasBounds, More, Ok : Boolean;
     BL, BB, BR, BT, K, I, J, Written, Failed, Repeats, Matched, Scanned : Integer;
+    Robots, Verify : Boolean;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -1092,6 +1460,7 @@ Begin
                 Addr := Ids.Strings[K];
                 Ok := True;
                 Rec := '';
+                If Robots Then
                 Try
                     PCBServer.SendMessageToRobots(Obj.I_ObjectAddress, c_Broadcast,
                         PCBM_BeginModify, c_NoEventData);
@@ -1112,6 +1481,7 @@ Begin
                         Notes := Notes + 'row ' + Addr + ': writing ' + Key + ' raised;';
                     End;
                 End;
+                If Robots Then
                 Try
                     PCBServer.SendMessageToRobots(Obj.I_ObjectAddress, c_Broadcast,
                         PCBM_EndModify, c_NoEventData);
@@ -1124,6 +1494,8 @@ Begin
                 { per object, most of a write's time.                           }
                 Try Obj.GraphicallyInvalidate; Except End;
                 { Read every written field back. }
+                If Verify Then
+                Begin
                 S := StrToInt(RS.Strings[K]);
                 E := StrToInt(RE.Strings[K]);
                 For F := S To E - 1 Do
@@ -1149,9 +1521,10 @@ Begin
                     End;
                     Rec := Rec + ',"' + Key + '":' + RowsCell(FTypes.Strings[F], Have);
                 End;
+                End;
                 If Not Ok Then Inc(Failed);
                 Inc(Written);
-                Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
+                If Verify Then Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
             End;
         Finally
             PcbEndEdit(0);

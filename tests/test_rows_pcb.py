@@ -119,7 +119,7 @@ def test_every_route_narrows_inside_altium():
             in walk.replace("\r\n", "\n"))
     assert "Iterator.AddFilter_Method(eProcessFree)" in walk
     # every route visits through the one scope check
-    assert walk.count("Stop := RowsPcbVisit(") == 5
+    assert walk.count("Stop := RowsPcbVisit(") == 8   # + the part, its designator, its comment
     visit = _routine(UNIT, "RowsPcbVisit")
     assert visit.index("RowsPcbInScope(") < visit.index("K := Ids.IndexOf(Addr);")
     assert visit.index("RowsPcbInScope(") < visit.index("Inc(Matched);")
@@ -185,7 +185,7 @@ _LIFTED = [
     ("Utils.pas", "FilterWildMatch"), ("Utils.pas", "FilterOpHolds"),
     ("RowsCore.pas", "RowsIntStr"), ("RowsCore.pas", "RowsIntOf"),
     ("RowsCore.pas", "RowsAngleDeg"),
-    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
+    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsOutlineOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
     ("RowsCore.pas", "RowsCoord"), ("RowsCore.pas", "RowsAngle"),
     ("RowsCore.pas", "RowsFieldAt"),
     ("RowsCore.pas", "RowsFieldType"), ("RowsCore.pas", "RowsFieldWritable"),
@@ -197,7 +197,7 @@ _LIFTED = [
     ("RowsCore.pas", "RowsFlatAdd"), ("RowsCore.pas", "RowsFlatValue"),
     ("RowsCore.pas", "RowsFlatWrites"), ("RowsCore.pas", "RowsFlatKept"),
     ("RowsCore.pas", "RowsParseFlat"), ("RowsCore.pas", "RowsParseRows"),
-    (UNIT, "RowsPcbTrackSpec"), (UNIT, "RowsPcbArcSpec"), (UNIT, "RowsPcbSpec"),
+    (UNIT, "RowsPcbTrackSpec"), (UNIT, "RowsPcbArcSpec"), (UNIT, "RowsPcbTextSpec"), (UNIT, "RowsPcbPartSpec"), (UNIT, "RowsPcbRegionSpec"), (UNIT, "RowsPcbSpec"),
     ("RowsCore.pas", "RowsArcSweep"), (UNIT, "RowsArcEnd"), (UNIT, "RowsAngleSame"),
     (UNIT, "RowsBoxesTouch"), (UNIT, "RowsParseBounds"), (UNIT, "RowsSplitNames"),
     (UNIT, "RowsPcbScopeProblem"), (UNIT, "RowsPcbRoute"), (UNIT, "RowsPcbOwnerKeeps"),

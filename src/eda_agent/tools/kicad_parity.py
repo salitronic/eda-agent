@@ -583,6 +583,8 @@ GAPS: dict[str, str] = {
     "rows_list_kinds": "the rows commands are Altium bridge commands; not written for KiCad",
     "rows_read": "the rows commands are Altium bridge commands; not written for KiCad",
     "rows_write": "the rows commands are Altium bridge commands; not written for KiCad",
+    "rows_create": "the rows commands are Altium bridge commands; not written for KiCad",
+    "rows_delete": "the rows commands are Altium bridge commands; not written for KiCad",
     "lib_set_pin_owner_part": "moving a pin between units not written",
     "lib_set_symbol_parts": "unit count change not written",
     "lib_split_pin_functions": "not written",

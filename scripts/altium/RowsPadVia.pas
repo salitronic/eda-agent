@@ -1138,6 +1138,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I, ObjKind, LastLayer : Integer;
     Keep, More, Stop, Whole, PasteOk : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -1292,10 +1293,13 @@ Begin
                                                 F := Fields.Strings[I];
                                                 Have := RowsPVGet(Prim, IsVia, F, FpName, FpDesc,
                                                     '', XOrg, YOrg, Units);
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I], Have, I, CellCache);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (Have <> '') Then
+                                                    Line := Line + ',' + Have
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, Have, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                             End;
                                         End;
                                     End;
@@ -1348,7 +1352,10 @@ Var
     KeepL, RecL, FpChanged : TStringList;
     XOrg, YOrg, K, S, E, Written, Unchanged, Failed, Repeats, Pass, ObjKind : Integer;
     NChanged : Integer;
-    Ok, Changed, Robots : Boolean;
+    Ok, Changed, Robots, Verify : Boolean;
+    Uni, MoreGuards, Light : Boolean;
+    RowWidth : Integer;
+    KeepAll : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -1399,14 +1406,19 @@ Begin
         { The values of a row are checked by rows.py before it is sent        }
         { (rows_rules.py: the only way in); only what needs the document is  }
         { checked here.                                                      }
+        Uni := RowsGuardNames(RS, RE, Keys, Vals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
             KeepL.Add('-');
             RecL.Add('-');
-            FpName := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -1426,6 +1438,25 @@ Begin
         { copy of the library first. BeginIgnoreChanges gained               }
         { nothing in a library and is not used.                             }
         Robots := Not RowsUndoOff(Params);
+        { verify=false: no read-back after the write and no result a row }
+        Verify := Not RowsVerifyOff(Params);
+        { THE LIGHT FIRST PASS. Pass 1 looks at every object to compare its  }
+        { guards and to leave a row alone that would change nothing: reads of }
+        { every written field, most of the "find" stage (0.6-1.0 s a thousand }
+        { objects). With verify=false, one footprint named by every row, no   }
+        { guard besides it and no via drill or size in the row, there is      }
+        { nothing to compare: pass 1 only proves every id is there, and pass  }
+        { 2 writes every row.                                                 }
+        Light := Uni And (Not Verify) And (Not MoreGuards) And (FpNames.Count = 1);
+        If Light And IsVia Then
+            If (Pos(Chr(10) + 'hole' + Chr(13), Chr(10) + Keys.Text) > 0)
+                Or (Pos(Chr(10) + 'size' + Chr(13), Chr(10) + Keys.Text) > 0) Then
+                Light := False;
+        KeepAll := '';
+        If Light Then
+            For K := 0 To RowWidth - 1 Do
+                If RowsFlatWrites(Keys, K) Then KeepAll := KeepAll + '1'
+                Else KeepAll := KeepAll + '0';
         { Pass 1 finds every row object, checks its guards and works out    }
         { what each row would change (reads only: KeepL / RecL). Pass 2     }
         { writes only the rows that change, walking only the footprints that }
@@ -1492,7 +1523,18 @@ Begin
                                     Try Addr := IntToStr(Prim.I_ObjectAddress); Except End;
                                     K := -1;
                                     If Addr <> '' Then K := Ids.IndexOf(Addr);
-                                    If K >= 0 Then
+                                    If (K >= 0) And Light And (Pass = 1) Then
+                                    Begin
+                                        If Seen.IndexOf(Addr) < 0 Then
+                                        Begin
+                                            Seen.Add(Addr);
+                                            Hits.Strings[K] := '1';
+                                            KeepL.Strings[K] := KeepAll;
+                                        End
+                                        Else
+                                            Inc(Repeats);
+                                    End
+                                    Else If K >= 0 Then
                                     Begin
                                         S := StrToInt(RS.Strings[K]);
                                         E := StrToInt(RE.Strings[K]);
@@ -1534,12 +1576,13 @@ Begin
                                                 Notes, Robots);
                                             Inc(Written);
                                             Rec := '';
-                                            If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types,
-                                                S, E, FpName, FpDesc, '', XOrg, YOrg, Units,
-                                                Addr, Rec, Notes) Then
-                                                Ok := False;
+                                            If Verify Then
+                                                If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types,
+                                                    S, E, FpName, FpDesc, '', XOrg, YOrg, Units,
+                                                    Addr, Rec, Notes) Then
+                                                    Ok := False;
                                             If Not Ok Then Inc(Failed);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + ',"changed":true' + Rec + '}');
                                         End;
                                     End;
@@ -1571,7 +1614,7 @@ Begin
             If Pos('1', KeepL.Strings[K]) = 0 Then
             Begin
                 Inc(Unchanged);
-                Results.Add('{"id":"' + Ids.Strings[K] + '","ok":true,"changed":false'
+                If Verify Then Results.Add('{"id":"' + Ids.Strings[K] + '","ok":true,"changed":false'
                     + RecL.Strings[K] + '}');
             End
             Else If Done.IndexOf(Ids.Strings[K]) < 0 Then
@@ -1902,6 +1945,7 @@ Var
     LayerId : TLayer;
     HasBounds, Keep, More : Boolean;
     BX1, BY1, BX2, BY2, XOrg, YOrg, Offset, Limit, Matched, Scanned, I, J : Integer;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -1997,11 +2041,14 @@ Begin
                     For I := 0 To Fields.Count - 1 Do
                     Begin
                         F := Fields.Strings[I];
-                        If Line <> '' Then Line := Line + ',';
-                        Line := Line + RowsCellCached(Types.Strings[I],
-                            RowsPVGet(Prim, IsVia, F, Owner, Des, Pat, XOrg, YOrg, Units), I, CellCache);
+                        CellV := RowsPVGet(Prim, IsVia, F, Owner, Des, Pat, XOrg, YOrg, Units);
+                        CellT := Types.Strings[I];
+                        If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                            Line := Line + ',' + CellV
+                        Else
+                            Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                     End;
-                    Lines.Add('[' + Line + ']');
+                    Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                 End;
             End;
         End;
@@ -2040,9 +2087,11 @@ Var
     Ids, Texts, Hits, Results : TStringList;
     RS, RE, Keys, Vals, Types : TStringList;
     LayerId : TLayer;
-    HasBounds, Ok, Indexed : Boolean;
+    HasBounds, Ok, Indexed, Robots, Verify : Boolean;
     BX1, BY1, BX2, BY2, XOrg, YOrg, J, K, F, S, E, Written, Failed, Before, Held : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -2171,7 +2220,7 @@ Begin
                 If Indexed Then Before := BoardIndexState(Board, Prim);
                 Rec := '';
                 Ok := RowsPVApply(Prim, IsVia, Keys, Vals, S, E, '', XOrg, YOrg, Units,
-                    False, Addr, Notes, True);
+                    False, Addr, Notes, Robots);
                 If Indexed Then
                 Begin
                     Held := EnsureIndexed(Board, Prim, Before);
@@ -2179,12 +2228,13 @@ Begin
                         Notes := Notes + 'row ' + Addr + ': the spatial index may hold the old '
                             + 'box (a search by area can miss it until the board is reopened);';
                 End;
-                If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types, S, E, Owner, Des, Pat,
-                    XOrg, YOrg, Units, Addr, Rec, Notes) Then
-                    Ok := False;
+                If Verify Then
+                    If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types, S, E, Owner, Des, Pat,
+                        XOrg, YOrg, Units, Addr, Rec, Notes) Then
+                        Ok := False;
                 If Not Ok Then Inc(Failed);
                 Inc(Written);
-                Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
+                If Verify Then Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
             End;
         Finally
             PcbEndEdit(0);

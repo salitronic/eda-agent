@@ -139,7 +139,7 @@ def test_the_board_writer_reindexes_a_via_after_a_mask_write():
     assert apply < body.index("Held := EnsureIndexed(Board, Prim, Before);")
     assert body.count("BoardIndexState(") == 1
     # board pads never move: MayMove False
-    assert "False, Addr, Notes, True);" in body
+    assert "False, Addr, Notes, Robots);" in body
 
 
 def test_pads_are_written_as_integers_in_main_set_pad_geometry_order():
@@ -253,7 +253,7 @@ _LIFTED = [
     ("Utils.pas", "FilterWildMatch"), ("Utils.pas", "FilterOpHolds"),
     ("RowsCore.pas", "RowsIntStr"), ("RowsCore.pas", "RowsIntOf"),
     ("RowsCore.pas", "RowsAngleDeg"),
-    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
+    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsOutlineOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
     ("RowsCore.pas", "RowsCoord"), ("RowsCore.pas", "RowsFieldAt"),
     ("RowsCore.pas", "RowsFieldType"), ("RowsCore.pas", "RowsFieldWritable"),
     ("RowsCore.pas", "RowsSpecNames"), ("RowsCore.pas", "RowsSpecNameList"),
@@ -509,11 +509,11 @@ def test_the_library_writer_writes_only_what_would_change():
 
 
 def test_undo_false_drops_only_the_per_object_undo_record():
-    """undo=false (library writer only) leaves out the per-object
-    BeginModify / EndModify messages and nothing else: the edit bracket,
-    the redraw and the read-back stay; the board writer always sends them;
-    the dispatcher refuses undo=false for any other kind and a value that
-    is neither true nor false."""
+    """undo=false leaves out the per-object BeginModify / EndModify
+    messages and nothing else: the edit bracket and the redraw stay (the
+    read-back has its own switch, verify=false); the dispatcher refuses
+    either switch for a schematic document and a value that is neither
+    true nor false."""
     for name in ("RowsPVPadApply", "RowsPVViaApply"):
         body = _routine(UNIT, name)
         assert body.count("PCBServer.SendMessageToRobots(") == 2
@@ -524,11 +524,18 @@ def test_undo_false_drops_only_the_per_object_undo_record():
     assert "IgnoreChanges" not in lib.replace("BeginIgnoreChanges gained", "")
     assert "PcbBeginEdit(0);" in lib and "PcbEndEdit(0);" in lib
     pcb = _routine(UNIT, "RowsPVPcbWrite")
-    assert "RowsUndoOff" not in pcb
-    assert re.search(r"Addr, Notes, True\);", pcb)
+    assert "Robots := Not RowsUndoOff(Params);" in pcb
+    assert re.search(r"Addr, Notes, Robots\);", pcb)
+    for body in (lib, pcb):
+        assert "Verify := Not RowsVerifyOff(Params);" in body
+        flat = re.sub(r"\s+", " ", body)
+        assert "If Verify Then If Not RowsPVCheck(" in flat
+        assert flat.count("RowsPVCheck(") == 1
     off = _routine("RowsCore.pas", "RowsUndoOff")
     assert "ExtractJsonValue(Params, 'undo'))) = 'false'" in off
     rows = _code("Rows.pas")
-    assert "(Undo = 'false') And (Key <> 'pcblib/pad') And (Key <> 'pcblib/via')" in rows
+    assert "(Undo = 'false') And (Doc <> 'pcblib') And (Doc <> 'pcb')" in rows
+    assert "(Verify = 'false') And (Doc <> 'pcblib') And (Doc <> 'pcb')" in rows
+    assert "(Verify <> '') And (Verify <> 'true') And (Verify <> 'false')" in rows
     assert "(Undo <> '') And (Undo <> 'true') And (Undo <> 'false')" in rows
     assert rows.index("(Undo = 'false') And") < rows.index("'pcblib/track': Result := RowsPcbLibTrackWrite")

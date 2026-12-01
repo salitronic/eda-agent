@@ -102,7 +102,9 @@ def test_the_read_narrows_inside_altium():
     assert "More := True;" in body
     # field types looked up once per read, not per cell
     assert "Types := RowsFieldTypes(Spec, Fields);" in body
-    assert "RowsCellCached(Types.Strings[I]," in body
+    # a number's cell is its own text (no call); text cells go through the cache
+    assert "RowsCellCached(CellT, CellV, I, CellCache)" in body
+    assert "If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then" in body
     # a text cell repeating down its column is escaped once (main's escape
     # loops per character): the cache is made once per read
     assert "CellCache := RowsCellCache(Fields.Count);" in body
@@ -121,7 +123,7 @@ _LIFTED = [
     ("Utils.pas", "FilterWildMatch"), ("Utils.pas", "FilterOpHolds"),
     ("RowsCore.pas", "RowsIntStr"), ("RowsCore.pas", "RowsIntOf"),
     ("RowsCore.pas", "RowsAngleDeg"),
-    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
+    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsOutlineOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
     ("RowsCore.pas", "RowsCoord"), ("RowsCore.pas", "RowsFieldAt"),
     ("RowsCore.pas", "RowsFieldType"), ("RowsCore.pas", "RowsFieldWritable"),
     ("RowsCore.pas", "RowsSpecNames"), ("RowsCore.pas", "RowsSpecNameList"),
@@ -600,10 +602,10 @@ def test_a_reply_without_a_data_wrapper_is_converted(monkeypatch):
     assert out["results"][0]["x_size"] == 0.5
 
 
-def test_undo_false_is_sent_for_library_pads_and_vias_only(monkeypatch):
-    """undo=false drops Altium's per-object undo record (pcblib pad / via):
-    sent as "false", never sent when undo stays on, refused before
-    anything is sent for any other kind."""
+def test_undo_false_and_verify_false_are_for_pcb_documents_only(monkeypatch):
+    """undo=false drops Altium's per-object undo record and verify=false the
+    read-back (pcblib and pcb): sent as "false", never sent when left on,
+    refused before anything is sent for a schematic document."""
     tools, bridge = _tools(monkeypatch)
     asyncio.run(tools["rows_write"](doc="pcblib", kind="pad", undo=False, rows=[
         {"id": "7", "?footprint": "X", "x_size": 0.5}]))
@@ -611,11 +613,17 @@ def test_undo_false_is_sent_for_library_pads_and_vias_only(monkeypatch):
     asyncio.run(tools["rows_write"](doc="pcblib", kind="pad", rows=[
         {"id": "7", "?footprint": "X", "x_size": 0.5}]))
     assert "undo" not in bridge.sent[1][1]
-    for doc, kind in (("pcblib", "track"), ("pcb", "track")):
-        out = asyncio.run(tools["rows_write"](doc=doc, kind=kind, undo=False, rows=[
-            {"id": "7", "?footprint": "X", "width": 0.2}]))
-        assert out["success"] is False and "undo=false" in out["error"]
-    assert len(bridge.sent) == 2
+    asyncio.run(tools["rows_write"](doc="pcblib", kind="track", undo=False, verify=False, rows=[
+        {"id": "7", "?footprint": "X", "width": 0.2}]))
+    assert bridge.sent[2][1]["undo"] == "false" and bridge.sent[2][1]["verify"] == "false"
+    asyncio.run(tools["rows_write"](doc="pcb", kind="track", verify=False, rows=[
+        {"id": "7", "width": 0.2}]))
+    assert bridge.sent[3][1]["verify"] == "false" and "undo" not in bridge.sent[3][1]
+    for name in ("undo", "verify"):
+        out = asyncio.run(tools["rows_write"](doc="schlib", kind="pin", rows=[
+            {"id": "7", "?symbol": "X", "name": "A"}], **{name: False}))
+        assert out["success"] is False and f"{name}=false" in out["error"]
+    assert len(bridge.sent) == 4
 
 
 def test_rows_write_carries_a_board_scope(monkeypatch):

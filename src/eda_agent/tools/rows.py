@@ -97,10 +97,43 @@ def _points(key: str, value: Any) -> list[tuple[Any, Any]]:
         raise ValueError(f"{key}: takes points [[x, y], ...], not {value!r}") from None
 
 
+def _outline(key: str, value: Any) -> list[tuple[Any, Any, Any]]:
+    """An outline as given: [[x, y], [x, y, sweep], ...] or the text
+    "x,y;x,y,sweep". A vertex with no sweep leaves by a straight edge."""
+    if isinstance(value, str):
+        parts = [p.split(",") for p in value.split(";") if p.strip()]
+    else:
+        try:
+            parts = [list(p) for p in value]
+        except TypeError:
+            raise ValueError(f"{key}: takes vertices [[x, y, sweep], ...], "
+                             f"not {value!r}") from None
+    out = []
+    for p in parts:
+        if len(p) not in (2, 3):
+            raise ValueError(f"{key}: a vertex is x, y or x, y, sweep, not {p!r}")
+        out.append((p[0], p[1], p[2] if len(p) == 3 else 0))
+    return out
+
+
 def to_wire(key: str, ftype: str, value: Any, unit: str) -> str:
     """A value of a field of type ftype, given in unit, as the wire carries
     it. Raises ValueError for a value the field cannot take. A point list
-    (type v) is every x and y a length, joined as x,y;x,y."""
+    (type v) is every x and y a length, joined as x,y;x,y. An outline (type
+    o) is x,y per vertex, with the sweep of the edge that leaves it (degrees,
+    positive counter-clockwise) when that edge is an arc."""
+    if ftype == "o":
+        pts = _outline(key, value)
+        if len(pts) < 3:
+            raise ValueError(f"{key}: takes three or more vertices, not {value!r}")
+        cells = []
+        for x, y, sweep in pts:
+            cell = f"{to_wire(key, 'l', x, unit)},{to_wire(key, 'l', y, unit)}"
+            turn = to_wire(key, "a", sweep, unit)
+            if abs(int(turn)) >= 360 * PER_DEGREE:
+                raise ValueError(f"{key}: a sweep is under a full turn, not {sweep!r}")
+            cells.append(cell if turn == "0" else f"{cell},{turn}")
+        return ";".join(cells)
     if ftype == "v":
         pts = _points(key, value)
         if len(pts) < 2:
@@ -145,6 +178,17 @@ def from_wire(ftype: str, value: Any, unit: str) -> Any:
             return [[from_wire("l", int(x), unit), from_wire("l", int(y), unit)]
                     for x, y in (p.split(",") for p in value.split(";"))]
         except ValueError:
+            return value
+    if ftype == "o" and isinstance(value, str) and value:
+        try:
+            out = []
+            for p in value.split(";"):
+                c = p.split(",")
+                sweep = int(c[2]) if len(c) > 2 else 0
+                out.append([from_wire("l", int(c[0]), unit), from_wire("l", int(c[1]), unit),
+                            from_wire("a", sweep, unit)])
+            return out
+        except (ValueError, IndexError):
             return value
     if ftype not in ("l", "a") or unit == "coord" or value is None:
         return value
@@ -369,6 +413,72 @@ def decode_reply(reply: dict[str, Any], types: dict[str, str], unit: str) -> dic
     return reply
 
 
+#: The pcblib kinds rows_create makes, and the fields only a create may set
+#: (RowsCreateSpec in Rows.pas).
+#: The drawing kinds of a sheet (doc sch) and of a symbol (doc schlib).
+DRAW_KINDS = ("line", "polyline", "arc", "polygon", "rectangle", "text", "frame",
+              "round_rectangle", "ellipse", "elliptical_arc")
+CREATE_KINDS = ("pad", "via", "track", "pin") + DRAW_KINDS
+#: The copper-side kinds made in a footprint and on a board.
+PCBLIB_CREATE = ("pad", "via", "track", "arc", "text", "region")
+PCB_CREATE = ("track", "arc", "text", "region")
+#: (doc, kind) pairs rows_create makes.
+CREATE_PAIRS = (tuple(("pcblib", k) for k in PCBLIB_CREATE)
+                + tuple(("pcb", k) for k in PCB_CREATE) + (("schlib", "pin"),)
+                + tuple((d, k) for d in ("schlib", "sch") for k in DRAW_KINDS))
+#: (doc, kind) pairs rows_delete removes.
+DELETE_KINDS = ((("schlib", "pin"),)
+                + tuple((d, k) for d in ("schlib", "sch") for k in DRAW_KINDS)
+                + tuple((d, k) for d in ("pcblib", "pcb")
+                        for k in ("track", "arc", "text", "region")))
+
+
+def create_fields(doc: str, kind: str) -> tuple[str, ...]:
+    """The fields only a create may set (the bridge's create tables)."""
+    if doc == "pcblib":
+        return {"pad": ("layer",), "via": ("x", "y")}.get(kind, ())
+    if doc == "pcb":
+        return ("net",)
+    if doc == "schlib":
+        return ("part", "mode")
+    return ()
+
+
+def create_doc(kind: str, doc: str, footprint: str, symbol: str) -> str:
+    """The document a create goes to: the one named, else by what the call
+    gives (a footprint: pcblib; a symbol: schlib), else the kind's home."""
+    if str(doc).strip():
+        return str(doc).strip().lower()
+    if str(footprint).strip():
+        return "pcblib"
+    if str(symbol).strip() or kind == "pin":
+        return "schlib"
+    return "sch" if kind in DRAW_KINDS else "pcblib"
+
+
+def created_results(reply: Any) -> Any:
+    """A rows.create_rows reply with ``results`` filled in when the bridge
+    answered the short form (``ids``: one id per row in the order sent, '-'
+    for a row not created): {"row": place from 1, "id", "ok"} per row."""
+    data = reply.get("data", reply) if isinstance(reply, dict) else None
+    if isinstance(data, dict) and data.get("ids") and not data.get("results"):
+        made = [str(v) if str(v) not in ("", "-") else "" for v in data["ids"]]
+        data["results"] = [{"row": str(i + 1), "id": v, "ok": bool(v)}
+                           for i, v in enumerate(made)]
+    return reply
+
+
+def create_entry(entry: dict[str, Any], kind: str, doc: str = "") -> dict[str, Any]:
+    """A kind's rows.list_kinds entry as a create sees it: the fields only a
+    create may set marked writable. {} for no entry."""
+    if not entry:
+        return {}
+    extra = create_fields(doc or str(entry.get("doc", "")), kind)
+    fields = [dict(f, writable=True) if f.get("name") in extra else f
+              for f in entry.get("fields") or []]
+    return dict(entry, fields=fields)
+
+
 def register_rows_tools(mcp) -> None:
     """Register the rows tools."""
 
@@ -468,6 +578,7 @@ def register_rows_tools(mcp) -> None:
         profile: bool = False,
         undo: bool = True,
         document_path: str = "",
+        verify: bool = True,
     ) -> dict[str, Any]:
         """Write a different value to each object, by the ids rows_read gave.
 
@@ -489,11 +600,16 @@ def register_rows_tools(mcp) -> None:
             library_path: For a library doc; default the focused one.
             profile: As in rows_read; ``client`` = ms spent here before
                 sending (checks, the table file).
-            undo: pcblib pad / via only. False skips Altium's undo record
-                for each object: about half the write time on many
+            undo: pcblib and pcb only. False skips Altium's undo record
+                for each object: about a third of the write time on many
                 objects, but the write gets no undo step and one undo
                 afterwards also takes back the edit before it. Keep a
-                copy of the library first.
+                copy of the document first.
+            verify: pcblib and pcb only. False skips the read-back of
+                every written field and answers counts only (no
+                ``results``): read the rows afterwards. Library pads
+                and vias then also skip the look before the write, so
+                a row already right is written again.
             document_path: sch only: an open sheet; default the one in
                 front.
 
@@ -511,9 +627,10 @@ def register_rows_tools(mcp) -> None:
             return {"success": False, "error": "rows is empty"}
         if any(not str(r.get("id") or "").strip() for r in rows):
             return {"success": False, "error": "every row needs an id"}
-        if not undo and not (doc == "pcblib" and kind in ("pad", "via")):
-            return {"success": False, "error": "BAD_PARAM: undo=false is for "
-                    f"pcblib pad and via writes only, not {doc}/{kind}"}
+        for name, on in (("undo", undo), ("verify", verify)):
+            if not on and doc not in ("pcblib", "pcb"):
+                return {"success": False, "error": f"BAD_PARAM: {name}=false is for "
+                        f"pcblib and pcb writes only, not {doc}/{kind}"}
         bridge = get_bridge()
         entry = await kind_entry(bridge, doc, kind)
         t0 = time.perf_counter()
@@ -533,6 +650,8 @@ def register_rows_tools(mcp) -> None:
             return {"success": False, "error": f"{code}: {problem}"}
         if not undo:
             params["undo"] = "false"
+        if not verify:
+            params["verify"] = "false"
         params["library_path"] = library_path
         if document_path:
             params["document_path"] = document_path
@@ -554,3 +673,235 @@ def register_rows_tools(mcp) -> None:
         finally:
             path.unlink(missing_ok=True)
         return decode_reply(_profiled(reply, t0, t1), types, unit)
+
+    @mcp.tool()
+    async def rows_create(
+        kind: str,
+        footprint: str = "",
+        rows: list[dict[str, Any]] | None = None,
+        like: str = "",
+        units: str = "",
+        library_path: str = "",
+        profile: bool = False,
+        symbol: str = "",
+        part: int = 1,
+        mode: int = 0,
+        functions_from_description: bool = False,
+        document_path: str = "",
+        doc: str = "",
+    ) -> dict[str, Any]:
+        """Create many pads, vias or tracks in one PcbLib footprint, many
+        pins in one SchLib symbol, or many drawing objects (line, polyline,
+        arc, polygon, rectangle, text, frame = a text frame, round_rectangle,
+        ellipse, elliptical_arc) on a sheet or in a symbol.
+
+        One object per row. With ``like`` each is a copy of that object
+        with the row's fields written over it, so a pad cluster is one
+        full pad and then rows of x, y, name: 1000 copied pads take about
+        a second. No undo step per object and no read-back: read the
+        rows afterwards when the result matters.
+
+        Args:
+            doc: pcblib, pcb, schlib or sch. Left out: pcblib when
+                ``footprint`` is given, schlib when ``symbol`` is, else
+                the sheet for a drawing kind. pcb (the board in front)
+                makes FREE tracks, arcs and texts: each row needs layer,
+                and may carry net.
+            kind: pad, via, track, arc, text or region (PcbLib footprint;
+                track, arc, text, region on a board; a region row needs
+                layer and outline = [[x, y], [x, y, sweep], ...], sweep
+                the degrees of a true arc to the next vertex, positive
+                counter-clockwise), pin (SchLib symbol),
+                line, polyline, arc, polygon, rectangle, text or frame (a
+                drawing: in ``symbol`` when given, else on the sheet).
+            footprint: The footprint that gets them; it is made current.
+            symbol: The symbol that gets pins or drawings (exact name).
+            document_path: A drawing on a sheet: the open sheet, default
+                the one in front.
+            part: In a symbol: the part of a row that names none (0 =
+                every part). A row may carry part and mode of its own.
+            mode: In a symbol: the display mode likewise (0 = normal).
+            functions_from_description: pin only: a pin whose row has a
+                description like "A/B/C" and no functions gets those as
+                its function list.
+            rows: One dict of fields per new object, as rows_write takes
+                them (no id, no guard). A via takes x and y here, a pad
+                its layer.
+            like: The id (from rows_read) of an object of this kind in
+                this footprint to copy. Empty: new default objects; a
+                pad or track row then needs layer.
+            units: As in rows_read.
+            library_path: Default the focused library.
+            profile: As in rows_read.
+
+        Returns:
+            ``created``, ``failed``, ``results`` (``row`` = the row's
+            place from 1, ``id`` = the new object), ``note``.
+        """
+        doc = create_doc(kind, doc, footprint, symbol)
+        if (doc, kind) not in CREATE_PAIRS:
+            return {"success": False, "error": "BAD_KIND: rows_create is not built for "
+                    f"{doc}/{kind}; it makes pcblib {', '.join(PCBLIB_CREATE)}, pcb "
+                    f"{', '.join(PCB_CREATE)}, schlib pin, and for sch and schlib "
+                    f"{', '.join(DRAW_KINDS)}"}
+        if str(like).strip() and (doc, kind) not in (
+                ("pcblib", "pad"), ("pcblib", "via"), ("pcblib", "track"), ("schlib", "pin")):
+            return {"success": False, "error": "like is for footprint pads, vias, tracks and "
+                    "symbol pins; here a row carries every field itself"}
+        unit = unit_for(doc, units)
+        if unit is None:
+            return {"success": False, "error": f"units must be one of {UNITS}, not {units!r}"}
+        guard, holder = ("?symbol", symbol) if doc == "schlib" else ("?footprint", footprint)
+        if doc in ("sch", "pcb"):
+            guard, holder = "", ""
+        elif not str(holder).strip():
+            return {"success": False, "error": f"{guard[1:]} is required"}
+        if not rows:
+            return {"success": False, "error": "rows is empty"}
+        if any("id" in {str(k).strip().lower() for k in r} for r in rows):
+            return {"success": False, "error": "a created row has no id: the reply gives it"}
+        bridge = get_bridge()
+        entry = create_entry(await kind_entry(bridge, doc, kind), kind, doc)
+        t0 = time.perf_counter()
+        if not entry:
+            return {"success": False, "error": f"BAD_KIND: no rows kind {doc}/{kind}"}
+        types = types_of(entry)
+        labelled = [dict(r, id=str(i + 1), **({guard: holder} if guard else {}))
+                    for i, r in enumerate(rows)]
+        try:
+            wired = wire_rows(labelled, types, unit)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        code, problem = check_rows(doc, kind, wired, entry)
+        if code:
+            return {"success": False, "error": f"{code}: {problem}"}
+        params: dict[str, Any] = {"doc": doc, "kind": kind, "like": str(like).strip(),
+                                  "library_path": library_path}
+        if doc == "schlib":
+            if part < 0 or mode < 0:
+                return {"success": False, "error": "part and mode are 0 or more"}
+            params["part"] = str(int(part))
+            params["mode"] = str(int(mode))
+            if functions_from_description:
+                params["functions_from"] = "description"
+        if doc == "sch":
+            params["document_path"] = document_path
+        if profile:
+            params["profile"] = "1"
+        try:
+            path = _table_file(bridge, wired)
+        except ValueError as exc:
+            return {"success": False, "error": f"BAD_ROWS: {exc}; nothing was created"}
+        if path is None:
+            params["rows"] = join_rows(wired)
+            t1 = time.perf_counter()
+            reply = await bridge.send_command_async("rows.create_rows", params)
+            return created_results(_profiled(reply, t0, t1))
+        params["table_file"] = path.name
+        t1 = time.perf_counter()
+        try:
+            reply = await bridge.send_command_async("rows.create_rows", params)
+        finally:
+            path.unlink(missing_ok=True)
+        return created_results(_profiled(reply, t0, t1))
+
+    @mcp.tool()
+    async def rows_delete(
+        doc: str,
+        kind: str,
+        symbol: str = "",
+        part: int | None = None,
+        mode: int | None = None,
+        where: str | list[str] = "",
+        library_path: str = "",
+        profile: bool = False,
+        document_path: str = "",
+        everything: bool = False,
+        footprint: str = "",
+        layer: str = "",
+        scope: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Remove many objects of one kind from one container in one call.
+
+        For a generator that erases what is there and sends a new set
+        (rows_create): the pins or the drawing of a SchLib symbol, a
+        table or artwork on a sheet (found again by its colour).
+
+        Args:
+            doc: schlib (one symbol), sch (one sheet), pcblib (one
+                footprint) or pcb (the board in front: FREE objects
+                only, never a part's or a pour's).
+            kind: pin (schlib); the drawing kinds of sch and schlib;
+                track, arc, text, region for pcblib and pcb.
+            footprint: pcblib: the footprint whose objects go.
+            layer: pcblib: only the objects on this layer.
+            scope: pcb: net, layer and bounds as rows_read takes them.
+            symbol: schlib: the symbol whose objects go (exact name).
+            part: schlib: only the objects of this part (0 = shared by
+                every part). Left out: every part.
+            mode: schlib: only this display mode. Left out: every one.
+            where: Conditions as rows_read takes them; all must hold,
+                e.g. ["color=8388736"]. Left out in a symbol: every
+                object of the kind the scope holds.
+            everything: sch and pcb: with no ``where`` (and on a board
+                no scope), remove every object of the kind. Without it
+                such a call is refused.
+            library_path: Default the focused library.
+            document_path: sch: the open sheet, default the one in front.
+            profile: As in rows_read.
+
+        Returns:
+            ``matched``, ``removed``, ``left`` (still there after the
+            removal: 0 when all went), ``route``.
+        """
+        if (doc, kind) not in DELETE_KINDS:
+            built = ", ".join(f"{d}/{k}" for d, k in DELETE_KINDS)
+            return {"success": False, "error": f"BAD_KIND: rows_delete is built for {built}, "
+                    f"not {doc}/{kind}"}
+        if doc == "schlib" and not str(symbol).strip():
+            return {"success": False, "error": "symbol is required"}
+        if doc == "pcblib" and not str(footprint).strip():
+            return {"success": False, "error": "footprint is required"}
+        if doc == "sch" and not where and not everything:
+            return {"success": False, "error": "on a sheet give where, or everything=True "
+                    "to remove every object of the kind"}
+        if doc == "pcb" and not where and not scope and not everything:
+            return {"success": False, "error": "on a board give where, a scope, or "
+                    "everything=True to remove every free object of the kind"}
+        bridge = get_bridge()
+        entry = await kind_entry(bridge, doc, kind)
+        if not entry:
+            return {"success": False, "error": f"BAD_KIND: no rows kind {doc}/{kind}"}
+        params: dict[str, Any] = {"doc": doc, "kind": kind}
+        if doc == "schlib":
+            params["symbol"] = str(symbol).strip()
+            params["library_path"] = library_path
+        elif doc == "pcblib":
+            params["footprint"] = str(footprint).strip()
+            params["library_path"] = library_path
+            if str(layer).strip():
+                params["layer"] = str(layer).strip()
+            part = mode = None
+        else:
+            if doc == "sch":
+                params["document_path"] = document_path
+            else:
+                params.update(_scope_wire(scope, unit_for(doc, "") or ""))
+            if everything and not where:
+                params["all"] = "true"
+            part = mode = None
+        try:
+            if where:
+                params["where"] = encode_where(where, types_of(entry), unit_for(doc, "") or "")
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        for name, value in (("part", part), ("mode", mode)):
+            if value is not None:
+                if value < 0:
+                    return {"success": False, "error": f"{name} is 0 or more"}
+                params[name] = str(int(value))
+        if profile:
+            params["profile"] = "1"
+        t0 = time.perf_counter()
+        reply = await bridge.send_command_async("rows.delete_rows", params)
+        return _profiled(reply, t0, t0)
