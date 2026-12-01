@@ -3305,6 +3305,44 @@ End;
 { '' when every one of them resolves. Checked before the iteration starts so   }
 { a bad name costs nothing rather than relocating half the matched objects.    }
 
+{ First read-only PCB property assigned in SetStr, or '' when none.         }
+{ Used by BatchModifyPreflight so read-only writes like Poured=true fail    }
+{ before earlier batch operations mutate the board.                         }
+Function ReadOnlyPCBPropertyInSet(SetStr : String) : String;
+Var
+    Remaining, Assignment, PropName : String;
+    PipePos, EqPos : Integer;
+Begin
+    Result := '';
+    Remaining := SetStr;
+    While Remaining <> '' Do
+    Begin
+        PipePos := Pos('|', Remaining);
+        If PipePos > 0 Then
+        Begin Assignment := Copy(Remaining, 1, PipePos - 1); Remaining := Copy(Remaining, PipePos + 1, Length(Remaining)); End
+        Else Begin Assignment := Remaining; Remaining := ''; End;
+        EqPos := Pos('=', Assignment);
+        If EqPos <= 1 Then Continue;
+        PropName := Trim(Copy(Assignment, 1, EqPos - 1));
+        If (PropName = 'Poured') Or (PropName = 'PourIndex') Or
+           (PropName = 'ObjectId') Or (PropName = 'Descriptor') Or
+           (PropName = 'DetailString') Or (PropName = 'DRCError') Or
+           (PropName = 'UniqueID') Or (PropName = 'UniqueId') Or
+           (PropName = 'IsElectricalPrim') Or (PropName = 'InComponent') Or
+           (PropName = 'Component') Or (PropName = 'InPolygon') Or
+           (PropName = 'IsRedundant') Or (PropName = 'TopShapeName') Or
+           (PropName = 'IsTestpoint_Top') Or (PropName = 'IsTestpoint_Bottom') Or
+           (PropName = 'IsAssyTestpoint_Top') Or (PropName = 'IsAssyTestpoint_Bottom') Or
+           (PropName = 'BoundsLeft') Or (PropName = 'BoundsBottom') Or
+           (PropName = 'BoundsRight') Or (PropName = 'BoundsTop') Or
+           (PropName = 'Identifier') Then
+        Begin
+            Result := PropName;
+            Exit;
+        End;
+    End;
+End;
+
 Function UnresolvedLayerAssignment(Board : IPCB_Board; SetStr : String) : String;
 Var
     Remaining, Assignment, PropName, PropValue : String;
