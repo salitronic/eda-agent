@@ -109,7 +109,12 @@ Begin
             (PropName = 'IsVirtualPin') Then Result := 7
     Else If (PropName = 'OverrideColor') Or (PropName = 'Texture') Or
             (PropName = 'TextureRotation') Then Result := 8
-    Else If (PropName = 'IsPreRoute') Or (PropName = 'UserRouted') Then Result := 9;
+    Else If (PropName = 'IsPreRoute') Or (PropName = 'UserRouted') Then Result := 9
+    { The own fields of an embedded board array, the ones pcb_place_embedded_board }
+    { writes. RowSpacing / ColSpacing are the PITCH, cell to cell (#503).    }
+    Else If (PropName = 'DocumentPath') Or (PropName = 'RowCount') Or
+            (PropName = 'ColCount') Or (PropName = 'RowSpacing') Or
+            (PropName = 'ColSpacing') Then Result := 10;
 End;
 
 { True when Obj is the type that carries PropName. }
@@ -126,7 +131,8 @@ Begin
         Or ((Owner = 6) And (Oid = eComponentObject))
         Or ((Owner = 7) And (Oid = ePadObject))
         Or ((Owner = 8) And (Oid = eComponentBodyObject))
-        Or ((Owner = 9) And ((Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)));
+        Or ((Owner = 9) And ((Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)))
+        Or ((Owner = 10) And (Oid = eEmbeddedBoardObject));
 End;
 
 { The value, '' when Obj is not the type that carries it. }
@@ -139,11 +145,22 @@ Var
     Poly : IPCB_Polygon;
     Comp : IPCB_Component;
     Body : IPCB_ComponentBody;
+    Emb : IPCB_EmbeddedBoard;
     Oid, Tol : Integer;
 Begin
     Result := '';
     Oid := Obj.ObjectId;
     If Not ExtraPCBPropertyFits(Oid, PropName) Then Exit;
+    If ExtraPCBPropertyOwner(PropName) = 10 Then
+    Begin
+        Emb := Obj;
+        If PropName = 'DocumentPath' Then Result := Emb.DocumentPath
+        Else If PropName = 'RowCount' Then Result := IntToStr(Emb.RowCount)
+        Else If PropName = 'ColCount' Then Result := IntToStr(Emb.ColCount)
+        Else If PropName = 'RowSpacing' Then Result := FloatToJsonStr(CoordToMilsF(Emb.RowSpacing))
+        Else Result := FloatToJsonStr(CoordToMilsF(Emb.ColSpacing));
+        Exit;
+    End;
     If ExtraPCBPropertyOwner(PropName) = 9 Then
     Begin
         If PropName = 'IsPreRoute' Then Result := BoolToJsonStr(Obj.IsPreRoute)
@@ -319,6 +336,7 @@ Var
     Poly : IPCB_Polygon;
     Comp : IPCB_Component;
     Body : IPCB_ComponentBody;
+    Emb : IPCB_EmbeddedBoard;
     Oid, Owner, N : Integer;
     F : Double;
     B, IsBool, IsText, IsInt : Boolean;
@@ -372,7 +390,7 @@ Begin
         (PropName = 'FootprintDescription') Or (PropName = 'DefaultPCB3DModel') Or
         (PropName = 'SwapID_Pad') Or (PropName = 'SwapID_Part') Or
         (PropName = 'SourceDescription') Or (PropName = 'SwappedPadName') Or
-        (PropName = 'Texture');
+        (PropName = 'Texture') Or (PropName = 'DocumentPath');
     IsInt := (PropName = 'BarCodeKind') Or (PropName = 'BarCodeRenderMode') Or
         (PropName = 'MultilineTextAutoPosition') Or (PropName = 'TextPosition') Or
         (PropName = 'TextDimensionUnit') Or (PropName = 'TextPrecision') Or
@@ -383,7 +401,7 @@ Begin
         (PropName = 'OwnerPart_ID') Or (PropName = 'PasteMaskExpansionMode') Or
         (PropName = 'SolderMaskExpansionMode') Or (PropName = 'DrillType') Or
         (PropName = 'BorderSpaceType') Or (PropName = 'TextKind') Or
-        (PropName = 'FontID');
+        (PropName = 'FontID') Or (PropName = 'RowCount') Or (PropName = 'ColCount');
     B := False;
     F := 0;
     N := 0;
@@ -404,7 +422,21 @@ Begin
         Else If (F < 0) And (Owner <> 1) Then Exit;
     End;
 
-    If Owner = 9 Then
+    If Owner = 10 Then
+    Begin
+        { An array has at least one cell, a pitch above zero and a child   }
+        { document; anything else is refused, not written.                 }
+        If (PropName = 'DocumentPath') And (Trim(Value) = '') Then Exit;
+        If ((PropName = 'RowCount') Or (PropName = 'ColCount')) And (N < 1) Then Exit;
+        If ((PropName = 'RowSpacing') Or (PropName = 'ColSpacing')) And (F <= 0) Then Exit;
+        Emb := Obj;
+        If PropName = 'DocumentPath' Then Emb.DocumentPath := Value
+        Else If PropName = 'RowCount' Then Emb.RowCount := N
+        Else If PropName = 'ColCount' Then Emb.ColCount := N
+        Else If PropName = 'RowSpacing' Then Emb.RowSpacing := MilsToCoordF(F)
+        Else Emb.ColSpacing := MilsToCoordF(F);
+    End
+    Else If Owner = 9 Then
     Begin
         If PropName = 'IsPreRoute' Then Obj.IsPreRoute := B
         Else Obj.UserRouted := B;
@@ -635,6 +667,7 @@ Var
     Arc   : IPCB_Arc;
     Fill  : IPCB_Fill;
     Body  : IPCB_ComponentBody;
+    Emb   : IPCB_EmbeddedBoard;
 Begin
     Result := 0;
     Found := False;
@@ -687,6 +720,13 @@ Begin
         Begin
             Fill := Obj;
             If WantY Then Result := Fill.Y1Location Else Result := Fill.X1Location;
+            Found := True;
+        End
+        { The members PCB_PlaceEmbeddedBoard writes the array place to. }
+        Else If Oid = eEmbeddedBoardObject Then
+        Begin
+            Emb := Obj;
+            If WantY Then Result := Emb.YLocation Else Result := Emb.XLocation;
             Found := True;
         End;
     Except
@@ -1225,6 +1265,42 @@ Begin
     Else Result := '';
 End;
 
+{ THE TURN AND MIRROR OF AN EMBEDDED BOARD ARRAY, each in its own routine. }
+{ Rotation was never read or written on an array before #503, and a member }
+{ the script engine does not know halts the polling loop where no Try      }
+{ catches it: kept apart, only a call that asks for the array rotation    }
+{ can reach it. MirrorFlag is the member PCB_PlaceEmbeddedBoard writes.    }
+Function EmbeddedBoardRotation(Obj : IPCB_Primitive) : String;
+Var
+    Emb : IPCB_EmbeddedBoard;
+Begin
+    Emb := Obj;
+    Result := FloatToJsonStr(Emb.Rotation);
+End;
+
+Function EmbeddedBoardMirror(Obj : IPCB_Primitive) : String;
+Var
+    Emb : IPCB_EmbeddedBoard;
+Begin
+    Emb := Obj;
+    Result := BoolToJsonStr(Emb.MirrorFlag);
+End;
+
+{ The array rotation: 0, 90, 180 or 270 (Altium turns an array in steps  }
+{ of 90 only). False, and nothing written, for any other value.          }
+Function SetEmbeddedBoardRotation(Obj : IPCB_Primitive; Value : String) : Boolean;
+Var
+    Emb : IPCB_EmbeddedBoard;
+    A : Integer;
+Begin
+    Result := False;
+    If Not IsQuarterTurn(Value) Then Exit;
+    A := Round(StrToFloatDef(Value, 0));
+    Emb := Obj;
+    Emb.Rotation := A;
+    Result := True;
+End;
+
 Function GetPCBProperty(Obj : IPCB_Primitive; PropName : String) : String;
 Var
     Track : IPCB_Track;
@@ -1518,7 +1594,8 @@ Begin
         Begin
             If Oid = eComponentObject Then Begin Comp := Obj; Result := FloatToJsonStr(Comp.Rotation); End
             Else If Oid = ePadObject Then Begin Pad := Obj; Result := FloatToJsonStr(Pad.Rotation); End
-            Else If Oid = eTextObject Then Begin Txt := Obj; Result := FloatToJsonStr(Txt.Rotation); End;
+            Else If Oid = eTextObject Then Begin Txt := Obj; Result := FloatToJsonStr(Txt.Rotation); End
+            Else If Oid = eEmbeddedBoardObject Then Result := EmbeddedBoardRotation(Obj);
         End
         Else If PropName = 'Pattern' Then
         Begin
@@ -1615,7 +1692,8 @@ Begin
         End
         Else If PropName = 'MirrorFlag' Then
         Begin
-            If Oid = eTextObject Then Begin Txt := Obj; Result := BoolToJsonStr(Txt.MirrorFlag); End;
+            If Oid = eTextObject Then Begin Txt := Obj; Result := BoolToJsonStr(Txt.MirrorFlag); End
+            Else If Oid = eEmbeddedBoardObject Then Result := EmbeddedBoardMirror(Obj);
         End
         { WRITABLE AND UNREADABLE IS THE SAME BUG IN THE OTHER DIRECTION.
           These three were added to the writer and not to this reader, so
@@ -1764,7 +1842,8 @@ Begin
         (PropName = 'BoundsRight') Or (PropName = 'BoundsTop') Or
         (PropName = 'Grid') Or (PropName = 'TrackSize') Or
         (PropName = 'MinTrack') Or (PropName = 'ArcApproximation') Or
-        (PropName = 'NeckWidthThreshold');
+        (PropName = 'NeckWidthThreshold') Or
+        (PropName = 'RowSpacing') Or (PropName = 'ColSpacing');
 End;
 
 { A text's height or stroke width, inside the modify bracket Altium wants: }
@@ -2011,6 +2090,11 @@ Begin
                 Txt := Obj;
                 Txt.Rotation := StrToFloatDef(Value, 0);
                 Txt.MoveByXY(0, 0);
+            End
+            { An array turns in steps of 90 only; any other angle is refused. }
+            Else If Oid = eEmbeddedBoardObject Then
+            Begin
+                If Not SetEmbeddedBoardRotation(Obj, Value) Then Refused := True;
             End
             Else Matched := False;
         End
@@ -2728,7 +2812,7 @@ Begin
         + 'TextureRotation, IsPreRoute, UserRouted, PasteMaskExpansionMode, '
         + 'SolderMaskExpansionMode, PasteMaskUsePercent, PasteMaskPercent, '
         + 'PasteMaskEnabled, DrillType, IsVirtualPin, FlippedOnLayer, '
-        + 'BorderSpaceType';
+        + 'BorderSpaceType, DocumentPath, RowCount, ColCount, RowSpacing, ColSpacing';
 End;
 
 Function BuildObjectJsonPCB(Obj : IPCB_Primitive; PropsStr : String) : String;

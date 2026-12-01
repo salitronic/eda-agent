@@ -18185,7 +18185,7 @@ Function PCB_PlaceEmbeddedBoard(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
     Emb : IPCB_Primitive;
-    ChildPath, LayerStr, MirrorStr : String;
+    ChildPath, LayerStr, MirrorStr, RotStr, RotReply : String;
     Rows, Cols : Integer;
     X, Y, RowSpace, ColSpace : Double;
     TargetLayer : TLayer;
@@ -18212,6 +18212,15 @@ Begin
     ColSpace := StrToFloatDef(ExtractJsonValue(Params, 'col_spacing_mils'), 0);
     LayerStr := ExtractJsonValue(Params, 'layer');
     MirrorStr := LowerCase(ExtractJsonValue(Params, 'mirror'));
+    { A turn of the whole array, in steps of 90 (#503). Checked before   }
+    { anything is made; left out, the array is placed as before.         }
+    RotStr := Trim(ExtractJsonValue(Params, 'rotation'));
+    If (RotStr <> '') And (Not IsQuarterTurn(RotStr)) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+            'rotation must be 0, 90, 180 or 270 (an array turns in steps of 90), not ' + RotStr);
+        Exit;
+    End;
 
     If LayerStr = '' Then TargetLayer := eTopLayer
     Else TargetLayer := ResolveLayerId(Board, LayerStr);
@@ -18249,6 +18258,7 @@ Begin
         Begin
             Try Emb.MirrorFlag := True; Except NoteWriteFailed('embedded board MirrorFlag'); End;
         End;
+        If RotStr <> '' Then SetEmbeddedBoardRotation(Emb, RotStr);
 
         Board.AddPCBObject(Emb);
         PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
@@ -18259,11 +18269,14 @@ Begin
 
     MarkDocDirtyByPath(Board.FileName);
 
+    { The turn READ BACK from the array, only when one was asked for. }
+    RotReply := '';
+    If RotStr <> '' Then RotReply := ',"rotation":' + EmbeddedBoardRotation(Emb);
     Result := BuildSuccessResponse(RequestId,
         '{"success":true,"child_path":"' + EscapeJsonString(ChildPath) + '",'
         + '"layer":"' + EscapeJsonString(LayerDisplayName(TargetLayer)) + '",'
         + '"rows":' + IntToStr(Rows) + ',"cols":' + IntToStr(Cols)
-        + ',"x":' + FloatToJsonStr(X) + ',"y":' + FloatToJsonStr(Y) + '}');
+        + ',"x":' + FloatToJsonStr(X) + ',"y":' + FloatToJsonStr(Y) + RotReply + '}');
 End;
 
 { PCB_AddTestpointsForNetClass                                                 }
