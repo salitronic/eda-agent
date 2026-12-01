@@ -98,6 +98,23 @@ def test_a_live_queue_is_told_from_a_leftover(tmp_path):
     assert ab._queue_is_alive(tmp_path)
 
 
+def test_a_halted_handlers_marker_is_not_a_queue(tmp_path):
+    """A marker older than the longest call is a halted handler's leftover.
+
+    While the loop is dead nothing wipes it (only StartMCPServer does), and
+    counting it as a queue made every ping wait 30 windows, so `relaunch`
+    hung on its own check for a live bridge.
+    """
+    import os
+    from eda_agent.bridge import script_crash
+    marker = tmp_path / "progress_ffff0000-00000007-abc.json"
+    marker.write_text("{}")
+    assert ab._queue_is_alive(tmp_path)
+    old = time.time() - script_crash.CALL_CEILING_S - 60
+    os.utime(marker, (old, old))
+    assert not ab._queue_is_alive(tmp_path)
+
+
 @pytest.fixture
 def bridge(tmp_path):
     from eda_agent.config import configure
