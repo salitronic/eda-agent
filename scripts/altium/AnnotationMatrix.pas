@@ -401,9 +401,12 @@ Begin
             If UpperCase(Kind) <> 'SCH' Then Continue;
             Sheet := Doc.DM_FullPath;
             If Not AmxSheetWanted(Sheet, Pattern) Then Continue;
-            { Open (never loaded here): read the sheet itself. }
-            SheetDoc := Nil;
-            Try SheetDoc := SchServer.GetSchDocumentByPath(Sheet); Except SheetDoc := Nil; End;
+            { Open (never loaded here): read the sheet itself. The lookup is   }
+            { the counted one every project loop uses (ProjectSheet). A sheet  }
+            { that is not open is NOT skipped: it is read from the compiled    }
+            { model below, so it comes off the skipped count again.            }
+            SheetDoc := ProjectSheet(Sheet);
+            If SheetDoc = Nil Then Dec(SheetsSkipped);
             If SheetDoc <> Nil Then
             Begin
                 IsLib := False;
