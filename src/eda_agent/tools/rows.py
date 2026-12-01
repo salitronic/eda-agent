@@ -31,7 +31,7 @@ from ..units import MM_PER_MIL
 from .rows_rules import check_rows
 
 #: The docs a rows call can name.
-DOCS = ("pcblib", "pcb", "schlib", "sch")
+DOCS = ("pcblib", "pcb", "schlib", "sch", "project")
 
 #: Between the fields of a row and between the conditions of a where. Not
 #: ';' or '|': both occur in real values (pin functions, Altium's own rule
@@ -54,13 +54,14 @@ _COND = re.compile(r"^\s*([A-Za-z_][\w]*)\s*(!=|<=|>=|!~|=|<|>|~)(.*)$", re.S)
 
 def unit_for(doc: str, units: str) -> str | None:
     """The unit a call works in: the one named, else mil for the schematic
-    docs (their objects sit on a 100 mil grid) and mm for the board ones.
+    docs and a project's parts (they sit on a 100 mil grid) and mm for the
+    board ones.
     None for a unit that is not mm, mil or coord."""
     u = str(units or "").strip().lower()
     if u == "mils":
         u = "mil"
     if not u:
-        return "mil" if doc in ("schlib", "sch") else "mm"
+        return "mil" if doc in ("schlib", "sch", "project") else "mm"
     return u if u in UNITS else None
 
 
@@ -330,7 +331,9 @@ async def kind_entry(bridge, doc: str, kind: str) -> dict[str, Any]:
     if known is None:
         reply = await bridge.send_command_async("rows.list_kinds", {})
         data = reply.get("data", reply) if isinstance(reply, dict) else {}
-        known = {(e.get("doc"), e.get("kind")): e for e in data.get("kinds") or []}
+        entries = data.get("kinds") if isinstance(data, dict) else None
+        known = {(e.get("doc"), e.get("kind")): e for e in entries or []
+                 if isinstance(e, dict)}
         if known:
             _KINDS[id(bridge)] = known
     return known.get((doc, kind), {})
@@ -405,13 +408,15 @@ def register_rows_tools(mcp) -> None:
         the reply name the objects for rows_write until they change.
 
         Args:
-            doc: "pcblib", "pcb" (the focused board), "schlib" or "sch"
-                (one schematic sheet, its own drawing only).
+            doc: "pcblib", "pcb" (the focused board), "schlib", "sch"
+                (one schematic sheet, its own drawing only) or "project"
+                (kind "part": every placed part, id = sheet@x,y).
             kind: One object kind, e.g. "track"; rows_list_kinds lists them.
             scope: Where to look, per doc. pcblib: {"footprint": "BGA*"};
                 pcb: net, layer, designator, pattern, owner (free /
                 component / all), bounds, poured (tracks / arcs); schlib:
-                {"symbol": "LM*"} (default: the symbol on screen).
+                {"symbol": "LM*"} (default: the symbol on screen);
+                project: {"sheet": "Power*", "compile": "false"}.
             layer: One layer by its user or Altium name.
             where: Conditions, all must hold: a list such as
                 ["width=0.15", "length>1"], or one string joined by a
@@ -427,8 +432,8 @@ def register_rows_tools(mcp) -> None:
             library_path: For a library doc; default the focused one.
             profile: Add ``profile``: ms per stage inside Altium, the
                 total, and the round trip seen from here.
-            document_path: sch only: an open sheet; default the one in
-                front.
+            document_path: sch: an open sheet, default the one in front;
+                project: an open .PrjPcb, default the focused one.
 
         Returns:
             ``fields``, ``rows`` (arrays in field order), ``count``,
@@ -495,7 +500,7 @@ def register_rows_tools(mcp) -> None:
                 afterwards also takes back the edit before it. Keep a
                 copy of the library first.
             document_path: sch only: an open sheet; default the one in
-                front.
+                front. A project row names its sheet in its id.
 
         Returns:
             ``rows``, ``written``, ``failed`` (a write that did not read

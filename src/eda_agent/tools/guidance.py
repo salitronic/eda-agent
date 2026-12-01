@@ -1396,6 +1396,23 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "whole design."),
     },
     {
+        "task": "Annotate a project by your own rules (a range per sheet, locks by pattern, sub-parts packed, was-is, undo)",
+        "keywords": ("annotate", "annotation", "renumber", "designators", "range",
+                     "sheet", "lock", "was-is", "matrix"),
+        "when": (("range", "sheet"), ("annotate", "range"), ("renumber", "sheet"),
+                 ("was", "is"), ("lock", "designators"), ("annotation", "matrix")),
+        "document_kind": "project",
+        "backends": ("altium",),
+        "use": ["proj_annotation_matrix_get_state", "proj_annotation_matrix_set_state",
+                "proj_annotation_matrix_get_settings"],
+        "avoid": [("proj_annotate", "its own numbering, one order for the whole "
+                                    "design; no range per sheet, no pattern locks")],
+        "note": ("get_state reads every placed part (closed sheets too) as one table "
+                 "keyed by sheet + place; apply the rules to the table; set_state "
+                 "writes the changed rows in one call and returns each row's values "
+                 "before (send them back to undo). No Altium annotation process runs."),
+    },
+    {
         "task": "Place many database library (DbLib) parts at once",
         "keywords": ("dblib", "database"),
         "when": (("dblib", "parts"), ("database", "library", "parts"),

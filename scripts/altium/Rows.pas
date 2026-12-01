@@ -4,7 +4,8 @@
 {..............................................................................}
 { Rows.pas - the rows.* commands (docs/ROWS_CONTRACT.md): which kinds exist,   }
 { and the routing of a read or a write to its kind. Compiles after every      }
-{ kind's unit. A new kind adds one line to each Case and to RowsKindsJson.    }
+{ kind's unit (project/part: AnnotationMatrix.pas). A new kind adds one line  }
+{ to each Case and to RowsKindsJson.                                          }
 {..............................................................................}
 
 { One kinds entry: doc, kind, the container guard every written row needs,  }
@@ -44,6 +45,8 @@ Begin
         + ',' + RowsKindJson('sch', 'line', '', '"document_path"', RowsSchLineSpec(0))
         + ',' + RowsKindJson('sch', 'polyline', '', '"document_path"', RowsSchPolylineSpec(0))
         + ',' + RowsKindJson('sch', 'arc', '', '"document_path"', RowsSchArcSpec(0))
+        + ',' + RowsKindJson('project', 'part', '', '"document_path","sheet","compile"',
+            RowsPrjPartSpec(0))
         + ']}';
 End;
 
@@ -54,7 +57,8 @@ Begin
         'No rows kind "' + Kind + '" for doc "' + Doc + '". Built: pcblib/track, '
         + 'pcblib/arc, pcblib/text, pcblib/via, pcblib/pad, pcb/track, pcb/arc, '
         + 'pcb/via, pcb/pad, schlib/pin, schlib/line, schlib/polyline, schlib/arc, '
-        + 'sch/line, sch/polyline, sch/arc. rows.list_kinds lists them with their fields.');
+        + 'sch/line, sch/polyline, sch/arc, project/part. rows.list_kinds lists them with '
+        + 'their fields.');
 End;
 
 Function HandleRowsCommand(Action : String; Params : String; RequestId : String) : String;
@@ -72,7 +76,7 @@ Begin
     If (Doc = '') Or (Kind = '') Then
     Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
-            'doc (pcblib, pcb, schlib, sch) and kind are required');
+            'doc (pcblib, pcb, schlib, sch, project) and kind are required');
         Exit;
     End;
     Key := Doc + '/' + Kind;
@@ -91,6 +95,7 @@ Begin
             'schlib/pin':   Result := RowsSchLibPinRead(Params, RequestId);
             'schlib/line', 'schlib/polyline', 'schlib/arc', 'sch/line', 'sch/polyline',
             'sch/arc':      Result := RowsSGRead(Doc, Kind, Params, RequestId);
+            'project/part': Result := RowsPrjPartRead(Params, RequestId);
         Else
             Result := RowsBadKind(RequestId, Doc, Kind);
         End;
@@ -124,6 +129,7 @@ Begin
             'schlib/pin':   Result := RowsSchLibPinWrite(Params, RequestId);
             'schlib/line', 'schlib/polyline', 'schlib/arc', 'sch/line', 'sch/polyline',
             'sch/arc':      Result := RowsSGWrite(Doc, Kind, Params, RequestId);
+            'project/part': Result := RowsPrjPartWrite(Params, RequestId);
         Else
             Result := RowsBadKind(RequestId, Doc, Kind);
         End;
