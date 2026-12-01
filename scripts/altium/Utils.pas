@@ -959,6 +959,18 @@ Begin
     Result := Digits > 0;
 End;
 
+{ 0, 90, 180 or 270, a whole number of degrees: the turns an embedded     }
+{ board array takes (#503). The text is checked as a number first.        }
+Function IsQuarterTurn(S : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(S) Then Exit;
+    F := StrToFloatDef(Trim(S), -1);
+    Result := (F = 0) Or (F = 90) Or (F = 180) Or (F = 270);
+End;
+
 Function IsIntStr(S : String) : Boolean;
 Var
     I, StartPos : Integer;
@@ -1681,7 +1693,15 @@ Begin
     { A plane's net lives on its split-plane regions as well as on the   }
     { layer; nothing could read them to see which net a plane carries.   }
     Else If N = 'splitplaneobject' Then Result := eSplitPlaneObject
-    Else If N = 'splitplane'     Then Result := eSplitPlaneObject;
+    Else If N = 'splitplane'     Then Result := eSplitPlaneObject
+    { An embedded board array (pcb_place_embedded_board): read, change and }
+    { remove it like any other board object (#503). The name starts with  }
+    { an e of its own, which NormalizeTypeName drops like the Altium e: the }
+    { bare spellings arrive as mbeddedboard (the ellipse trap, #76).       }
+    Else If N = 'embeddedboardobject' Then Result := eEmbeddedBoardObject
+    Else If N = 'embeddedboard'  Then Result := eEmbeddedBoardObject
+    Else If N = 'mbeddedboardobject' Then Result := eEmbeddedBoardObject
+    Else If N = 'mbeddedboard'   Then Result := eEmbeddedBoardObject;
 End;
 
 { What the refusal should have said. Listed from the resolver above so the
@@ -1692,7 +1712,8 @@ Begin
     Result := 'eTrackObject, ePadObject, eViaObject, eComponentObject, '
             + 'eArcObject, eFillObject, eTextObject, ePolyObject, '
             + 'eRegionObject, eRuleObject, eDimensionObject, '
-            + 'eComponentBodyObject, eConnectionObject, eSplitPlaneObject';
+            + 'eComponentBodyObject, eConnectionObject, eSplitPlaneObject, '
+            + 'eEmbeddedBoardObject';
 End;
 
 { Inverse of ObjectTypeFromStringPCB. Written here, next to it, so the
@@ -1726,6 +1747,7 @@ Begin
     Else If Id = eDimensionObject    Then Result := 'dimension'
     Else If Id = eConnectionObject   Then Result := 'connection'
     Else If Id = eSplitPlaneObject   Then Result := 'split_plane'
+    Else If Id = eEmbeddedBoardObject Then Result := 'embedded_board'
     Else Result := 'objectid_' + IntToStr(Id);
 End;
 

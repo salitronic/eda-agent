@@ -86,9 +86,9 @@ def _footprint_kinds_the_resolver_names() -> set[str]:
     kinds = set(re.findall(r"Result\s*:=\s*(e\w+Object)", resolver))
     assert len(kinds) >= 10, "the type resolver stopped parsing"
     # Board-only kinds: a footprint holds no component, rule, ratsnest
-    # line or split plane.
+    # line, split plane or embedded board array.
     return kinds - {"eComponentObject", "eRuleObject", "eConnectionObject",
-                    "eSplitPlaneObject"}
+                    "eSplitPlaneObject", "eEmbeddedBoardObject"}
 
 
 def test_footprint_select_walks_every_kind_a_set_can_name():

@@ -257,20 +257,24 @@ BOARD_LENGTH_PROPERTIES = frozenset({
     "BotXSize", "BotYSize", "HoleWidth", "SizeTop", "SizeMid", "SizeBottom",
     "SolderMaskExpansion", "SolderMaskBottomExpansion", "BoundsLeft",
     "BoundsBottom", "BoundsRight", "BoundsTop", "Grid", "TrackSize",
-    "MinTrack", "ArcApproximation", "NeckWidthThreshold",
+    "MinTrack", "ArcApproximation", "NeckWidthThreshold", "RowSpacing",
+    "ColSpacing",
 })
 
 #: The board object types (Utils.pas ObjectTypeFromStringPCB), by the
 #: word they share with their short spelling.
 BOARD_TYPES = frozenset({"track", "pad", "via", "component", "arc", "fill", "text",
                          "poly", "polygon", "region", "rule", "dimension",
-                         "splitplane", "connection", "componentbody"})
+                         "splitplane", "connection", "componentbody",
+                         "embeddedboard"})
 
 
 def board_type(object_type: Any) -> bool:
     """Whether ``object_type`` names a board object (eTrackObject, track)."""
-    word = re.sub(r"[^a-z]", "", str(object_type).lower())
-    return word.removeprefix("e").removesuffix("object") in BOARD_TYPES
+    word = re.sub(r"[^a-z]", "", str(object_type).lower()).removesuffix("object")
+    # Altium's leading 'e' is dropped, but a name with an 'e' of its own
+    # (embedded_board) must match as written too.
+    return word in BOARD_TYPES or word.removeprefix("e") in BOARD_TYPES
 
 
 #: Arguments that are Altium's own property text, names and values as the

@@ -11343,6 +11343,7 @@ def register_pcb_tools(mcp):
         col_spacing_mils: float = 0,
         mirror: bool = False,
         layer: str = "TopLayer",
+        rotation: Optional[int] = None,
     ) -> dict[str, Any]:
         """Place an embedded-board array (panel) referencing a child PCB.
 
@@ -11353,28 +11354,35 @@ def register_pcb_tools(mcp):
             child_path: Full path to the child .PcbDoc file.
             x, y: Bottom-left corner of the array in mils.
             rows, cols: Grid size (default 1x1).
-            row_spacing_mils, col_spacing_mils: Gap between array cells.
+            row_spacing_mils, col_spacing_mils: Pitch, cell to cell
+                (board size plus the gap); 0 keeps Altium's default.
             mirror: Flip the child board over when True.
             layer: Placement layer for the embedded-board primitive.
+            rotation: Turn the array 0, 90, 180 or 270 degrees.
 
         Returns:
-            Dict with success, child_path, rows, cols, x, y.
+            Dict with success, child_path, rows, cols, x, y, and the
+            rotation read back when one was given. obj_query
+            "eEmbeddedBoardObject" reads an array back.
         """
+        params = {
+            "child_path": child_path,
+            "x": str(x),
+            "y": str(y),
+            "rows": str(rows),
+            "cols": str(cols),
+            "row_spacing_mils": str(row_spacing_mils),
+            "col_spacing_mils": str(col_spacing_mils),
+            "mirror": "true" if mirror else "false",
+            "layer": layer,
+        }
+        if rotation is not None:
+            if rotation not in (0, 90, 180, 270):
+                return {"success": False, "error":
+                        f"rotation must be 0, 90, 180 or 270, not {rotation!r}"}
+            params["rotation"] = str(int(rotation))
         bridge = get_bridge()
-        return await bridge.send_command_async(
-            "pcb.place_embedded_board",
-            {
-                "child_path": child_path,
-                "x": str(x),
-                "y": str(y),
-                "rows": str(rows),
-                "cols": str(cols),
-                "row_spacing_mils": str(row_spacing_mils),
-                "col_spacing_mils": str(col_spacing_mils),
-                "mirror": "true" if mirror else "false",
-                "layer": layer,
-            },
-        )
+        return await bridge.send_command_async("pcb.place_embedded_board", params)
 
 
 def _dimension_values(*, angle=None, label=None, shape=None, sector=None, size=None,
