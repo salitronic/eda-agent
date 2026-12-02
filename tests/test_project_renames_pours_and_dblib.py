@@ -101,10 +101,11 @@ class _Sheets:
             where = op.split(";filter=", 1)[1].split(";set=", 1)[0]
             wanted = dict(c.split("=", 1) for c in where.split("|"))
             renamed = op.split(";set=Designator=", 1)[1]
-            for row in self.rows:
-                if (row["_doc"] == scope and row["Designator"] == wanted["Designator"]
-                        and row["LibReference"] == wanted["LibReference"]):
-                    row["Designator"] = renamed
+            # Every filter term must hold, as in Altium (UniqueId among them).
+            hits = [row for row in self.rows if row["_doc"] == scope and all(
+                str(row.get(k, "")).upper() == v.upper() for k, v in wanted.items())]
+            for row in hits:
+                row["Designator"] = renamed
         if self.lose_reply:
             raise ConnectionError("the reply never came")
         return {"operations_processed": 1}
@@ -170,7 +171,46 @@ def test_copies_of_a_sheet_need_the_sheet_named_and_their_duplicates_are_listed(
 def test_unannotated_parts_on_one_sheet_are_not_mistaken_for_one(monkeypatch):
     sheets = _Sheets([_subpart(SHEET_A, "R?", "A1"), _subpart(SHEET_A, "R?", "A2")])
     result, _ = _rename(monkeypatch, sheets, changes=[{"designator": "R?", "to": "R1"}])
-    assert not result["ok"] and "annotate first" in result["reason"]
+    assert not result["ok"] and "name each by its unique_id" in result["reason"]
+    assert result["unique_ids"] == ["A1", "A2"]
+    assert sheets.writes == 0
+
+
+def test_an_unannotated_part_is_renamed_alone_by_its_unique_id(monkeypatch):
+    # Two single-part test points, both TP? with one symbol: each is a part.
+    sheets = _Sheets([_subpart(SHEET_A, "TP?", "T1", symbol="TP"),
+                      _subpart(SHEET_A, "TP?", "T2", symbol="TP")])
+    result, _ = _rename(monkeypatch, sheets, changes=[
+        {"unique_id": "T1", "to": "TP1"}, {"unique_id": "T2", "to": "TP2"}])
+    assert result["ok"] and result["verified"], result
+    assert _state(sheets) == [("A.SchDoc", "T1", "TP1"), ("A.SchDoc", "T2", "TP2")]
+
+
+def test_sub_parts_of_two_chips_are_not_renamed_together(monkeypatch):
+    # A1 is part 1 of one chip, B2 part 2 of another: nothing ties them.
+    sheets = _Sheets([_subpart(SHEET_A, "U?", "A1", 1, "OPA"),
+                      _subpart(SHEET_A, "U?", "B2", 2, "OPA")])
+    result, _ = _rename(monkeypatch, sheets, changes=[{"unique_id": "A1", "to": "U1"}])
+    assert result["ok"] and result["verified"], result
+    assert result["changes"][0]["unique_ids"] == ["A1"]
+    assert _state(sheets) == [("A.SchDoc", "A1", "U1"), ("A.SchDoc", "B2", "U?")]
+
+
+def test_sub_parts_given_one_name_together_become_one_part(monkeypatch):
+    sheets = _Sheets([_subpart(SHEET_A, "U?", "A1", 1, "OPA"),
+                      _subpart(SHEET_A, "U?", "A2", 2, "OPA"),
+                      _subpart(SHEET_A, "U?", "B1", 1, "OPA")])
+    result, _ = _rename(monkeypatch, sheets, changes=[
+        {"unique_id": "A1", "to": "U1"}, {"unique_id": "A2", "to": "U1"}])
+    assert result["ok"] and result["verified"] and result["duplicates_left"] == [], result
+    assert _state(sheets) == [("A.SchDoc", "A1", "U1"), ("A.SchDoc", "A2", "U1"),
+                              ("A.SchDoc", "B1", "U?")]
+    # Two parts 1 under one name is not one chip.
+    sheets = _Sheets([_subpart(SHEET_A, "U?", "A1", 1, "OPA"),
+                      _subpart(SHEET_A, "U?", "B1", 1, "OPA")])
+    result, _ = _rename(monkeypatch, sheets, changes=[
+        {"unique_id": "A1", "to": "U1"}, {"unique_id": "B1", "to": "U1"}])
+    assert not result["ok"] and "U1 would name 2 parts" in result["reason"]
     assert sheets.writes == 0
 
 
