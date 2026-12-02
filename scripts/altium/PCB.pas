@@ -25874,12 +25874,15 @@ Begin
             ValStr := ExtractJsonValue(Params, Key);
             If ValStr = '' Then Continue;
             V := StrToFloatDef(ValStr, 0);
-            If Key = 'snap_x' Then Board.SnapGridSizeX := MilsToCoordF(V)
-            Else If Key = 'snap_y' Then Board.SnapGridSizeY := MilsToCoordF(V)
-            Else If Key = 'track' Then Board.TrackGridSize := MilsToCoordF(V)
-            Else If Key = 'via' Then Board.ViaGridSize := MilsToCoordF(V)
-            Else If Key = 'visible' Then Board.VisibleGridSize := MilsToCoordF(V)
-            Else If Key = 'visible_big' Then Board.BigVisibleGridSize := MilsToCoordF(V);
+            { The grid sizes are doubles and keep a fraction of an internal  }
+            { unit: 0.1 mm is 39370.0787 units. Rounding to whole units      }
+            { would put a metric grid off by a little more at every step.    }
+            If Key = 'snap_x' Then Board.SnapGridSizeX := V * 10000
+            Else If Key = 'snap_y' Then Board.SnapGridSizeY := V * 10000
+            Else If Key = 'track' Then Board.TrackGridSize := V * 10000
+            Else If Key = 'via' Then Board.ViaGridSize := V * 10000
+            Else If Key = 'visible' Then Board.VisibleGridSize := V * 10000
+            Else If Key = 'visible_big' Then Board.BigVisibleGridSize := V * 10000;
             Changed := True;
         End;
         If DotStr <> '' Then
@@ -25933,13 +25936,15 @@ Begin
         If ValStr = '' Then Continue;
         V := StrToFloatDef(ValStr, 0);
         Got := -1;
-        If Key = 'snap_x' Then Got := CoordToMilsF(Board.SnapGridSizeX)
-        Else If Key = 'snap_y' Then Got := CoordToMilsF(Board.SnapGridSizeY)
-        Else If Key = 'track' Then Got := CoordToMilsF(Board.TrackGridSize)
-        Else If Key = 'via' Then Got := CoordToMilsF(Board.ViaGridSize)
-        Else If Key = 'visible' Then Got := CoordToMilsF(Board.VisibleGridSize)
-        Else If Key = 'visible_big' Then Got := CoordToMilsF(Board.BigVisibleGridSize);
-        If Abs(Got - V) > 0.001 Then
+        If Key = 'snap_x' Then Got := Board.SnapGridSizeX / 10000
+        Else If Key = 'snap_y' Then Got := Board.SnapGridSizeY / 10000
+        Else If Key = 'track' Then Got := Board.TrackGridSize / 10000
+        Else If Key = 'via' Then Got := Board.ViaGridSize / 10000
+        Else If Key = 'visible' Then Got := Board.VisibleGridSize / 10000
+        Else If Key = 'visible_big' Then Got := Board.BigVisibleGridSize / 10000;
+        { A hundredth of an internal unit: a step rounded to whole units  }
+        { (0.08 units short at 0.1 mm) does not pass as taken.            }
+        If Abs(Got - V) > 0.000001 Then
         Begin
             If NotApplied <> '' Then NotApplied := NotApplied + ',';
             NotApplied := NotApplied + '"' + Key + '"';
@@ -33513,6 +33518,25 @@ Begin
             + 'the board''s own stack. Nothing was read or changed.');
 End;
 
+{ The first and last layer of a via span, as ',"start_layer":..,"stop_layer":..', }
+{ named by the stack's own layers. On AD 24.4 a span's StartLayerId and       }
+{ StopLayerId are undeclared and halt the script in a way no Try catches, so }
+{ they are read only from Altium 25 on, or when the version cannot be read;   }
+{ below that the span says its layers were not read.                          }
+Function LsmViaSpanLayers(VSp : ILsmSdkViaSpan; ByGuid : TStringList) : String;
+Var
+    Code : Integer;
+Begin
+    Code := AltiumVersionCode(0);
+    If (Code > 0) And (Code < 2500) Then
+    Begin
+        Result := ',' + JsonBool('layers_read', False);
+        Exit;
+    End;
+    Result := ',' + JsonStr('start_layer', ByGuid.Values[LsmGuidKey(VSp.StartLayerId)])
+        + ',' + JsonStr('stop_layer', ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]);
+End;
+
 Function PCB_LayerStackManager(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -33664,9 +33688,8 @@ Begin
             If SpanName = '' Then SpanName := VSp.AutoName;
             If Spans <> '' Then Spans := Spans + ',';
             Spans := Spans + '{' + JsonStr('name', SpanName) + ','
-                + JsonInt('type', VSp.ViaSpanType) + ','
-                + JsonStr('start_layer', ByGuid.Values[LsmGuidKey(VSp.StartLayerId)]) + ','
-                + JsonStr('stop_layer', ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]) + '}';
+                + JsonInt('type', VSp.ViaSpanType)
+                + LsmViaSpanLayers(VSp, ByGuid) + '}';
         End;
 
         DSC := St.DrillSpans;

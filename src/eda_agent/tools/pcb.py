@@ -2249,6 +2249,10 @@ def register_pcb_tools(mcp):
             params[key] = value.strip().lower()
         if dot_grid is not None and fine_style is not None:
             return {"ok": False, "reason": "dot_grid sets the fine style: give fine_style or dot_grid"}
+        if not params:
+            # A read: said as one, so the bridge does not record the board
+            # as edited by it.
+            params["action"] = "read"
         return await get_bridge().send_command_async("pcb.set_grids", params)
 
     @mcp.tool()
@@ -3172,7 +3176,8 @@ def register_pcb_tools(mcp):
             (name, sections: name, parent, stacks), ``stack`` (name, id,
             symmetric, flex),
             ``stacks_count``, ``stackup_type``, ``roughness_model``,
-            ``via_spans`` (name, type, start_layer, stop_layer),
+            ``via_spans`` (name, type, start_layer, stop_layer; before
+            Altium 25 ``layers_read`` false instead of the two layers),
             ``drill_spans``, ``impedance_profiles`` (name, impedance_ohm)
             and, when asked, ``model``; with compare, ``out_of_step``
             (layer, field, board, stack_manager) and ``in_step``.

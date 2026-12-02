@@ -185,3 +185,16 @@ def test_the_tool_refuses_before_sending(monkeypatch, kwargs):
     tool, sent = _tool(monkeypatch)
     result = asyncio.run(tool(**kwargs))
     assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_a_grid_step_keeps_its_fraction_of_a_unit():
+    """The grid sizes are doubles: 0.1 mm is 39370.0787 internal units.
+    Written through MilsToCoordF they were rounded to whole units, so a
+    metric step was short and the read-back, rounded too, passed it."""
+    body = load(SCRIPTS / "PCB.pas")["PCB_SetGrids"]
+    for member in ("SnapGridSizeX", "SnapGridSizeY", "TrackGridSize",
+                   "ViaGridSize", "VisibleGridSize", "BigVisibleGridSize"):
+        assert f"Board.{member} := V * 10000" in body, member
+        assert f"Got := Board.{member} / 10000" in body, member
+        assert f"Board.{member} := MilsToCoordF" not in body, member
+    assert "If Abs(Got - V) > 0.000001 Then" in body

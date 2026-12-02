@@ -874,7 +874,10 @@ def test_board_grids_send_mils_and_refuse_zero(monkeypatch):
     assert sent == [("pcb.set_grids", {"snap_x": "5.0", "track": "25.4",
                                        "dot_grid": "true"})]
     _, sent = _sent(pcb, "register_pcb_tools", monkeypatch, "pcb_set_grids")
-    assert sent == [("pcb.set_grids", {})]
+    # A read says so, or the bridge records the board as edited by it.
+    assert sent == [("pcb.set_grids", {"action": "read"})]
+    from eda_agent.safety import command_leaves_documents
+    assert command_leaves_documents(*sent[0])
     for kwargs in ({"track": 0}, {"via": -5}):
         result, sent = _sent(pcb, "register_pcb_tools", monkeypatch,
                              "pcb_set_grids", **kwargs)
@@ -883,7 +886,7 @@ def test_board_grids_send_mils_and_refuse_zero(monkeypatch):
     # The component grid follows the snap grid; it is read, never written.
     assert "ComponentGridSizeX :=" not in body
     # Every value is read back against what was asked.
-    assert "If Abs(Got - V) > 0.001 Then" in body
+    assert "If Abs(Got - V) > 0.000001 Then" in body
     assert body.index("Board.DrawDotGrid := (DotStr = 'true');") < body.index(
         "If Board.DrawDotGrid <> (DotStr = 'true') Then")
 

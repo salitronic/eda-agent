@@ -49,3 +49,18 @@ def test_the_refusal_names_the_route_that_works(fns):
     body = fns["LayerStackManagerRefusal"]
     assert "(Code > 0) And (Code < 2200)" in body
     assert "pcb_physical_stack" in body and "'UNSUPPORTED_VERSION'" in body
+
+
+def test_a_via_spans_layers_are_read_only_where_the_members_exist(fns):
+    """A via span's StartLayerId / StopLayerId halt the script on AD 24.4,
+    past any Try. They are read in a routine of their own, after the
+    version, and the handler reaches them only through it."""
+    body = fns["LsmViaSpanLayers"]
+    gate = body.index("If (Code > 0) And (Code < 2500) Then")
+    assert body.index("AltiumVersionCode(0)") < gate
+    assert body.index("Exit;", gate) < body.index("VSp.StartLayerId")
+    assert "layers_read" in body
+    for name, other in fns.items():
+        if name != "LsmViaSpanLayers":
+            assert "VSp.StartLayerId" not in other and "VSp.StopLayerId" not in other, name
+    assert "LsmViaSpanLayers(VSp, ByGuid)" in fns["PCB_LayerStackManager"]

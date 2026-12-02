@@ -68,8 +68,9 @@ def test_model_formats():
 def test_via_span_layers_are_matched_without_case():
     body = _body()
     assert "ByGuid.Values[LsmGuidKey(LGuid)] := LName;" in body
-    assert "ByGuid.Values[LsmGuidKey(VSp.StartLayerId)]" in body
-    assert "ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]" in body
+    spans = load(_PCB)["LsmViaSpanLayers"]
+    assert "ByGuid.Values[LsmGuidKey(VSp.StartLayerId)]" in spans
+    assert "ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]" in spans
     key = load(_PCB)["LsmGuidKey"]
     assert "Result := UpperCase(R);" in key
 

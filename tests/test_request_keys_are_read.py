@@ -69,6 +69,10 @@ INTENTIONALLY_UNREAD: dict[tuple[str, str], str] = {
     # a helper whose key is an argument the scan cannot follow.
     ("library.set_pad_properties", "paste_top_enabled"):
         "read through PadArg, which takes the key as an argument",
+    # Read before the handler, by CommandLeavesDocuments in StatusForm.pas:
+    # a grid read says so, and the bridge does not record the board edited.
+    ("pcb.set_grids", "action"):
+        "marks a call with nothing to set as a read, for the edited record",
 }
 
 _CASE_FN = re.compile(r"'([a-z_0-9]+)'\s*:\s*Result\s*:=\s*(\w+)\(")
