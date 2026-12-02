@@ -862,6 +862,22 @@ Begin
     End;
 End;
 
+{ Whether a pad / via field read back after a write holds the value      }
+{ written. The name is free text and compares EXACTLY: a case-only rename }
+{ Altium did not take must not pass as written (issue #508). Shapes, modes }
+{ and booleans are words from a list and compare ignoring case, as the     }
+{ writer takes them; numbers are canonical integers, compared as text.    }
+Function RowsPVReadBackSame(Key : String; FieldType : String; Have : String;
+    Want : String) : Boolean;
+Begin
+    If Key = 'name' Then
+        Result := Have = Want
+    Else If (FieldType = 's') Or (FieldType = 'b') Then
+        Result := UpperCase(Have) = UpperCase(Want)
+    Else
+        Result := Have = Want;
+End;
+
 { Read every written field back; False when one does not hold. Rec gets   }
 { the fields as JSON pairs with a leading comma. A middle via size that     }
 { reads 0 or unreadable is noted as unverified, not failed.                 }
@@ -888,10 +904,7 @@ Begin
         { RowsPVGet and RowsCondHolds cost a few hundred us a field).       }
         If IsVia Then Have := RowsPVViaGet(Via, Key, XOrg, YOrg, Units)
         Else Have := RowsPVPadGet(Pad, Key, XOrg, YOrg, Units);
-        If (FieldType = 's') Or (FieldType = 'b') Then
-            Eq := UpperCase(Have) = UpperCase(Value)
-        Else
-            Eq := Have = Value;
+        Eq := RowsPVReadBackSame(Key, FieldType, Have, Value);
         If IsVia And (Key = 'size_mid') And ((Have = '') Or (Have = '0')) Then
             Notes := Notes + 'row ' + Addr + ': size_mid was written but reads '
                 + 'back 0 / unreadable on this build (issues #65, #140): unverified;'

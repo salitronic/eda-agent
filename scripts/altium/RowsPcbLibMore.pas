@@ -257,6 +257,19 @@ End;
 { rows.read_rows doc=pcblib kind=arc / text                                    }
 {..............................................................................}
 
+{ Whether a footprint arc / text field read back after a write holds the  }
+{ value written. A text compares EXACTLY: a case-only change Altium did    }
+{ not take must not pass as written (issue #508). The rest as a guard      }
+{ compares (RowsCondHolds: numbers as canonical text, words ignoring case). }
+Function RowsPcbLibMoreReadBackSame(Key : String; FieldType : String; Have : String;
+    Want : String) : Boolean;
+Begin
+    If Key = 'text' Then
+        Result := Have = Want
+    Else
+        Result := RowsCondHolds(FieldType, Have, '=', Want);
+End;
+
 Function RowsPcbLibMoreRead(Params : String; RequestId : String; Kind : String) : String;
 Var
     CellCache : TStringList;
@@ -675,8 +688,8 @@ Begin
                                                         Value, LayerCache);
                                                     If Prim.Layer <> LayerId Then Ok := False;
                                                 End
-                                                Else If Not RowsCondHolds(FTypes.Strings[F],
-                                                    Have, '=', Value) Then
+                                                Else If Not RowsPcbLibMoreReadBackSame(Key,
+                                                    FTypes.Strings[F], Have, Value) Then
                                                 Begin
                                                     Ok := False;
                                                     Notes := Notes + 'row ' + Addr + ': ' + Key
