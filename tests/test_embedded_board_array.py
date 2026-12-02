@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Embedded board arrays (#503): a turn on pcb_place_embedded_board, the
 array in the generic layer (query / modify / delete), and the spacing named
 as the pitch it is."""
