@@ -1797,10 +1797,12 @@ def register_generic_tools(mcp):
         # A name the batch hands out must end on one part. Duplicates it does
         # not touch (copied sheets not yet annotated) are reported, not refused.
         def one_package(holders: list[Key]) -> bool:
-            """Sub-parts the batch gives one name together, on one sheet,
-            of one symbol and with no part number twice: one chip."""
+            """Sub-parts that end with one name, at least one of them given
+            it by the batch, on one sheet, of one symbol and with no part
+            number twice: one chip (a sub-part joining an annotated one
+            included)."""
             ids = [i for k in holders for i in parts[k]["part_ids"]]
-            return (all(k in wanted for k in holders)
+            return (any(k in wanted for k in holders)
                     and len({(k[0], k[2]) for k in holders}) == 1
                     and len(set(ids)) == len(ids))
 

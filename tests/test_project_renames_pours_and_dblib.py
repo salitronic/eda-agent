@@ -205,6 +205,12 @@ def test_sub_parts_given_one_name_together_become_one_part(monkeypatch):
     assert result["ok"] and result["verified"] and result["duplicates_left"] == [], result
     assert _state(sheets) == [("A.SchDoc", "A1", "U1"), ("A.SchDoc", "A2", "U1"),
                               ("A.SchDoc", "B1", "U?")]
+    # A sub-part joins an annotated chip that lacks its part number.
+    sheets = _Sheets([_subpart(SHEET_A, "U1", "A1", 1, "OPA"),
+                      _subpart(SHEET_A, "U?", "A2", 2, "OPA")])
+    result, _ = _rename(monkeypatch, sheets, changes=[{"unique_id": "A2", "to": "U1"}])
+    assert result["ok"] and result["verified"], result
+    assert _state(sheets) == [("A.SchDoc", "A1", "U1"), ("A.SchDoc", "A2", "U1")]
     # Two parts 1 under one name is not one chip.
     sheets = _Sheets([_subpart(SHEET_A, "U?", "A1", 1, "OPA"),
                       _subpart(SHEET_A, "U?", "B1", 1, "OPA")])
