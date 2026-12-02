@@ -179,7 +179,8 @@ def test_the_filter_is_the_box_as_the_generic_query_prints_it():
 _TYPES = ["eTrackObject", "ePadObject", "eViaObject", "eComponentObject",
           "eArcObject", "eFillObject", "eTextObject", "ePolyObject",
           "eRegionObject", "eRuleObject", "eDimensionObject",
-          "eConnectionObject", "eComponentBodyObject", "eSplitPlaneObject"]
+          "eConnectionObject", "eComponentBodyObject", "eSplitPlaneObject",
+          "eEmbeddedBoardObject"]
 
 
 def _routine(name: str, unit: str) -> str:

@@ -1,4 +1,4 @@
-# Release verification: 2026.11.29.2
+# Release verification: 2026.12.02.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -442,7 +442,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.11.29.2`, `version_match` =
+Expect `altium_script_version` = `2026.12.02.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
@@ -4640,7 +4640,7 @@ made read-only, edited, `proj_force_recompile` with its `project_path`.
 Altium showed "Access to the path ... is denied", the file was not
 written, and the reply said `sheets_saved` 1 with no warning.
 
-Verified live on 2026.11.29.2, same Altium and sheet:
+Verified live on the script that added the warning, same Altium and sheet:
 
 1. Read-only: the file not written, the reply `writes_failed` 1 with
    `save:ASheet.SchDoc`.

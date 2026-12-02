@@ -159,8 +159,7 @@ eLeftAlign
 eLeftSide
 eLine
 # TVisibleGrid, ISch_Preferences.VisibleGridStyle (Preferences > Schematic >
-# Grids): in the script type table of Altium's ScriptingSystem.dll and
-# EditScript.dll (AD 26.12), with Get_ / Set_VisibleGridStyle in EDPSDK.dll
+# Grids): the script engine's names for the two grid styles (AD 26.12)
 eDotGrid
 eLineGrid
 # TLineShape, the end shapes of a schematic polyline (SDK constants 0-6)
