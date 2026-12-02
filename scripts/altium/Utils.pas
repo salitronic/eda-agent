@@ -971,6 +971,128 @@ Begin
     Result := (F = 0) Or (F = 90) Or (F = 180) Or (F = 270);
 End;
 
+{..............................................................................}
+{ IPC-4761 via structure types (#511): the "Via Features" type of a via in  }
+{ Altium's Properties panel. The number is the position in Altium's own     }
+{ list: 0 None, 1 Type1a, 2 Type1b, 3 Type2a, 4 Type2b, 5 Type3a, 6 Type3b,  }
+{ 7 Type4a, 8 Type4b, 9 Type5, 10 Type6a, 11 Type6b, 12 Type7 (checked on   }
+{ AD 26.12 against vias set by hand in the panel). A via never given a     }
+{ type, and one set to None, has no structure object at all: both are 0.   }
+{ Altium builds a typed via's feature list (tenting, covering, plugging,   }
+{ filling, capping) from the number itself.                                }
+{..............................................................................}
+
+{ The short name of a type number ('none', 'type1a' .. 'type7'), '' outside }
+{ 0 .. 12.                                                                  }
+Function ViaStructureName(N : Integer) : String;
+Begin
+    Result := '';
+    If N = 0 Then Result := 'none'
+    Else If N = 1 Then Result := 'type1a'
+    Else If N = 2 Then Result := 'type1b'
+    Else If N = 3 Then Result := 'type2a'
+    Else If N = 4 Then Result := 'type2b'
+    Else If N = 5 Then Result := 'type3a'
+    Else If N = 6 Then Result := 'type3b'
+    Else If N = 7 Then Result := 'type4a'
+    Else If N = 8 Then Result := 'type4b'
+    Else If N = 9 Then Result := 'type5'
+    Else If N = 10 Then Result := 'type6a'
+    Else If N = 11 Then Result := 'type6b'
+    Else If N = 12 Then Result := 'type7';
+End;
+
+{ What a type number does, in the words of Altium's list. }
+Function ViaStructureLabel(N : Integer) : String;
+Begin
+    Result := '';
+    If N = 0 Then Result := 'None'
+    Else If (N = 1) Or (N = 2) Then Result := 'Tenting'
+    Else If (N = 3) Or (N = 4) Then Result := 'Tenting & Covering'
+    Else If (N = 5) Or (N = 6) Then Result := 'Plugging'
+    Else If (N = 7) Or (N = 8) Then Result := 'Plugging & Covering'
+    Else If N = 9 Then Result := 'Filling'
+    Else If (N = 10) Or (N = 11) Then Result := 'Filling & Covering'
+    Else If N = 12 Then Result := 'Filling & Capping';
+End;
+
+{ A type as a caller writes it: the number (0 .. 12) or a name, case,      }
+{ spaces, '-' and '_' ignored, the 'type' prefix optional ('Type3a',        }
+{ 'type 3a', '3a', 'none'). A bare number is always the NUMBER, so '5' is   }
+{ Type3a and 'type5' is 9. -1 for anything else.                           }
+Function ViaStructureCode(S : String) : Integer;
+Var
+    T, Ch : String;
+    I, N : Integer;
+    AllDigits : Boolean;
+Begin
+    Result := -1;
+    T := LowerCase(Trim(S));
+    T := StringReplace(T, ' ', '', -1);
+    T := StringReplace(T, '-', '', -1);
+    T := StringReplace(T, '_', '', -1);
+    If T = '' Then Exit;
+    AllDigits := True;
+    For I := 1 To Length(T) Do
+    Begin
+        Ch := Copy(T, I, 1);
+        If (Ch < '0') Or (Ch > '9') Then AllDigits := False;
+    End;
+    If AllDigits Then
+    Begin
+        { At most two digits before StrToInt, which raises past 32 bits. }
+        If Length(T) > 2 Then Exit;
+        N := StrToInt(T);
+        If N <= 12 Then Result := N;
+        Exit;
+    End;
+    If T = 'none' Then
+    Begin
+        Result := 0;
+        Exit;
+    End;
+    If Copy(T, 1, 4) = 'type' Then T := Copy(T, 5, Length(T));
+    For N := 1 To 12 Do
+        If Copy(ViaStructureName(N), 5, 2) = T Then Result := N;
+End;
+
+{ A via's type number, 0 when it has no structure object, -1 when this     }
+{ build cannot read it. Read through the structure object, the members     }
+{ pcb.via_structures has always used.                                     }
+Function ViaStructureOf(Via : IPCB_Via) : Integer;
+Var
+    VS : IPCB_ViaStructure;
+Begin
+    Result := -1;
+    VS := Nil;
+    Try VS := Via.ViaStructure; Except Exit; End;
+    If VS = Nil Then
+        Result := 0
+    Else
+        Try Result := VS.StructureType; Except Result := -1; End;
+End;
+
+{ Writes a type number (0 .. 12) to a via and reads it back; True when it   }
+{ holds. The caller brackets it in BeginModify / EndModify.               }
+Function ViaStructureSet(Via : IPCB_Via; N : Integer) : Boolean;
+Begin
+    Result := False;
+    Try Via.ViaStructureType := N; Except Exit; End;
+    Result := ViaStructureOf(Via) = N;
+End;
+
+{ The JSON fields of a type number: structure_type, structure (the short   }
+{ name) and structure_label (Altium's words); null for an unreadable type.  }
+Function ViaStructureFields(N : Integer) : String;
+Begin
+    If (N < 0) Or (N > 12) Then
+        Result := '"structure_type":null,"structure":null,"structure_label":null'
+    Else
+        Result := '"structure_type":' + IntToStr(N)
+            + ',"structure":"' + ViaStructureName(N) + '"'
+            + ',"structure_label":"' + ViaStructureLabel(N) + '"';
+End;
+
 Function IsIntStr(S : String) : Boolean;
 Var
     I, StartPos : Integer;

@@ -268,6 +268,7 @@ works elsewhere cannot be an undeclared identifier:
 | 97, fill and region mask modes | `SetState_SolderMaskExpansionMode`, `SetState_PasteMaskExpansionMode`, `GetState_SolderMaskExpansionMode`, `GetState_PasteMaskExpansionMode` on a fill or region | no, nowhere | medium; ran live, kept over save and reopen |
 | 97, paste tick | `SetState_PasteMaskEnabled`, `GetState_PasteMaskEnabled` on a fill or region | no, nowhere | low; ran live: without it Altium saved a manual paste as no paste mask |
 | 97, free primitive | `IsFreePrimitive` on any board object | no, nowhere | none, read only |
+| 98, via IPC-4761 type | `ViaStructureType` written on a board via and a footprint via, read back through `ViaStructure.StructureType` | no, new (the read members were already used by pcb.via_structures) | medium, a new member; ran live on AD 26.12 on scratch copies (rows, set_via_properties, add_footprint_vias), kept after save and reopen; not tried on AD 25 |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -4706,6 +4707,34 @@ it:
    and not_found right, pin nets equal to the connectivity read, 0.39 s.
 
 Not run: a multi-channel project for the physical designators, AD 25.
+
+## 98. A via's IPC-4761 type, named and written
+
+New Altium identifier: `ViaStructureType`, written on a board via and on a
+footprint via (`ViaStructureSet`, `Utils.pas`) and read back through the
+members `pcb_via_structures` already used (`ViaStructure`,
+`StructureType`). The number is the via's place in Altium's Via Features
+list (0 None ... 12 Type7), measured against vias set by hand in the
+Properties panel. Writers: `lib_set_via_properties` and
+`lib_add_footprint_vias` (`structure_type`), rows `pcb/via` and
+`pcblib/via`. Readers add `structure` and `structure_label`; a via with no
+type reads 0, not -1 (#511).
+
+Verified live on AD 26.12.2.9, on scratch copies of a board and a library,
+closed without saving afterwards:
+
+1. A board via written 5 and another 9 with tenting in the same row:
+   both read back, no other via changed, the first via's tenting and mask
+   source unchanged. 13 refused by rows.py; sent raw, the field was not
+   written. Kept after save, close and reopen; `none` set it back to 0.
+2. Thirteen footprint vias made with 0 to 12 and one Type7 with tenting
+   off: all typed, each read back with its name, tenting kept off;
+   `type8` refused that via. `lib_set_via_properties` by name: 3 to 11;
+   `type8` refused. Kept after save, close and reopen.
+3. The type does not tent a via or change its mask: Type1a vias on a
+   rule mask still read tenting off.
+
+Not tried on AD 25.
 
 ## Still open, and not blocking
 

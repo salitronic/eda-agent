@@ -3668,18 +3668,19 @@ def register_pcb_tools(mcp):
     @mcp.tool()
     async def pcb_via_structures(limit: int = 200) -> dict[str, Any]:
         """How the board's vias are protected and drilled: each via's
-        structure type and its features (the IPC-4761 tenting, plugging,
-        filling and capping, each with side and material; Altium's numbers)
-        and its back drilling (stub lengths and hole oversize). Vias that
-        agree are counted together.
+        IPC-4761 type (0 = none .. 12, named as in lib_set_via_properties)
+        and its features (tenting, plugging, filling and capping, each with
+        side and material; Altium's numbers) and its back drilling (stub
+        lengths and hole oversize). Vias that agree are counted together.
 
         Args:
             limit: The most distinct kinds listed.
 
         Returns:
             ``vias`` and ``structures`` (``vias``, ``structure_type``,
-            ``features``, ``back_drilled``, ``top_stub_mils``,
-            ``bottom_stub_mils``, ``oversize_mils``).
+            ``structure``, ``structure_label``, ``features``,
+            ``back_drilled``, ``top_stub_mils``, ``bottom_stub_mils``,
+            ``oversize_mils``).
         """
         if limit < 1:
             return {"ok": False, "reason": "limit is 1 or more"}

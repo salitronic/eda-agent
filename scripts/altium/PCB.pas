@@ -7001,6 +7001,7 @@ End;
 { type, and each feature: its type, side and material, the IPC-4761 tenting, }
 { plugging, filling and capping) and back drilling (stubs, oversize). Vias   }
 { that agree are counted together. Params: limit (vias listed, default 200).  }
+{ The type comes with its name and Altium's words for it (0 = none).        }
 {..............................................................................}
 Function ViaStructureJson(Via : IPCB_Via) : String;
 Var
@@ -7023,10 +7024,11 @@ Begin
             Feats := Feats + JsonObj(JsonInt('type', F.FeatureType) + ','
                 + JsonInt('side', F.Side) + ',' + JsonStr('material', F.Material));
         End;
-        Result := JsonInt('structure_type', VS.StructureType);
-    End
-    Else
-        Result := JsonInt('structure_type', -1);
+    End;
+    { The type with its name (Utils.pas ViaStructureFields). A via with no   }
+    { structure object is type 0, None, as Altium shows it: this read gave   }
+    { -1 for it before, a number no via can be written to.                  }
+    Result := ViaStructureFields(ViaStructureOf(Via));
     BD := Via;
     Result := Result + ',' + JsonRaw('features', '[' + Feats + ']') + ','
         + JsonBool('back_drilled', BD.IsBackdrill) + ','

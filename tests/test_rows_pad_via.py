@@ -233,14 +233,16 @@ def test_the_read_back_reads_one_dispatch_deep():
     assert "If (Key = 'id') Or (Copy(Key, 1, 1) = '?') Then Continue;" in body
 
 
-def test_testpoints_and_the_ipc4761_type_are_read_only():
+def test_testpoints_are_read_only_and_the_ipc4761_type_is_written():
     code = _code(UNIT)
     for field in ("testpoint_top", "testpoint_bottom", "assy_testpoint_top",
-                  "assy_testpoint_bottom", "structure_type"):
+                  "assy_testpoint_bottom"):
         assert f"|{field}:b:w" not in code and f"|{field}:n:w" not in code
-    # read by the members main already compiles (PCB.pas ViaStructureJson)
-    assert "VS := Via.ViaStructure;" in _routine(UNIT, "RowsPVViaStructure")
-    assert "SetState_ViaStructure" not in code and "IsTestpoint_Top :=" not in code
+    assert "IsTestpoint_Top :=" not in code
+    # the type: written as its number, its name read only; both read
+    # through the shared Utils.pas helpers (test_via_structure_type.py)
+    assert "|structure_type:i:w|structure:s:r|" in code
+    assert "ViaStructureOf(Via)" in _routine(UNIT, "RowsPVViaStructure")
 
 
 # --- the pure routines under Free Pascal --------------------------------------
@@ -288,7 +290,8 @@ CHECKS = [
     "RowsFieldWritable(PCBVIA, 'tenting_bottom') and RowsFieldWritable(LIBVIA, 'size_mid')",
     "not RowsFieldWritable(LIBVIA, 'testpoint_top')",
     "not RowsFieldWritable(PCBVIA, 'assy_testpoint_bottom')",
-    "not RowsFieldWritable(PCBVIA, 'structure_type')",
+    "RowsFieldWritable(PCBVIA, 'structure_type') and RowsFieldWritable(LIBVIA, 'structure_type')",
+    "not RowsFieldWritable(PCBVIA, 'structure') and (RowsFieldType(LIBVIA, 'structure') = 's')",
     "not RowsFieldWritable(PCBVIA, 'net') and not RowsFieldWritable(PCBVIA, 'x')",
     "RowsFieldWritable(LIBPAD, 'name') and RowsFieldWritable(LIBPAD, 'x')",
     "not RowsFieldWritable(PCBPAD, 'name') and not RowsFieldWritable(PCBPAD, 'y')",

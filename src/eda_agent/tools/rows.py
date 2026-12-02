@@ -28,6 +28,7 @@ from typing import Any
 
 from ..bridge import get_bridge
 from ..units import MM_PER_MIL
+from ..via_structures import via_structure_number
 from .rows_rules import check_rows
 
 #: The docs a rows call can name.
@@ -227,6 +228,9 @@ def wire_rows(rows: list[dict[str, Any]], types: dict[str, str] | None = None,
                 raise ValueError(f"row {i}: bad field name {key!r}")
             ftype = "s" if name == "id" else _type_of(types, name)
             try:
+                if name.lstrip("?").lower() == "structure_type":
+                    # A via's IPC-4761 type may be given by name ("type3a").
+                    value = via_structure_number(value)
                 w[name] = to_wire(name, ftype, value, unit)
             except ValueError as exc:
                 raise ValueError(f"row {i}: {exc}") from None
