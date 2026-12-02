@@ -97,6 +97,10 @@ def _pad_via_value(is_via: bool, field: str, v: str) -> str:
     elif field == "corner_radius_pct":
         if not 0 <= n <= 100:
             return "corner_radius_pct is 0 to 100, a percentage of half the shorter side"
+    elif field == "structure_type" and is_via:
+        if not 0 <= n <= 12:
+            return ("structure_type is the IPC-4761 type, 0 (none) to 12 (type7), "
+                    "or its name (type1a ...)")
     elif field == "name":
         if not v.strip():
             return "a pad name cannot be empty"

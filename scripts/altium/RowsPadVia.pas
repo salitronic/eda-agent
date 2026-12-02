@@ -18,7 +18,11 @@
 {          through the pad cache.                                            }
 { A middle via size can read 0 after a write that took (issues #65, #140):  }
 { such a read-back is reported as unverified, never as a failed write.      }
-{ Testpoint flags and the IPC-4761 structure type are READ only.            }
+{ Testpoint flags are READ only. The IPC-4761 type (#511: structure_type,   }
+{ 0 .. 12, Utils.pas ViaStructureName) is written before tenting and the    }
+{ mask, so                                                                   }
+{ a tenting or mask given in the same row is what the via keeps; structure  }
+{ is its name, read only.                                                   }
 {                                                                            }
 { pcblib: coordinates from each footprint reference point (Footprint.X / Y).}
 { pcb: the FOCUSED PcbDoc only, ABSOLUTE board coordinates (as rows         }
@@ -41,7 +45,7 @@ Begin
         + '|mask_top:l:w|mask_bottom:l:w|mask_separate:b:w|mask_manual:b:w'
         + '|mask_from_hole_edge:b:w|tenting_top:b:w|tenting_bottom:b:w'
         + '|testpoint_top:b:r|testpoint_bottom:b:r|assy_testpoint_top:b:r'
-        + '|assy_testpoint_bottom:b:r|structure_type:i:r|net:s:r|selected:b:r';
+        + '|assy_testpoint_bottom:b:r|structure_type:i:w|structure:s:r|net:s:r|selected:b:r';
 End;
 
 { A pad own fields. Moveable is w for a library pad (name, x, y) and r on a }
@@ -211,20 +215,17 @@ Begin
 End;
 
 { The IPC-4761 structure type, Altium own number as pcb.via_structures     }
-{ reports it (PCB.pas ViaStructureJson, the same members); -1 for none.     }
-Function RowsPVViaStructure(Via : IPCB_Via) : String;
+{ reports it (Utils.pas ViaStructureOf): 0 for none, '' when unreadable.   }
+{ Name = True gives its short name ('none', 'type1a' .. 'type7') instead.  }
+Function RowsPVViaStructure(Via : IPCB_Via; Name : Boolean) : String;
 Var
-    VS : IPCB_ViaStructure;
+    N : Integer;
 Begin
     Result := '';
-    VS := Nil;
-    Try VS := Via.ViaStructure; Except VS := Nil; End;
-    If VS = Nil Then
-    Begin
-        Result := '-1';
-        Exit;
-    End;
-    Try Result := IntToStr(VS.StructureType); Except Result := ''; End;
+    N := ViaStructureOf(Via);
+    If N < 0 Then Exit;
+    If Name Then Result := ViaStructureName(N)
+    Else Result := IntToStr(N);
 End;
 
 { One via field (not the context ones) as text in the call unit. }
@@ -256,7 +257,8 @@ Begin
             'testpoint_bottom':      V := BoolToJsonStr(Via.IsTestpoint_Bottom);
             'assy_testpoint_top':    V := BoolToJsonStr(Via.IsAssyTestpoint_Top);
             'assy_testpoint_bottom': V := BoolToJsonStr(Via.IsAssyTestpoint_Bottom);
-            'structure_type':        V := RowsPVViaStructure(Via);
+            'structure_type':        V := RowsPVViaStructure(Via, False);
+            'structure':             V := RowsPVViaStructure(Via, True);
         End;
     Except
         V := '';
@@ -440,7 +442,8 @@ End;
 
 { Write one via row, in the order Lib_SetViaProperties measured: stack     }
 { mode, then drill and top size (the hole first unless it would not fit    }
-{ the present size), per-layer sizes, tenting (the mask made manual first:  }
+{ the present size), per-layer sizes, the IPC-4761 type, tenting (the mask  }
+{ made manual first:                                                         }
 { a tenting write on a rule-driven mask is dropped, AD 26.11), mask from   }
 { the hole edge, then the mask through the pad cache. Robots BeginModify / }
 { EndModify round it unless Robots is False (undo=false). Only the       }
@@ -451,6 +454,7 @@ Function RowsPVViaApply(Via : IPCB_Via; Keys : TStringList; Vals : TStringList;
     Var Notes : String; Robots : Boolean) : Boolean;
 Var
     HoleS, SizeS, MidS, BotS, StackS, TTop, TBot, Edge, MaskS, MaskBotS, SepS, ManS : String;
+    TypeS : String;
     AsPad : IPCB_Pad;
     Cache : TPadCache;
     HoleC, SizeC, F : Integer;
@@ -460,6 +464,7 @@ Begin
     { Every field of the row in ONE pass (see RowsPVPadApply). }
     HoleS := '';  SizeS := '';  MidS := '';  BotS := '';  StackS := '';  TTop := '';
     TBot := '';  Edge := '';  MaskS := '';  MaskBotS := '';  SepS := '';  ManS := '';
+    TypeS := '';
     For F := S To E - 1 Do
     Begin
         If (Keep <> '') And (Copy(Keep, F - S + 1, 1) <> '1') Then Continue;
@@ -477,6 +482,7 @@ Begin
             'mask_bottom':         MaskBotS := V;
             'mask_separate':       SepS := LowerCase(V);
             'mask_manual':         ManS := LowerCase(V);
+            'structure_type':      TypeS := V;
         End;
     End;
     Ok := True;
@@ -525,6 +531,12 @@ Begin
         Try Via.SizeOnLayer(eMidLayers) := RowsCoord(MidS, Units); Except Ok := False; End;
     If BotS <> '' Then
         Try Via.SizeOnLayer(eBottomLayer) := RowsCoord(BotS, Units); Except Ok := False; End;
+
+    { 3b. The IPC-4761 type, before tenting and the mask, so the ones given }
+    { in this row are what the via keeps. rows.py checked it is 0 .. 12.   }
+    If TypeS <> '' Then
+        If ViaStructureCode(TypeS) < 0 Then Ok := False
+        Else If Not ViaStructureSet(Via, ViaStructureCode(TypeS)) Then Ok := False;
 
     { 4. Tenting, on a manual mask. }
     If (TTop <> '') Or (TBot <> '') Then

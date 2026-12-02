@@ -24,6 +24,7 @@ from .bulk_hints import BulkHintTracker
 from .datasheet_hints import tag_response
 from ..config import get_config
 from ..units import MILS_PER_MM, format_length, length_in, normalise_units
+from ..via_structures import via_structure_number
 from ..atomicfile import replace_with_retry
 
 
@@ -1392,9 +1393,10 @@ _VIA_MASK_LENGTHS = ("mask_expansion", "mask_bottom_expansion")
 
 
 def _via_mask_fields(via: dict[str, Any]) -> str | None:
-    """The ``;key=value`` tail of a via's optional mask fields, or None
-    when one of them is not what it may hold (a flag must be a bool, an
-    expansion a number)."""
+    """The ``;key=value`` tail of a via's optional mask fields and its
+    IPC-4761 ``structure_type`` (sent as its number), or None when one of
+    them is not what it may hold (a flag must be a bool, an expansion a
+    number, the type 0 to 12 or a type name)."""
     tail = ""
     for key in _VIA_MASK_FLAGS:
         if key in via:
@@ -1407,6 +1409,11 @@ def _via_mask_fields(via: dict[str, Any]) -> str | None:
                 tail += f";{key}={format_length(float(via[key]))}"
             except (TypeError, ValueError):
                 return None
+    if "structure_type" in via:
+        try:
+            tail += f";structure_type={via_structure_number(via['structure_type'])}"
+        except ValueError:
+            return None
     return tail
 
 
@@ -1440,7 +1447,8 @@ def _vias_payload(vias: list[dict[str, Any]], size: float,
         if mask is None:
             problems.append(f"via {i}: tenting_* / mask_from_hole_edge / "
                             "mask_separate take true or false, the "
-                            "expansions a number")
+                            "expansions a number, structure_type 0 to 12 "
+                            "or a type name")
             continue
         ops.append(f"x={format_length(x)};y={format_length(y)};"
                    f"size={format_length(d)};hole_size={format_length(h)}"
@@ -4056,7 +4064,9 @@ def register_library_tools(mcp):
                 ``mask_from_hole_edge`` / ``mask_separate`` (bool),
                 ``mask_expansion`` / ``mask_bottom_expansion`` (length;
                 the bottom follows the top unless given). Any of them
-                makes the mask manual.
+                makes the mask manual. ``structure_type``: the IPC-4761
+                type, as in lib_set_via_properties, written before the
+                mask.
             size: Via diameter for vias that give none (default 40 mil).
             hole_size: Drill for vias that give none (default 20 mil).
             footprint_name: footprint to write into; empty uses the
@@ -4068,7 +4078,8 @@ def register_library_tools(mcp):
         Returns:
             Dict with added, failed, bad_size (hole not inside the
             diameter), bad_number, masked (vias whose mask fields all
-            read back), property_failures, total; a via refused here
+            read back), typed (vias that took their structure_type),
+            property_failures, total; a via refused here
             before sending is listed in ``refused`` with the reason.
         """
         refusal = _units_refusal(units)
@@ -4304,6 +4315,7 @@ def register_library_tools(mcp):
         mask_separate: Optional[bool] = None,
         mask_manual: Optional[bool] = None,
         mask_from_hole_edge: Optional[bool] = None,
+        structure_type: Optional[int | str] = None,
     ) -> dict[str, Any]:
         """Modify one via inside a footprint of an open PCB library.
 
@@ -4340,14 +4352,19 @@ def register_library_tools(mcp):
             mask_manual: True keeps the mask as written; False hands it
                 back to the design rule (not with a mask value).
             mask_from_hole_edge: Measure the mask from the drill edge.
+            structure_type: The IPC-4761 type (Altium's "Via Features"):
+                its place in Altium's list, 0 (none) to 12, or its name,
+                none, type1a, type1b ... type5, type6a, type6b, type7.
+                Written before tenting and the mask, which are kept.
 
         Returns:
             Dictionary with ``all_writes_ran``, the via's drill and size,
             its tenting and mask expansions read back, ``mask_source``
             (manual or rule), ``mask_from_hole_edge``, ``stack_mode``,
             ``mid_unverified`` (a middle diameter that reads back 0 on
-            this build, so the write could not be checked) and
-            ``mask_made_manual``. A field this build cannot read comes back
+            this build, so the write could not be checked),
+            ``mask_made_manual`` and ``structure_type`` / ``structure`` /
+            ``structure_label``. A field this build cannot read comes back
             null.
         """
         if stack_mode is not None and stack_mode not in ("simple",
@@ -4371,6 +4388,11 @@ def register_library_tools(mcp):
             "x": format_length(x),
             "y": format_length(y),
         }
+        if structure_type is not None:
+            try:
+                params["structure_type"] = str(via_structure_number(structure_type))
+            except ValueError as exc:
+                return {"success": False, "error": str(exc)}
         if library_path:
             params["library_path"] = library_path
         if footprint_name:

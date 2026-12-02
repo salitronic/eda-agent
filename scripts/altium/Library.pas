@@ -1833,9 +1833,9 @@ Function Lib_SetViaProperties(Params : String; RequestId : String) : String;
 Var
     LibPath, UnitsStr, TargetProblem, Addr, HoleStr, SizeStr, MidStr, BotStr : String;
     TentTopStr, TentBotStr, MaskStr, MaskBotStr, MaskSepStr, XStr, YStr : String;
-    StackStr, EdgeStr, ManualStr, ModeName, SourceName : String;
+    StackStr, EdgeStr, ManualStr, ModeName, SourceName, StructStr : String;
     MidUnverified : Boolean;
-    CacheState : Integer;
+    CacheState, StructCode : Integer;
     ServerDoc : IServerDocument;
     PcbLib : IPCB_Library;
     Footprint : IPCB_LibComponent;
@@ -1887,6 +1887,22 @@ Begin
             'mask_manual=false hands the mask to the design rule, so a mask '
             + 'value with it would be ignored; nothing was changed');
         Exit;
+    End;
+    { The IPC-4761 type: a number 0 .. 12 or a name (Utils.pas            }
+    { ViaStructureCode). -1 = not given.                                   }
+    StructStr := ExtractJsonValue(Params, 'structure_type');
+    StructCode := -1;
+    If StructStr <> '' Then
+    Begin
+        StructCode := ViaStructureCode(StructStr);
+        If StructCode < 0 Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+                'structure_type is 0 to 12 or a name: none, type1a, type1b, type2a, '
+                + 'type2b, type3a, type3b, type4a, type4b, type5, type6a, type6b, '
+                + 'type7; nothing was changed');
+            Exit;
+        End;
     End;
     If LibPath <> '' Then
     Begin
@@ -2031,6 +2047,10 @@ Begin
                 If Abs(Found.SizeOnLayer(eBottomLayer) - WantC) > Tol Then Ok := False;
             Except Ok := False; End;
         End;
+        { 3b. The IPC-4761 type (checked 0 .. 12 above), before tenting and
+          the mask, so the ones given in this call are what the via keeps. }
+        If StructCode >= 0 Then
+            If Not ViaStructureSet(Found, StructCode) Then Ok := False;
         { 4. Tenting. MEASURED (AD 26.11): the write is kept only while the
           via's mask expansion is manual. On a rule-driven via it is accepted
           and dropped, linked or unlinked. So a rule-driven mask is switched
@@ -2172,7 +2192,8 @@ Begin
         + ',"mask_from_hole_edge":' + EdgeStr
         + ',"stack_mode":"' + ModeName + '"'
         + ',"mid_unverified":' + BoolToJsonStr(MidUnverified)
-        + ',"mask_made_manual":' + BoolToJsonStr(MadeManual) + '}');
+        + ',"mask_made_manual":' + BoolToJsonStr(MadeManual)
+        + ',' + ViaStructureFields(ViaStructureOf(Found)) + '}');
 End;
 
 { Objects per layer across every footprint of a PcbLib (issue #81). Read     }
@@ -2484,8 +2505,9 @@ Begin
 End;
 
 { True when a mask field of the op is not what it may hold: a flag other than }
-{ true / false, an expansion that is not a number. Such an op is refused     }
-{ whole, so no via is left half made.                                        }
+{ true / false, an expansion that is not a number, an IPC-4761 type that is  }
+{ not 0 .. 12 or a type name. Such an op is refused whole, so no via is left }
+{ half made.                                                                 }
 Function ViaMaskOpBad(Op : String) : Boolean;
 Var
     F : String;
@@ -2503,6 +2525,8 @@ Begin
     If (F <> '') And (Not IsFloatStr(F)) Then Result := True;
     F := GetBatchField(Op, 'mask_bottom_expansion');
     If (F <> '') And (Not IsFloatStr(F)) Then Result := True;
+    F := GetBatchField(Op, 'structure_type');
+    If (F <> '') And (ViaStructureCode(F) < 0) Then Result := True;
 End;
 
 { Writes the mask fields of the op to a via just added, in the order               }
@@ -2600,6 +2624,9 @@ End;
 { read back (ApplyViaMaskOp); masked counts the vias that took them all,     }
 { property_failures the fields that did not. A bad mask field refuses the op }
 { like a bad number, so no via is left half made.                            }
+{ Optional structure_type per op (#511): the IPC-4761 type, 0 .. 12 or a name}
+{ (Utils.pas ViaStructureCode), written before the mask and read back;      }
+{ typed counts the vias that took it, a miss is a property failure.        }
 Function Lib_AddFootprintVias(Params : String; RequestId : String) : String;
 Var
     UnitsStr, TargetProblem, LibPath, ViasStr, Remaining, Op, F : String;
@@ -2607,7 +2634,8 @@ Var
     PcbLib : IPCB_Library;
     Footprint : IPCB_LibComponent;
     Via : IPCB_Via;
-    Total, Added, Failed, BadSize, BadNumber, Masked, PropFailed, Fails : Integer;
+    Total, Added, Failed, BadSize, BadNumber, Masked, PropFailed, Fails, Typed : Integer;
+    TypeOk : Boolean;
     NumbersOk : Boolean;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
@@ -2654,6 +2682,7 @@ Begin
     BadNumber := 0;
     Masked := 0;
     PropFailed := 0;
+    Typed := 0;
     Remaining := ViasStr;
     PcbBeginEdit(0);
     Try
@@ -2689,6 +2718,16 @@ Begin
             Else
             Begin
                 Inc(Added);
+                F := GetBatchField(Op, 'structure_type');
+                If F <> '' Then
+                Begin
+                    PCBServer.SendMessageToRobots(Via.I_ObjectAddress, c_Broadcast,
+                        PCBM_BeginModify, c_NoEventData);
+                    TypeOk := ViaStructureSet(Via, ViaStructureCode(F));
+                    PCBServer.SendMessageToRobots(Via.I_ObjectAddress, c_Broadcast,
+                        PCBM_EndModify, c_NoEventData);
+                    If TypeOk Then Inc(Typed) Else Inc(PropFailed);
+                End;
                 If ViaMaskFieldsGiven(Op) Then
                 Begin
                     Fails := ApplyViaMaskOp(Via, Op, UnitsStr);
@@ -2706,6 +2745,7 @@ Begin
         '{"added":' + IntToStr(Added) + ',"failed":' + IntToStr(Failed)
         + ',"bad_size":' + IntToStr(BadSize) + ',"bad_number":' + IntToStr(BadNumber)
         + ',"masked":' + IntToStr(Masked)
+        + ',"typed":' + IntToStr(Typed)
         + ',"property_failures":' + IntToStr(PropFailed)
         + ',"total":' + IntToStr(Total) + '}');
 End;
@@ -15247,6 +15287,7 @@ End;
 { with a leading comma (issue #109). The mask is read through the pad cache, }
 { as every via mask in this project is: assigning on the via faults.         }
 { The testpoint flags are the designer's statement and are only read here.   }
+{ The IPC-4761 type comes with its name (Utils.pas ViaStructureFields).     }
 Function LibViaDetailJson(Via : IPCB_Via) : String;
 Var
     Cache : TPadCache;
@@ -15296,6 +15337,7 @@ Begin
             + ',"diameter_mid":' + MidJson
             + ',"diameter_bottom":' + FloatToJsonStr(CoordToMM(Via.SizeOnLayer(eBottomLayer)));
     Except End;
+    Result := Result + ',' + ViaStructureFields(ViaStructureOf(Via));
 End;
 
 { Lib_SelectFootprintPrimitives (#120) - select primitives of ONE footprint }
