@@ -604,11 +604,17 @@ def register_application_tools(mcp):
         call lands somewhere unexpected, set it with
         ``lib_set_current_component``.
 
+        ``active_document`` is the document really in front, read without
+        moving the focus; ``session_document`` is the one this session's
+        commands run on (Altium puts it back in front before each), '' when
+        the session has none yet.
+
         Returns:
             ``{"backend", "bridge_answering", "script_version_match",
             "running_script_version", "deployed_script_version",
-            "altium_version", "active_document", "open_document_count",
-            "unsaved": [paths], "warnings", "next_step"}``.
+            "altium_version", "active_document", "session_document",
+            "open_document_count", "unsaved": [paths], "warnings",
+            "next_step"}``.
 
             ``warnings`` is empty when nothing needs attention.
             ``next_step`` is the single thing worth doing first, or empty.
@@ -644,10 +650,14 @@ def register_application_tools(mcp):
         active: dict[str, Any] = {}
         open_count = 0
         unsaved: list[str] = []
+        session_doc = ""
         if answering:
+            # What is in front now, as the person sees it: asked without
+            # this session's document, so the call does not bring that
+            # document back over the one someone is working in.
             try:
                 active = await bridge.send_command_async(
-                    "application.get_active_document") or {}
+                    "application.get_active_document", {"front": "true"}) or {}
             except Exception as exc:            # noqa: BLE001
                 warnings.append(f"could not read the active document: {exc}")
             try:
@@ -665,6 +675,14 @@ def register_application_tools(mcp):
                 warnings.append(
                     "no document is focused, so any tool that acts on the "
                     "focused document has nothing to act on")
+            session_doc = str(getattr(bridge, "session_document", "") or "")
+            front = str(active.get("file_path") or "")
+            if session_doc and front and session_doc.lower() != front.lower():
+                warnings.append(
+                    f"this session's commands run on {session_doc}, which Altium "
+                    f"puts back in front first; {front} is in front now. "
+                    "app_set_active_document makes the one in front this "
+                    "session's.")
             if unsaved and not next_step:
                 next_step = (
                     f"{len(unsaved)} document(s) have unsaved changes. "
@@ -678,6 +696,7 @@ def register_application_tools(mcp):
             "deployed_script_version": ping.get("bundled_script_version"),
             "altium_version": ping.get("altium_version") or "",
             "active_document": active,
+            "session_document": session_doc,
             "open_document_count": open_count,
             "unsaved": unsaved,
             "warnings": warnings,

@@ -1069,6 +1069,12 @@ class AltiumBridge:
         self._wake_target: Optional[tuple[int, int]] = None
         self._outdated_noted_at = 0.0
 
+    @property
+    def session_document(self) -> str:
+        """The document this session's commands are run on, '' when none."""
+        self._load_session_doc()
+        return self._session_doc
+
     def _load_session_doc(self) -> None:
         """Take the session's document from its file when the file has
         changed: after a restart, or when the session's other server moved
