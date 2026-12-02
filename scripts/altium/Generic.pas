@@ -10645,13 +10645,19 @@ End;
 { MEASURED (AD 25.8.1): all four write between SchBeginEdit and SchEndEdit,   }
 { read back, draw, and are kept over save and reopen. A font id that names   }
 { no font is refused before anything is written.                             }
+{ A SCHEMATIC LIBRARY has a sheet colour and a border colour too (its        }
+{ Library Options; the file header's AreaColor and Color): with a library   }
+{ in front only sheet_color and border_color are taken, any other parameter }
+{ is refused before anything is written, and only the two colours are       }
+{ read back, so no sheet-only member is asked of a library.                 }
 {..............................................................................}
 Function Gen_SheetOptions(Params : String; RequestId : String) : String;
 Var
     SchDoc : ISch_Document;
     ZX, ZY, CZX, CZY, Margin, CMargin, Border, RefZones, Graphics : String;
     TitleBlock, SheetBorder, ZoneOrigin, DocFont, SheetColour, BorderColour : String;
-    Wrote : Boolean;
+    Wrote, IsLib : Boolean;
+    LibColour, LibBorder : Integer;
 Begin
     ZX := ExtractJsonValue(Params, 'zones_x');
     ZY := ExtractJsonValue(Params, 'zones_y');
@@ -10669,9 +10675,21 @@ Begin
     SheetColour := Trim(ExtractJsonValue(Params, 'sheet_color'));
     BorderColour := Trim(ExtractJsonValue(Params, 'border_color'));
     SchDoc := SchServer.GetCurrentSchDocument;
-    If (SchDoc = Nil) Or (SchDoc.ObjectId = eSchLib) Then
+    If SchDoc = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC', 'No schematic sheet is active');
+        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC',
+            'No schematic sheet or schematic library is active');
+        Exit;
+    End;
+    IsLib := SchDoc.ObjectId = eSchLib;
+    If IsLib And ((ZX <> '') Or (ZY <> '') Or (CZX <> '') Or (CZY <> '') Or (Margin <> '')
+        Or (CMargin <> '') Or (Border <> '') Or (RefZones <> '') Or (Graphics <> '')
+        Or (TitleBlock <> '') Or (SheetBorder <> '') Or (ZoneOrigin <> '')
+        Or (DocFont <> '')) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_COLOURS_ONLY',
+            'A schematic library is in front: it takes only sheet_color and border_color; '
+            + 'nothing was changed');
         Exit;
     End;
     If (ZoneOrigin <> '') And (SheetZoneStyleOf(ZoneOrigin) < 0) Then
@@ -10736,9 +10754,23 @@ Begin
         Finally
             SchEndEdit(SchDoc, 'Edit');
         End;
-        SchDoc.UpdateDocumentProperties;
+        If Not IsLib Then SchDoc.UpdateDocumentProperties;
         SchDoc.GraphicallyInvalidate;
         MarkDocDirtyByPath(SchDoc.DocumentName);
+    End;
+    If IsLib Then
+    Begin
+        LibColour := -1;
+        LibBorder := -1;
+        Try LibColour := SchDoc.AreaColor; Except End;
+        Try LibBorder := SchDoc.Color; Except End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('sheet', SchDoc.DocumentName) + ','
+            + JsonBool('library', True) + ','
+            + JsonBool('changed', Wrote) + ','
+            + JsonRaw('options', JsonObj(JsonInt('sheet_color', LibColour) + ','
+                + JsonInt('border_color', LibBorder)))));
+        Exit;
     End;
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('sheet', SchDoc.DocumentName) + ','
@@ -14624,7 +14656,9 @@ End;
 
 { SCHEMATIC EDITOR PREFERENCES (Preferences > Schematic), Altium's own, kept  }
 { for every sheet. 'b' a switch, 'i' a whole number of 0 or more, 't' text,   }
-{ '' not one of these.                                                        }
+{ '' not one of these. VisibleGridStyle is the visible grid's look, a switch  }
+{ here: True = dots (eDotGrid), False = lines (eLineGrid), set by the enum's  }
+{ own names (Preferences > Schematic > Grids).                               }
 Function SchOptionKind(Name : String) : String;
 Begin
     Result := '';
@@ -14639,7 +14673,8 @@ Begin
        (Name = 'WatermarkReadOnlySheet') Or (Name = 'AlwaysDrag') Or
        (Name = 'DisplayPrinterFonts') Or (Name = 'StringIncRemoveLeadingZero') Or
        (Name = 'CtrlDbleClickGoesDown') Or (Name = 'ConfirmSelectionMemoryClear') Or
-       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Then Result := 'b'
+       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Or
+       (Name = 'VisibleGridStyle') Then Result := 'b'
     Else If (Name = 'HotSpotGridDistance') Or (Name = 'UndoRedoStackSize') Or
        (Name = 'PinNameMargin') Or (Name = 'PinNumberMargin') Or
        (Name = 'MultiPartNamingMethod') Or (Name = 'CutterGridSizeMultiple') Or
@@ -14677,6 +14712,7 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Result := BoolToJsonStr(Prefs.ConfirmSelectionMemoryClear)
     Else If Name = 'AllowDeviceSheetEditing' Then Result := BoolToJsonStr(Prefs.AllowDeviceSheetEditing)
     Else If Name = 'WatermarkDeviceSheet' Then Result := BoolToJsonStr(Prefs.WatermarkDeviceSheet)
+    Else If Name = 'VisibleGridStyle' Then Result := BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)
     Else If Name = 'CutterGridSizeMultiple' Then Result := IntToStr(Prefs.CutterGridSizeMultiple)
     Else If Name = 'CutterFixedLength' Then Result := IntToStr(Prefs.CutterFixedLength)
     Else If Name = 'PhysicalViewDimLevel' Then Result := IntToStr(Prefs.PhysicalViewDimLevel)
@@ -14740,6 +14776,10 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Prefs.ConfirmSelectionMemoryClear := B
     Else If Name = 'AllowDeviceSheetEditing' Then Prefs.AllowDeviceSheetEditing := B
     Else If Name = 'WatermarkDeviceSheet' Then Prefs.WatermarkDeviceSheet := B
+    Else If Name = 'VisibleGridStyle' Then
+    Begin
+        If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle := eLineGrid;
+    End
     Else If Name = 'CutterGridSizeMultiple' Then Prefs.CutterGridSizeMultiple := N
     Else If Name = 'CutterFixedLength' Then Prefs.CutterFixedLength := N
     Else If Name = 'PhysicalViewDimLevel' Then Prefs.PhysicalViewDimLevel := N

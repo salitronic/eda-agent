@@ -486,6 +486,7 @@ _SCH_EDITOR_OPTIONS = {
     "confirm_selection_memory_clear": "ConfirmSelectionMemoryClear",
     "allow_device_sheet_editing": "AllowDeviceSheetEditing",
     "watermark_device_sheets": "WatermarkDeviceSheet",
+    "dot_grid": "VisibleGridStyle",
     "cutter_grid_multiple": "CutterGridSizeMultiple",
     "cutter_fixed_length": "CutterFixedLength",
     "physical_view_dim_level": "PhysicalViewDimLevel",
@@ -2796,7 +2797,8 @@ def register_generic_tools(mcp):
         """Read, or set, the active sheet's reference zones and where they
         are counted from, margin, border style, template graphics, title
         block, border, sheet and border colours and document font. Call
-        with nothing to read.
+        with nothing to read. With a schematic library in front only
+        sheet_color and border_color apply.
 
         On a standard sheet size the zones and margin follow the size, so
         zones_x, zones_y and margin_width do not take; the custom_* ones
@@ -3743,6 +3745,7 @@ def register_generic_tools(mcp):
         cutter_grid_multiple: Optional[int] = None,
         cutter_fixed_length: Optional[int] = None,
         physical_view_dim_level: Optional[int] = None,
+        dot_grid: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Read, or set, the schematic editor's preferences.
 
@@ -3751,25 +3754,20 @@ def register_generic_tools(mcp):
 
         Args:
             snap_to_electrical_grid: Pull wire ends onto pins and wires.
-            electrical_grid_distance: How far they are pulled (Altium's
-                number).
+            electrical_grid_distance: How far they are pulled (Altium's number).
             drag_orthogonal: Wires stay at right angles when dragging.
             components_cut_wires: A part dropped on a wire cuts it.
             optimize_wires: Join and trim overlapping wires.
-            single_slash_negation: One leading backslash bars the
-                whole name.
+            single_slash_negation: One leading backslash bars the whole name.
             convert_special_strings: Show special strings as values.
             mark_manual_parameters: Mark parameters moved by hand.
             show_pin_direction: Draw each pin's direction arrow.
             auto_zoom: Zoom to a part found by a cross-probe.
             click_clears_selection: A click on empty space clears it.
-            double_click_runs_inspector: Double-click opens the
-                Inspector.
+            double_click_runs_inspector: Double-click opens the Inspector.
             undo_levels: How many steps undo keeps.
-            pin_name_margin: Gap between the body edge and a pin name,
-                in mils.
-            pin_number_margin: Gap from the body edge to a pin number,
-                in mils.
+            pin_name_margin: Gap from the body edge to a pin name, in mils.
+            pin_number_margin: Gap from the body edge to a pin number, in mils.
             multi_part_naming: How multi-part designators are written
                 (Altium's number: U1A, U1:1 ...).
             increment_primary: The step for repeated placement, e.g. "1".
@@ -3781,8 +3779,7 @@ def register_generic_tools(mcp):
                 expand_sheet_number / expand_document_number: In a
                 multi-channel design, show these as they are on each
                 channel rather than as drawn.
-            watermark_read_only_sheets: Mark sheets that cannot be
-                edited.
+            watermark_read_only_sheets: Mark sheets that cannot be edited.
             always_drag: Moving a part drags its wires along.
             use_printer_fonts: Draw text with the printer's fonts.
             default_template: The template file new sheets start from.
@@ -3798,6 +3795,7 @@ def register_generic_tools(mcp):
             cutter_fixed_length: The wire cutter's fixed length, in mils.
             physical_view_dim_level: How far the physical view dims what
                 is not in focus (Altium's number).
+            dot_grid: Draw the visible grid as dots, not lines.
 
         Returns:
             ``options`` (each option by these names), ``changed``,
@@ -3842,6 +3840,7 @@ def register_generic_tools(mcp):
             "cutter_grid_multiple": cutter_grid_multiple,
             "cutter_fixed_length": cutter_fixed_length,
             "physical_view_dim_level": physical_view_dim_level,
+            "dot_grid": dot_grid,
         }
         for key, value in values.items():
             if isinstance(value, int) and not isinstance(value, bool) and value < 0:

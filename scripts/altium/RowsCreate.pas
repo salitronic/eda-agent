@@ -976,7 +976,9 @@ Begin
                     Try
                         Comp.RemoveSchObject(Pin);
                         SchRegisterObject(Comp, Pin);
-                    Except End;
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
                 End;
             Finally
                 SchEndEdit(SchLib, 'Edit');
@@ -992,7 +994,7 @@ Begin
                     For J := 0 To Found.Count - 1 Do
                     Begin
                         Pin := Found.Items[J];
-                        Try SchLib.RemoveSchObject(Pin); Except End;
+                        Try SchLib.RemoveSchObject(Pin); Except { counted by the fresh walk below } End;
                     End;
                 Finally
                     SchEndEdit(SchLib, 'Edit');
@@ -1414,7 +1416,9 @@ Begin
                     Try
                         Sheet.RemoveSchObject(Obj);
                         SchRegisterObject(Sheet, Obj);
-                    Except End;
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
                 End;
             Finally
                 SchEndEdit(Sheet, 'Edit');
@@ -1436,7 +1440,9 @@ Begin
                     Try
                         Comp.RemoveSchObject(Obj);
                         SchRegisterObject(Comp, Obj);
-                    Except End;
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
                 End;
             Finally
                 SchEndEdit(SchLib, 'Edit');
@@ -1453,7 +1459,7 @@ Begin
                     For J := 0 To Found.Count - 1 Do
                     Begin
                         Obj := Found.Items[J];
-                        Try SchLib.RemoveSchObject(Obj); Except End;
+                        Try SchLib.RemoveSchObject(Obj); Except { counted by the fresh walk below } End;
                     End;
                 Finally
                     SchEndEdit(SchLib, 'Edit');
@@ -1996,7 +2002,9 @@ Begin
                         PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
                             PCBM_BoardRegisteration, Obj.I_ObjectAddress);
                         Board.RemovePCBObject(Obj);
-                    Except End;
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
                 End;
             Finally
                 PcbEndEdit(0);

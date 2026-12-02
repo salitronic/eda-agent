@@ -133,6 +133,12 @@ dash dot (lines and polylines), `color` packed BGR, polyline `vertices`
 0..3; line `x1 y1 x2 y2`; arc centre `x y`, `radius`, `start_angle`,
 `end_angle`.
 
+`schlib` `parameter` (every parameter of the symbol, the comment among
+them) and `designator`: read and write only, never created or removed.
+`color` (packed BGR) is the one writable field; `name` (parameter), `text`
+and `hidden` are read-only, to look at and to guard by. The id is the walk
+position and the object's location, as for the drawing.
+
 `project` `part` (AnnotationMatrix.pas): one row per PLACED sub-part of
 every sheet of the project. `id` = the sheet's full path, an `@` and the
 part's place: `path@x,y` (the place starts at the LAST `@`). Two parts
