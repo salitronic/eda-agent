@@ -29,6 +29,11 @@
 { Tail, Solid Tail, Circle, Square); arc angles in degrees as type a.       }
 { Every member is read and written through the typed interface of its own   }
 { object kind only: a member asked of another kind halts the script.        }
+{                                                                              }
+{ schlib only, read and write only: parameter (a symbol's parameters, the    }
+{ comment among them) and designator, for their colour; name, text and     }
+{ hidden come with them to read and guard by. They are never made or        }
+{ removed here: RowsSGObjectId does not know them, RowsSGKindId does.        }
 {..............................................................................}
 
 { The object id of a kind; 0 for a kind this unit does not draw. }
@@ -45,6 +50,15 @@ Begin
     Else If Kind = 'ellipse' Then Result := eEllipse
     Else If Kind = 'elliptical_arc' Then Result := eEllipticalArc
     Else Result := 0;
+End;
+
+{ The object id of a kind rows can read and write: the drawing kinds, and   }
+{ a symbol's parameters and designator (schlib, never made nor removed).   }
+Function RowsSGKindId(Kind : String) : Integer;
+Begin
+    If Kind = 'parameter' Then Result := eParameter
+    Else If Kind = 'designator' Then Result := eDesignator
+    Else Result := RowsSGObjectId(Kind);
 End;
 
 { The field table of a kind on a doc. }
@@ -81,6 +95,10 @@ Begin
     Else If Kind = 'elliptical_arc' Then
         Result := Ctx + '|x:l:w|y:l:w|radius:l:w|radius_y:l:w|start_angle:a:w'
             + '|end_angle:a:w|width:i:w|color:i:w'
+    Else If Kind = 'parameter' Then
+        Result := Ctx + '|name:s:r|text:s:r|hidden:b:r|color:i:w'
+    Else If Kind = 'designator' Then
+        Result := Ctx + '|text:s:r|hidden:b:r|color:i:w'
     Else
         Result := Ctx + '|x:l:w|y:l:w|radius:l:w|start_angle:a:w|end_angle:a:w'
             + '|width:i:w|color:i:w';
@@ -182,6 +200,7 @@ Var
     RR : ISch_RoundRectangle;
     Ell : ISch_Ellipse;
     ElArc : ISch_EllipticalArc;
+    Prm : ISch_Parameter;
     P : TLocation;
 Begin
     Result := '';
@@ -358,6 +377,22 @@ Begin
                 P := ElArc.Location;
                 If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
             End;
+        End
+        Else If Kind = 'parameter' Then
+        Begin
+            Prm := Obj;
+            If Field = 'color' Then Result := IntToStr(Prm.Color)
+            Else If Field = 'name' Then Result := Prm.Name
+            Else If Field = 'text' Then Result := Prm.Text
+            Else If Field = 'hidden' Then Result := BoolToJsonStr(Prm.IsHidden);
+        End
+        Else If Kind = 'designator' Then
+        Begin
+            { a designator IS an ISch_Label (Library.pas reads its colour so) }
+            Lbl := Obj;
+            If Field = 'color' Then Result := IntToStr(Lbl.Color)
+            Else If Field = 'text' Then Result := Lbl.Text
+            Else If Field = 'hidden' Then Result := BoolToJsonStr(Lbl.IsHidden);
         End;
     Except
         Result := '';
@@ -412,6 +447,7 @@ Var
     RR : ISch_RoundRectangle;
     Ell : ISch_Ellipse;
     ElArc : ISch_EllipticalArc;
+    Prm : ISch_Parameter;
     P : TLocation;
     Xs, Ys : TStringList;
     I, N : Integer;
@@ -886,6 +922,24 @@ Begin
                 ElArc.Location := P;
                 Result := True;
             End;
+        End
+        Else If Kind = 'parameter' Then
+        Begin
+            Prm := Obj;
+            If Field = 'color' Then
+            Begin
+                Prm.Color := RowsIntOr(V, 0);
+                Result := True;
+            End;
+        End
+        Else If Kind = 'designator' Then
+        Begin
+            Lbl := Obj;
+            If Field = 'color' Then
+            Begin
+                Lbl.Color := RowsIntOr(V, 0);
+                Result := True;
+            End;
         End;
     Except
         Result := False;
@@ -981,7 +1035,7 @@ Begin
     End;
     Units := 'coord';    { numbers are scaled integers (RowsCore) }
     OnSheet := Doc = 'sch';
-    ObjId := RowsSGObjectId(Kind);
+    ObjId := RowsSGKindId(Kind);
     Spec := RowsSGSpec(Doc, Kind);
     SymPattern := Trim(ExtractJsonValue(Params, 'symbol'));
     Offset := RowsIntOr(ExtractJsonValue(Params, 'offset'), 0);
@@ -1176,7 +1230,7 @@ Begin
     End;
     Units := 'coord';    { numbers are scaled integers (RowsCore) }
     OnSheet := Doc = 'sch';
-    ObjId := RowsSGObjectId(Kind);
+    ObjId := RowsSGKindId(Kind);
     Spec := RowsSGSpec(Doc, Kind);
     What := Kind;
 

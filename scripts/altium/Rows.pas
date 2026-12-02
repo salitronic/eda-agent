@@ -52,6 +52,8 @@ Begin
         + ',' + RowsKindJson('schlib', 'round_rectangle', 'symbol', '"symbol"', RowsSGSpec('schlib', 'round_rectangle'))
         + ',' + RowsKindJson('schlib', 'ellipse', 'symbol', '"symbol"', RowsSGSpec('schlib', 'ellipse'))
         + ',' + RowsKindJson('schlib', 'elliptical_arc', 'symbol', '"symbol"', RowsSGSpec('schlib', 'elliptical_arc'))
+        + ',' + RowsKindJson('schlib', 'parameter', 'symbol', '"symbol"', RowsSGSpec('schlib', 'parameter'))
+        + ',' + RowsKindJson('schlib', 'designator', 'symbol', '"symbol"', RowsSGSpec('schlib', 'designator'))
         + ',' + RowsKindJson('sch', 'line', '', '"document_path"', RowsSchLineSpec(0))
         + ',' + RowsKindJson('sch', 'polyline', '', '"document_path"', RowsSchPolylineSpec(0))
         + ',' + RowsKindJson('sch', 'arc', '', '"document_path"', RowsSchArcSpec(0))
@@ -72,7 +74,8 @@ Begin
         'No rows kind "' + Kind + '" for doc "' + Doc + '". Built: pcblib/track, '
         + 'pcblib/arc, pcblib/text, pcblib/region, pcblib/via, pcblib/pad, pcb/track, pcb/arc, '
         + 'pcb/region, pcb/via, pcb/pad, pcb/text, pcb/part, schlib/pin, and line, polyline, arc, polygon, rectangle, '
-        + 'text, frame, round_rectangle, ellipse, elliptical_arc for schlib and sch. rows.list_kinds lists them with their fields.');
+        + 'text, frame, round_rectangle, ellipse, elliptical_arc for schlib and sch, schlib/parameter, '
+        + 'schlib/designator. rows.list_kinds lists them with their fields.');
 End;
 
 Function HandleRowsCommand(Action : String; Params : String; RequestId : String) : String;
@@ -115,7 +118,8 @@ Begin
             'sch/arc', 'schlib/polygon', 'schlib/rectangle', 'schlib/text', 'sch/polygon',
             'sch/rectangle', 'sch/text', 'schlib/frame', 'sch/frame',
             'schlib/round_rectangle', 'schlib/ellipse', 'schlib/elliptical_arc',
-            'sch/round_rectangle', 'sch/ellipse', 'sch/elliptical_arc':
+            'sch/round_rectangle', 'sch/ellipse', 'sch/elliptical_arc',
+            'schlib/parameter', 'schlib/designator':
                             Result := RowsSGRead(Doc, Kind, Params, RequestId);
         Else
             Result := RowsBadKind(RequestId, Doc, Kind);
@@ -172,7 +176,8 @@ Begin
             'sch/arc', 'schlib/polygon', 'schlib/rectangle', 'schlib/text', 'sch/polygon',
             'sch/rectangle', 'sch/text', 'schlib/frame', 'sch/frame',
             'schlib/round_rectangle', 'schlib/ellipse', 'schlib/elliptical_arc',
-            'sch/round_rectangle', 'sch/ellipse', 'sch/elliptical_arc':
+            'sch/round_rectangle', 'sch/ellipse', 'sch/elliptical_arc',
+            'schlib/parameter', 'schlib/designator':
                             Result := RowsSGWrite(Doc, Kind, Params, RequestId);
         Else
             Result := RowsBadKind(RequestId, Doc, Kind);

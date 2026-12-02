@@ -174,7 +174,7 @@ _SHAPES = "none|arrow|solid arrow|tail|solid tail|circle|square"
 
 
 def _sch_value(field: str, v: str) -> str:
-    """schlib / sch line, polyline, arc, polygon, rectangle and text."""
+    """schlib / sch drawing kinds, and a symbol's parameter and designator."""
     n = _num(v)
     whole = canonical_int(v.strip())
     if field == "align" and not _one_of(v, "left|center|right"):
@@ -221,7 +221,8 @@ def _value_check(doc: str, kind: str):
     if doc in ("schlib", "sch") and kind in ("line", "polyline", "arc", "polygon",
                                              "rectangle", "text", "frame",
                                              "round_rectangle", "ellipse",
-                                             "elliptical_arc"):
+                                             "elliptical_arc", "parameter",
+                                             "designator"):
         return _sch_value
     if kind in ("via", "pad"):
         return lambda f, v: _pad_via_value(kind == "via", f, v)

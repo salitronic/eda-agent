@@ -180,6 +180,30 @@ def test_the_four_values_are_read_back_with_the_options():
         assert line in body, line
 
 
+def test_a_library_takes_only_its_two_colours():
+    """A SchLib has a sheet colour and a border colour too (Library
+    Options). With one in front every other option is refused before the
+    edit opens, the document properties are not rebuilt, and only the two
+    colours are read back: no sheet-only member is asked of a library."""
+    body = _handler()
+    assert "If (SchDoc = Nil) Or (SchDoc.ObjectId = eSchLib) Then" not in body
+    assert "IsLib := SchDoc.ObjectId = eSchLib;" in body
+    refusal = body.index("'LIBRARY_COLOURS_ONLY'")
+    assert refusal < body.index("SchBeginEdit(SchDoc, '');")
+    guard = body[body.index("If IsLib And ("):refusal]
+    for name in ("ZX", "ZY", "CZX", "CZY", "Margin", "CMargin", "Border", "RefZones",
+                 "Graphics", "TitleBlock", "SheetBorder", "ZoneOrigin", "DocFont"):
+        assert f"({name} <> '')" in guard, name
+    assert "SheetColour" not in guard and "BorderColour" not in guard
+    assert "If Not IsLib Then SchDoc.UpdateDocumentProperties;" in body
+    lib = body[body.index("If IsLib Then Begin"):]
+    lib = lib[:lib.index("Exit;")]
+    assert "Try LibColour := SchDoc.AreaColor; Except End;" in lib
+    assert "Try LibBorder := SchDoc.Color; Except End;" in lib
+    assert "SheetOptionsJson" not in lib
+    assert body.index("If IsLib Then Begin") < body.index("SheetOptionsJson(SchDoc)")
+
+
 def test_the_font_is_described_from_the_font_table_or_null():
     body = _flat(_routines()["SheetFontJson"])
     assert body.index("Result := 'null';") < body.index("GetFontSpec(")

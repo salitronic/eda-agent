@@ -113,6 +113,61 @@ def test_members_are_asked_of_their_own_interface_only():
     assert "Result := LineShapeName(Poly.StartLineShape)" in get
 
 
+def test_a_symbol_parameter_and_designator_are_read_and_written_only():
+    """schlib/parameter and schlib/designator: listed, routed to the read
+    and the write, their colour the only field written, each asked of its
+    own typed local; never made nor removed (create / delete route by
+    RowsSGObjectId, which does not know them)."""
+    rows = _code("Rows.pas")
+    for kind in ("parameter", "designator"):
+        assert f"RowsKindJson('schlib', '{kind}', 'symbol', '\"symbol\"'" in rows
+        assert f"RowsKindJson('sch', '{kind}'" not in rows
+        assert f"'schlib/{kind}'" in rows
+    assert "'schlib/parameter', 'schlib/designator':\n" \
+           "                            Result := RowsSGRead(" in rows
+    assert "'schlib/parameter', 'schlib/designator':\n" \
+           "                            Result := RowsSGWrite(" in rows
+    assert "(RowsSGObjectId(Kind) <> 0) Then\n            Result := RowsSGCreate(" in rows
+    assert "(RowsSGObjectId(Kind) <> 0) Then\n            Result := RowsSGDelete(" in rows
+    assert "'parameter'" not in _routine(UNIT, "RowsSGObjectId")
+    kind_id = _routine(UNIT, "RowsSGKindId")
+    assert "If Kind = 'parameter' Then Result := eParameter" in kind_id
+    assert "Else If Kind = 'designator' Then Result := eDesignator" in kind_id
+    assert "Else Result := RowsSGObjectId(Kind);" in kind_id
+    for name in ("RowsSGRead", "RowsSGWrite"):
+        assert "ObjId := RowsSGKindId(Kind);" in _routine(UNIT, name), name
+    spec = _routine(UNIT, "RowsSGSpec")
+    assert "Result := Ctx + '|name:s:r|text:s:r|hidden:b:r|color:i:w'" in spec
+    assert "Result := Ctx + '|text:s:r|hidden:b:r|color:i:w'" in spec
+    get, put = _routine(UNIT, "RowsSGGet"), _routine(UNIT, "RowsSGSet")
+
+    def branch(body, kind):
+        start = body.index(f"Else If Kind = '{kind}' Then")
+        nxt = body.find("Else If Kind = '", start + 1)
+        return body[start:nxt if nxt > 0 else len(body)]
+    for body in (get, put):
+        assert "Prm := Obj;" in branch(body, "parameter")
+        assert "Lbl := Obj;" in branch(body, "designator")
+    assert "Result := IntToStr(Prm.Color)" in branch(get, "parameter")
+    assert "Result := IntToStr(Lbl.Color)" in branch(get, "designator")
+    assert "Prm.Color := RowsIntOr(V, 0);" in branch(put, "parameter")
+    assert "Lbl.Color := RowsIntOr(V, 0);" in branch(put, "designator")
+    assert "Prm.Name :=" not in put and "Prm.Text :=" not in put
+
+
+@pytest.mark.parametrize("row,code", [
+    ({"id": "1:1@0,0", "?symbol": "U1", "color": "16299146"}, ""),
+    ({"id": "1:1@0,0", "?symbol": "U1", "color": "16777216"}, "BAD_VALUE"),
+    ({"id": "1:1@0,0", "?symbol": "U1", "color": "navy"}, "BAD_VALUE"),
+])
+def test_a_parameter_colour_is_checked_before_sending(row, code):
+    entry = {"container_guard": "symbol", "fields": [
+        {"name": "id", "type": "s"}, {"name": "symbol", "type": "s"},
+        {"name": "name", "type": "s"}, {"name": "color", "type": "i", "writable": True}]}
+    got, _ = check_rows("schlib", "parameter", [row], entry)
+    assert got == code
+
+
 def test_an_id_carries_the_first_point():
     sg_id = _routine(UNIT, "RowsSGId")
     assert "Result := At + '@' + RowsSGAnchor(Obj, Kind);" in sg_id

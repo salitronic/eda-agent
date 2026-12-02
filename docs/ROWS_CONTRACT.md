@@ -132,6 +132,12 @@ dash dot (lines and polylines), `color` packed BGR, polyline `vertices`
 0..3; line `x1 y1 x2 y2`; arc centre `x y`, `radius`, `start_angle`,
 `end_angle`.
 
+`schlib` `parameter` (every parameter of the symbol, the comment among
+them) and `designator`: read and write only, never created or removed.
+`color` (packed BGR) is the one writable field; `name` (parameter), `text`
+and `hidden` are read-only, to look at and to guard by. The id is the walk
+position and the object's location, as for the drawing.
+
 ## Separators
 
 A row's fields, and a `where`'s conditions, are joined by a BACKTICK

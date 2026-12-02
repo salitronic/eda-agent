@@ -1161,6 +1161,20 @@ def test_schematic_display_options_are_wired():
         assert f"Prefs.{altium} := " in _body("Generic.pas", "SchOptionSet"), altium
 
 
+def test_the_dot_grid_is_set_by_altiums_own_enum_names():
+    """dot_grid is ISch_Preferences.VisibleGridStyle (TVisibleGrid), a
+    switch here: read as "is it eDotGrid", written as eDotGrid or
+    eLineGrid by name, never as a guessed ordinal."""
+    assert generic._SCH_EDITOR_OPTIONS["dot_grid"] == "VisibleGridStyle"
+    assert "(Name = 'VisibleGridStyle') Then Result := 'b'" in re.sub(
+        r"\s+", " ", _body("Generic.pas", "SchOptionKind"))
+    assert ("Else If Name = 'VisibleGridStyle' Then Result := "
+            "BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)") in _body("Generic.pas",
+                                                                       "SchOptionGet")
+    assert ("If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle "
+            ":= eLineGrid;") in _body("Generic.pas", "SchOptionSet")
+
+
 def test_undo_and_violation_clearing_stay_out():
     # Measured on AD 26.11: the board's undo did not step back a scripted
     # change, and clearing violations left the count where it was.
