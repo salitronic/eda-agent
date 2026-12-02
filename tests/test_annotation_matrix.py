@@ -96,7 +96,7 @@ def test_the_reader_opens_nothing_and_reads_an_open_sheet_from_the_sheet():
     found = body.index("SheetDoc := ProjectSheet(Sheet);")
     assert found < body.index("SchIterator_Create") < body.index("DM_ComponentCount")
     # a closed sheet is read from the model, so it is not reported as skipped
-    assert "If SheetDoc = Nil Then Dec(SheetsSkipped);" in body
+    assert "If SheetDoc = Nil Then SheetReadAnotherWay(0);" in body
     assert "SetState_IterationDepth(eIterateFirstLevel)" in body
     assert "AmxKeep(True, Comp" in body and "AmxKeep(False, Nil" in body
     # compile is skipped only when asked

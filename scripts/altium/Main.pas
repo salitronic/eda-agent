@@ -3294,6 +3294,15 @@ Begin
     If Result = Nil Then Inc(SheetsSkipped);
 End;
 
+{ A sheet ProjectSheet counted as skipped that the caller read another way   }
+{ (from the compiled model): it comes off the count. The counter is changed  }
+{ only here, in its own unit: Dec on it from another unit stops the script   }
+{ with "Variable not defined" when the project is compiled.                  }
+Procedure SheetReadAnotherWay(Dummy : Integer);
+Begin
+    If SheetsSkipped > 0 Then Dec(SheetsSkipped);
+End;
+
 { The reply with the sheet counts added when a project-wide read skipped a   }
 { sheet. Only a success whose data is an object is touched; an error, or a   }
 { reply that read no project sheet, goes back unchanged.                     }

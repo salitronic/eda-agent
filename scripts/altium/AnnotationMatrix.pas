@@ -406,7 +406,7 @@ Begin
             { that is not open is NOT skipped: it is read from the compiled    }
             { model below, so it comes off the skipped count again.            }
             SheetDoc := ProjectSheet(Sheet);
-            If SheetDoc = Nil Then Dec(SheetsSkipped);
+            If SheetDoc = Nil Then SheetReadAnotherWay(0);
             If SheetDoc <> Nil Then
             Begin
                 IsLib := False;
