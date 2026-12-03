@@ -811,7 +811,8 @@ def register_project_tools(mcp):
         project, an empty file is put at the path, the project closed
         and opened so the entry loads, the document removed and the
         empty file deleted (``missing_file``, ``project_reopened``). The
-        project's document windows close with it.
+        project's document windows close, also when the path proves not
+        to be listed.
 
         Args:
             document_path: Full path to the document to remove
