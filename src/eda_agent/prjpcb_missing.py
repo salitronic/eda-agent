@@ -84,12 +84,10 @@ async def _unsaved_members(bridge, project_path: str) -> Optional[list[str]]:
 
 async def _file_lists(bridge, project_path: str, document_path: str) -> Optional[bool]:
     """Whether the saved project file, as Altium loads it, lists the
-    document. None when Altium could not load it."""
-    try:
-        reply = await bridge.send_command_async(
-            "project.file_documents", {"project_path": project_path}) or {}
-    except Exception:                                     # noqa: BLE001
-        return None
+    document. None when Altium could not load it. A refusal of the read
+    (the project is another session's) is raised as it came."""
+    reply = await bridge.send_command_async(
+        "project.file_documents", {"project_path": project_path}) or {}
     listed = reply.get("file_documents") if isinstance(reply, dict) else None
     if not isinstance(listed, list):
         return None
@@ -139,7 +137,12 @@ async def reopen_with_placeholder(bridge, project_path: str,
     except OSError as exc:
         return no(why + f"An empty file could not be put there ({exc})")
     try:
-        listed = await _file_lists(bridge, project_path, document_path)
+        try:
+            listed = await _file_lists(bridge, project_path, document_path)
+        except Exception as exc:                          # noqa: BLE001
+            drop_placeholder(document_path)
+            return no(why + f"Altium refused to read the project file ({exc}); "
+                            f"nothing was changed")
         if listed is None:
             drop_placeholder(document_path)
             return no(why + "Altium could not load the project file to say "
