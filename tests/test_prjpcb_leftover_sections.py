@@ -216,6 +216,25 @@ def test_altium_loads_the_project_file_and_nothing_opens_it():
     assert "ProjectFileEntryFor" not in fns
 
 
+def test_the_hidden_project_lets_go_of_its_documents_before_it_closes():
+    """The copy's documents are the open project's own files. Closing the
+    hidden project closed the sheet in front and dropped its unsaved edits
+    (AD 23.3.1, through a removal and through the document export). With
+    the documents taken out of the hidden project first, the sheet stayed
+    loaded, modified and in front."""
+    body = functions(strip_comments(_PAS.read_text(encoding="utf-8")))[
+        "ProjectFileDocumentList"]
+    listed = body.index("List := List + DocPath + #9;")
+    let_go = body.index("Hidden.DM_RemoveSourceDocument(DocPath)", listed)
+    closed = body.index("Workspace.DM_CloseProject(CopyPath)", let_go)
+    assert listed < let_go < closed
+    loop = body[listed:let_go]
+    assert "For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do" in loop
+    # Only the hidden copy lets go of anything: never the open project.
+    assert body.count("DM_RemoveSourceDocument") == 1
+    assert "SaveProjectFile" not in body and "DM_SaveProject" not in body
+
+
 def test_a_file_altium_could_not_load_is_not_an_empty_one():
     fns = functions(strip_comments(_PAS.read_text(encoding="utf-8")))
     assert "Json := 'null';" in fns["ProjectListJson"]
