@@ -87,6 +87,17 @@ ROWS: tuple[MemberRow, ...] = (
         note="a text frame aligns with Alignment instead",
     ),
     MemberRow(
+        members=("IsMirrored",),
+        types=("eSchComponent", "eHarnessComponent", "eLabel", "eNetLabel",
+               "ePowerObject", "eCrossSheetConnector", "eParameter",
+               "eDesignator", "eSymbol"),
+        sdk=("ISch_Component", "ISch_HarnessComponent", "ISch_Label",
+             "ISch_NetLabel", "ISch_PowerObject", "ISch_CrossSheetConnector",
+             "ISch_Parameter", "ISch_Designator", "ISch_Symbol"),
+        measured=("26.12",),
+        note="a harness component and an IEEE symbol are from the SDK only",
+    ),
+    MemberRow(
         members=("Width",),
         types=("ePort",),
         sdk=("ISch_Port",),

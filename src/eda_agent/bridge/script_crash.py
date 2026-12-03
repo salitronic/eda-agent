@@ -167,6 +167,28 @@ def _main_frame(pid: int):
         return None
 
 
+#: The script projects the loop last reported open (every ping names them).
+_open_projects: list = []
+
+
+def note_script_projects(paths) -> None:
+    """Remember the script projects a ping reported, for a later restart."""
+    global _open_projects
+    if isinstance(paths, list) and paths:
+        _open_projects = [str(p) for p in paths if p]
+
+
+def running_project() -> Optional[str]:
+    """The script project the loop ran from, or None when it is not known.
+
+    A project opened by hand need not be in the folder Altium loads at
+    startup. With several open there is no telling which one ran the loop.
+    """
+    if len(_open_projects) == 1 and Path(_open_projects[0]).is_file():
+        return _open_projects[0]
+    return None
+
+
 def restart_loop() -> dict:
     """Stop the halted script and start the loop: ``relaunch --restart``.
 
@@ -176,6 +198,9 @@ def restart_loop() -> dict:
     """
     command = [sys.executable, "-m", "eda_agent.server", "relaunch",
                "--restart"]
+    project = running_project()
+    if project:
+        command += ["--prjscr", project]
     try:
         done = subprocess.run(command, capture_output=True, text=True,
                               timeout=RESTART_TIMEOUT_S,

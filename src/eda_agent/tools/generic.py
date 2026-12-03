@@ -3523,7 +3523,10 @@ def register_generic_tools(mcp):
             filter: Pipe-separated property=value conditions (AND logic)
 
         Returns:
-            Dictionary with count of copied objects
+            ``copied`` and ``selected`` (the objects that matched and were
+            selected) and ``process`` (the Altium command run on them, empty
+            when nothing matched). Altium does not report what the command
+            put on the clipboard.
         """
         bridge = get_bridge()
         result = await bridge.send_command_async(

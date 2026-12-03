@@ -8979,7 +8979,12 @@ Begin
     NeedsCompile := False;
     Try NeedsCompile := Project.DM_NeedsCompile; Except End;
     Violations := -1;
-    Try Violations := Project.DM_ExistingViolationCount; Except End;
+    { AD 25.7 does not declare DM_ExistingViolationCount, and an undeclared }
+    { member stops the script past any Try, so the version is read first.   }
+    If AltiumVersionCode(0) >= 2600 Then
+    Begin
+        Try Violations := Project.DM_ExistingViolationCount; Except End;
+    End;
 
     Result := BuildSuccessResponse(RequestId,
         '{"compile_age_ms":' + IntToStr(AgeMs) + ','

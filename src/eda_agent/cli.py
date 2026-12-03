@@ -138,10 +138,14 @@ def get_default_scripts_dest() -> Path:
     """Where the scripts belong: the folder Altium loads them from when one
     is registered, else %USERPROFILE%\\EDA Agent\\scripts\\.
 
-    With several installs registering different folders the first is
-    returned; `install-scripts` itself deploys to all of them.
+    With several installs registering different folders the first that
+    holds the script project is returned, or the first when none does;
+    `install-scripts` itself deploys to all of them.
     """
     registered = get_registered_scripts_dirs()
+    for folder in registered:
+        if (folder / "Altium_API.PrjScr").is_file():
+            return folder
     return registered[0] if registered else get_fallback_scripts_dest()
 
 

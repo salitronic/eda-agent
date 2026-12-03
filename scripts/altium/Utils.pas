@@ -1062,8 +1062,13 @@ End;
 Function ViaStructureOf(Via : IPCB_Via) : Integer;
 Var
     VS : IPCB_ViaStructure;
+    Code : Integer;
 Begin
     Result := -1;
+    { Library via reads ask this on any Altium. Where a version lacks the  }
+    { member, asking stops the script, so an older one answers unreadable. }
+    Code := AltiumVersionCode(0);
+    If (Code > 0) And (Code < 2500) Then Exit;
     VS := Nil;
     Try VS := Via.ViaStructure; Except Exit; End;
     If VS = Nil Then
@@ -1077,6 +1082,9 @@ End;
 Function ViaStructureSet(Via : IPCB_Via; N : Integer) : Boolean;
 Begin
     Result := False;
+    { The write has run on AD 26 only. An undeclared member stops the      }
+    { script past any Try, so an older Altium is not asked.                }
+    If AltiumVersionCode(0) < 2600 Then Exit;
     Try Via.ViaStructureType := N; Except Exit; End;
     Result := ViaStructureOf(Via) = N;
 End;

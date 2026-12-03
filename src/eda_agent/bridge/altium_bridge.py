@@ -2163,6 +2163,9 @@ class AltiumBridge:
             data = _with_envelope_notes(response.data, response)
             if command == "application.ping" and isinstance(data, dict):
                 self._loop_script_version = str(data.get("script_version") or "")
+                from . import script_crash
+
+                script_crash.note_script_projects(data.get("script_projects"))
             data = self._with_outdated_note(command, data)
             if shown and isinstance(data, dict):
                 data = dict(data)

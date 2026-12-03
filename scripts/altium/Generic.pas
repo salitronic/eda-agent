@@ -795,6 +795,17 @@ Begin
         Or (Id = ePowerObject) Or (Id = eCrossSheetConnector) Then
             Result := 1;
     End
+    Else If (PropName = 'IsMirrored') Then
+    Begin
+        Result := 0;
+        If Obj = Nil Then Exit;
+        Id := Obj.ObjectId;
+        If (Id = eSchComponent) Or (Id = eHarnessComponent) Or (Id = eLabel)
+        Or (Id = eNetLabel) Or (Id = ePowerObject)
+        Or (Id = eCrossSheetConnector) Or (Id = eParameter)
+        Or (Id = eDesignator) Or (Id = eSymbol) Then
+            Result := 1;
+    End
     Else If (PropName = 'Width') Then
     Begin
         Result := 0;
@@ -1004,7 +1015,8 @@ Begin
     Result := (Obj.ObjectId = ePin) Or (Obj.ObjectId = ePort) Or (Obj.ObjectId = eSheetEntry)
         Or (Obj.ObjectId = eHarnessEntry)
         Or (Obj.ObjectId = eParameter) Or (Obj.ObjectId = eDesignator)
-        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName);
+        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName)
+        Or (Obj.ObjectId = eParameterSet) Or (Obj.ObjectId = eProbe);
 End;
 
 { SCHEMATIC PROPERTIES OF ONE OBJECT TYPE.                                    }
@@ -13877,13 +13889,15 @@ Begin
 End;
 
 {..............................................................................}
-{ Copy matching objects to clipboard via Sch:CopyToClipboard                  }
+{ Copy matching objects to the clipboard with Sch:Copy, as Ctrl+C does.       }
+{ RunProcess raises nothing for a name Altium lacks, so the reply says what   }
+{ was selected and which process ran.                                        }
 { Params: object_type, filter                                                 }
 {..............................................................................}
 
 Function Gen_CopyObjects(Params : String; RequestId : String) : String;
 Var
-    ObjTypeStr, FilterStr : String;
+    ObjTypeStr, FilterStr, ProcessRun : String;
     ObjTypeInt : Integer;
     SchDoc : ISch_Document;
     Iterator : ISch_Iterator;
@@ -13931,15 +13945,23 @@ Begin
     SchEndEdit(SchDoc, 'Edit');
 
     // Copy selected to clipboard
+    ProcessRun := '';
     If MatchCount > 0 Then
-        RunProcess('Sch:CopyToClipboard');
+    Begin
+        ResetParameters;
+        AddStringParameter('ClipboardMode', 'ClipboardRing');
+        ProcessRun := 'Sch:Copy';
+        RunProcess(ProcessRun);
+    End;
 
     // Clear selection after copy
     SchDeselectAllObjects(SchDoc);
     SchDoc.GraphicallyInvalidate;
 
     Result := BuildSuccessResponse(RequestId,
-        '{"success":true,"copied":' + IntToStr(MatchCount) + '}');
+        '{"success":true,"copied":' + IntToStr(MatchCount)
+        + ',"selected":' + IntToStr(MatchCount)
+        + ',"process":"' + ProcessRun + '"}');
 End;
 
 { PCB count without a filter, from the board's own primitive counter.      }
