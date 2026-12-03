@@ -4807,7 +4807,9 @@ def register_generic_tools(mcp):
         text. A newline becomes Altium's own line break; a text with no
         newline may type ``\\n`` for one instead. The style is set before
         the frame is placed, so a table of filled cells needs no search
-        and restyle afterwards.
+        and restyle afterwards. Altium does not keep a ``~`` in a text
+        frame: it goes when the sheet is next loaded from its file
+        (``tilde``), so write the word.
 
         Args:
             x1, y1, x2, y2: The two rectangle corners in mils.
@@ -4861,6 +4863,13 @@ def register_generic_tools(mcp):
                 if key in style:
                     style[key + "_bgr"] = style[key]
                     style[key] = _bgr_to_hex(style[key])
+        if isinstance(reply, dict) and "~" in text:
+            reply["tilde"] = (
+                "the text holds '~'. It shows and reads back now, but Altium "
+                "saves it as '~~' and drops it when the sheet is loaded from "
+                "its file again (seen on AD 23.3.1): 'within ~10 mm' came "
+                "back as 'within 10 mm'. Write the word instead ('about', "
+                "'approx.') and place the frame again")
         return reply
 
     @mcp.tool()
