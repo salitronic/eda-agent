@@ -4272,10 +4272,15 @@ def register_generic_tools(mcp):
         bridge = get_bridge()
         row = None
         if kind == "dblib" and verify and os.path.isabs(library_path):
-            row = await bridge.send_command_async(
-                "library.get_dblib_record",
-                {"library_path": library_path, "table": dblib_table,
-                 "key": dblib_key}, timeout=120.0)
+            from .library import _direct_dblib
+            from .. import dblib_direct
+            row = await _direct_dblib(dblib_direct.get_record, library_path,
+                                      dblib_table, dblib_key)
+            if row is None:
+                row = await bridge.send_command_async(
+                    "library.get_dblib_record",
+                    {"library_path": library_path, "table": dblib_table,
+                     "key": dblib_key}, timeout=120.0)
             if not (isinstance(row, dict) and row.get("found")):
                 return {"success": False, "error": "DBLIB_ROW_NOT_FOUND",
                         "reason": (f"{dblib_key!r} is not a row of "

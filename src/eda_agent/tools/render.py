@@ -351,8 +351,16 @@ def register_render_tools(mcp):
             "parts": len(scene.parts.designators) if scene.parts is not None else 0,
             "notes": notes + scene.notes + ([info["note"]] if info.get("note") else []),
             "realism_checks": REALISM_CHECKS,
-            "models": render3d.parts.model_findings(
+            # No parts mesh means the STEP was never read (the models3d
+            # extra missing, or the export failed), not that every part
+            # lacks a model: say the check did not run instead of listing
+            # every designator as model-less.
+            "models": (render3d.parts.model_findings(
                 scene.parts, [c.get("des") for c in geometry.get("components") or []])
+                if scene.parts is not None else
+                {"checked": False, "parts_without_a_model": None,
+                 "placeholder_models": None,
+                 "reason": "; ".join(notes) or "the parts' STEP was not read"})
             if show_components else {},
             "next_step": (f"Read {target} and judge it against realism_checks as a photo "
                           "of the assembled board. Propose what would make it more real: "
