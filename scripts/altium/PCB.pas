@@ -28194,14 +28194,14 @@ Var
     Comp : IPCB_Component;
     GrpIter : IPCB_GroupIterator;
     Pad, PadFound : IPCB_Pad;
-    Net : IPCB_Net;
+    Net, OldNet : IPCB_Net;
     NetNames, MissingComps, MissingPads, MissingNets : TStringList;
-    NetRefs : TInterfaceList;
+    NetRefs, PadList : TInterfaceList;
     BindingsStr, Remaining, Op : String;
     Desig, PinStr, NetName, PadName, LastDesig : String;
     CompsJson, PadsJson, NetsJson : String;
     LastResolved : Boolean;
-    Bound, Failed, NetIdx, I : Integer;
+    Bound, Failed, NetIdx, I, J : Integer;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -28285,8 +28285,10 @@ Begin
                 Continue;
             End;
 
-            { Locate the pad, destroy the iterator, then write the net.      }
-            PadFound := Nil;
+            { Locate every pad with this name (a shield or a thermal tab is  }
+            { often several pads sharing one number), destroy the iterator,  }
+            { then write the net.                                            }
+            PadList := CreateObject(TInterfaceList);
             GrpIter := Comp.GroupIterator_Create;
             GrpIter.AddFilter_ObjectSet(MkSet(ePadObject));
             Pad := GrpIter.FirstPCBObject;
@@ -28294,16 +28296,12 @@ Begin
             Begin
                 PadName := '';
                 Try PadName := Pad.Name; Except End;
-                If PadName = PinStr Then
-                Begin
-                    PadFound := Pad;
-                    Break;
-                End;
+                If PadName = PinStr Then PadList.Add(Pad);
                 Pad := GrpIter.NextPCBObject;
             End;
             Comp.GroupIterator_Destroy(GrpIter);
 
-            If PadFound = Nil Then
+            If PadList.Count = 0 Then
             Begin
                 Failed := Failed + 1;
                 If MissingPads.IndexOf(Desig + '.' + PinStr) < 0 Then
@@ -28311,12 +28309,24 @@ Begin
                 Continue;
             End;
 
-            PCBServer.SendMessageToRobots(PadFound.I_ObjectAddress, c_Broadcast,
-                PCBM_BeginModify, c_NoEventData);
-            PadFound.Net := Net;
-            PCBServer.SendMessageToRobots(PadFound.I_ObjectAddress, c_Broadcast,
-                PCBM_EndModify, c_NoEventData);
-            Bound := Bound + 1;
+            { The pad leaves its old net's list and joins the new one's, as  }
+            { the other net writes do through BindPrimitiveToNet.            }
+            For J := 0 To PadList.Count - 1 Do
+            Begin
+                PadFound := PadList.Items[J];
+                PCBServer.SendMessageToRobots(PadFound.I_ObjectAddress, c_Broadcast,
+                    PCBM_BeginModify, c_NoEventData);
+                OldNet := Nil;
+                Try OldNet := PadFound.Net; Except OldNet := Nil; End;
+                If OldNet <> Nil Then
+                Begin
+                    Try OldNet.RemovePCBObject(PadFound); Except NoteWriteFailed('take the pad off its old net'); End;
+                End;
+                BindPrimitiveToNet(Net, PadFound);
+                PCBServer.SendMessageToRobots(PadFound.I_ObjectAddress, c_Broadcast,
+                    PCBM_EndModify, c_NoEventData);
+            End;
+            Bound := Bound + PadList.Count;
         End;
     Finally
         PcbEndEdit(0);
