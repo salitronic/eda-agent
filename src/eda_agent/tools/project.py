@@ -805,6 +805,14 @@ def register_project_tools(mcp):
         Altium saves the project back onto no file, which writes only its
         documents. No dialog. A list of items rewrites the file once.
 
+        AN ENTRY WHOSE FILE IS MISSING CLOSES THE PROJECT. Altium holds
+        no document for it that a call can remove and writes it back on
+        every save. With project_path given and nothing unsaved in the
+        project, an empty file is put at the path, the project closed
+        and opened so the entry loads, the document removed and the
+        empty file deleted (``missing_file``, ``project_reopened``). The
+        project's document windows close with it.
+
         Args:
             document_path: Full path to the document to remove
             project_path: Optional project path. If None, uses active project.
@@ -826,11 +834,39 @@ def register_project_tools(mcp):
             params["project_path"] = project_path
         if not save_project:
             params["save_project"] = "false"
-        result = await bridge.send_command_async("project.remove_document", params)
-        if save_project:
-            from ..prjpcb import finish_removal
-            result = await finish_removal(bridge, result)
-        return result
+        from ..prjpcb_missing import (drop_placeholder, mark,
+                                      may_be_missing_entry,
+                                      reopen_with_placeholder)
+        placeholder = None
+        try:
+            try:
+                result = await bridge.send_command_async(
+                    "project.remove_document", params)
+            except Exception:                             # noqa: BLE001
+                if not may_be_missing_entry(project_path, document_path):
+                    raise
+                if not save_project:
+                    return {"success": False, "removed": False,
+                            "missing_file": True, "document_path": document_path,
+                            "reason": "an entry whose file is missing is "
+                                      "removed by closing and opening the "
+                                      "project and saving it, which "
+                                      "save_project=False rules out"}
+                step = await reopen_with_placeholder(
+                    bridge, project_path, document_path)
+                if not step["ready"]:
+                    if step["refusal"] is None:
+                        raise
+                    return step["refusal"]
+                placeholder = step["placeholder"]
+                result = mark(await bridge.send_command_async(
+                    "project.remove_document", params))
+            if save_project:
+                from ..prjpcb import finish_removal
+                result = await finish_removal(bridge, result)
+            return result
+        finally:
+            drop_placeholder(placeholder)
 
     @mcp.tool()
     async def proj_rename_document(

@@ -25,6 +25,7 @@ was the last, else a second copy of the last member. That copy loads as
 the one member, so the loaded file cannot show it, and the file is
 rewritten after every removal that was saved.
 Altium does every write and every read; nothing here opens the file.
+An entry whose file is missing is reached through ``prjpcb_missing``.
 """
 from __future__ import annotations
 
@@ -96,14 +97,40 @@ def removals_together(command: str, params_of):
         params = [params_of(c) for c in calls]
         if len(calls) != len(items) or any(p is None for p in params):
             return None
+        from .prjpcb_missing import (drop_placeholder, mark,
+                                     may_be_missing_entry,
+                                     reopen_with_placeholder)
         bridge = get_bridge()
         replies: list = []
-        for p in params:
-            try:
-                replies.append(await bridge.send_command_async(command, p))
-            except Exception as exc:                      # noqa: BLE001
-                replies.append({"success": False, "error": str(exc)})
-        out = [_item_result(r) for r in await finish_removals(bridge, replies)]
+        placeholders: list = []
+        try:
+            for p in params:
+                try:
+                    replies.append(await bridge.send_command_async(command, p))
+                    continue
+                except Exception as exc:                  # noqa: BLE001
+                    failed_as = {"success": False, "error": str(exc)}
+                # A file that is missing: Altium holds no document for the
+                # entry until the project is opened with a file there.
+                if (p.get("save_project") == "false" or not may_be_missing_entry(
+                        p.get("project_path"), p.get("document_path", ""))):
+                    replies.append(failed_as)
+                    continue
+                step = await reopen_with_placeholder(
+                    bridge, p["project_path"], p["document_path"])
+                if not step["ready"]:
+                    replies.append(step["refusal"] or failed_as)
+                    continue
+                placeholders.append(step["placeholder"])
+                try:
+                    replies.append(mark(await bridge.send_command_async(command, p)))
+                except Exception as exc:                  # noqa: BLE001
+                    replies.append({"success": False, "error": str(exc)})
+            replies = await finish_removals(bridge, replies)
+        finally:
+            for path in placeholders:
+                drop_placeholder(path)
+        out = [_item_result(r) for r in replies]
         failed = sum(1 for r in out if _failed(r))
         return {"bulk": True, "count": len(items), "succeeded": len(items) - failed,
                 "failed": failed, "items": out}
