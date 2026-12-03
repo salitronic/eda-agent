@@ -25,6 +25,11 @@ the saved file lists it, the project closed and opened, the ordinary
 removal, the placeholder deleted. Altium does every read and write of
 the project file; nothing here opens it. The placeholder is created only
 where no file is and deleted only while it is still empty.
+
+Altium's hidden load of the saved file closes the document windows of
+the open project (seen on AD 23.3.1, script 2026.12.02.1: a sheet in
+front was closed by it, and one with unsaved edits lost them). So the
+unsaved check comes before that question, not after it.
 """
 from __future__ import annotations
 
@@ -116,9 +121,10 @@ async def reopen_with_placeholder(bridge, project_path: str,
         return {"ready": False,
                 "refusal": _refusal(project_path, document_path, reason, **more)}
 
-    why = ("the file of this entry is missing, so Altium holds no document "
-           "for it that a call can remove; it comes out only after the "
-           "project is closed and opened with a file at that path. ")
+    why = ("no file is at this path. If the project file lists it, Altium "
+           "holds no document for it that a call can remove, and it comes "
+           "out only after the project is closed and opened with a file "
+           "there. ")
     from .saving import saving_off
     if saving_off():
         return no(why + "Saving is switched off on the bridge dashboard, "
