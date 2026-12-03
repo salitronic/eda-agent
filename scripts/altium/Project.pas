@@ -849,6 +849,14 @@ End;
 { lists only the documents whose files it finds, so the copy has to sit      }
 { beside the original.                                                       }
 {                                                                             }
+{ THE COPY'S DOCUMENTS ARE THE OPEN PROJECT'S OWN FILES, and closing the     }
+{ hidden project closes them: the sheet in front went, and its unsaved edits }
+{ with it, without a word (AD 23.3.1; a removal with save_project false, as  }
+{ the document export does for its OutJob, lost a moved object). With every  }
+{ document taken out of the hidden project first, the close left the open    }
+{ sheet loaded, modified and in front. The copy is never saved, so taking    }
+{ them out writes nothing.                                                   }
+{                                                                             }
 { ProjectFileDocumentList gives the full path of each document with a file,  }
 { each followed by a tab. Loaded is False when Altium could not load the     }
 { copy, which is not the same as a project file that names nothing.          }
@@ -886,6 +894,14 @@ Begin
                         If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
                         If (DocPath <> '') And FileExists(DocPath) Then
                             List := List + DocPath + #9;
+                    End;
+                    For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
+                    Begin
+                        DocPath := '';
+                        Doc := Hidden.DM_LogicalDocuments(I);
+                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                        If DocPath <> '' Then
+                            Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
                     End;
                     Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
                 End;
