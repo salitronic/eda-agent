@@ -28,13 +28,13 @@ from eda_agent.bridge.exceptions import AltiumError
 
 class _Altium:
     def __init__(self, folder: Path, *listed: str, unsaved=(), keeps=False,
-                 opens=True, loads=True):
+                 opens=True, loads=True, reads=True):
         self.folder = folder
         self.prj = folder / "P.PrjPcb"
         self.prj.write_bytes(b"[Design]\r\n")
         self.listed = list(listed)          # the entries of the saved file
         self.unsaved, self.keeps = list(unsaved), keeps
-        self.opens, self.loads = opens, loads
+        self.opens, self.loads, self.reads = opens, loads, reads
         self.sent: list[str] = []
         self.is_open = True
         self._take_up()
@@ -69,6 +69,10 @@ class _Altium:
         if command == "project.rewrite_file":
             return {"rewritten": True, "file_documents": self._with_file()}
         if command == "project.file_documents":
+            if not self.reads:
+                raise AltiumError("project.file_documents is refused: the "
+                                  "project is being edited by another Claude "
+                                  "session", code="DOCUMENT_IN_USE")
             return {"file_documents": self._with_file() if self.loads else None}
         if command == "project.get_documents":
             return {"documents": [{"file_path": m} for m in self.members]}
@@ -214,6 +218,17 @@ def test_a_project_file_altium_cannot_load_changes_nothing(folder, monkeypatch):
     altium = _Altium(folder, "a.txt", "todo.txt", loads=False)
     out = _remove(monkeypatch, altium, "todo.txt")
     assert out["success"] is False and "could not load" in out["reason"]
+    assert "project.close" not in altium.sent
+    assert not (folder / "todo.txt").exists()
+
+
+def test_a_project_another_session_holds_is_said_as_altium_said_it(folder, monkeypatch):
+    """Seen on AD 23.3.1: the read was refused (DOCUMENT_IN_USE) and the
+    reply said the file could not be loaded."""
+    altium = _Altium(folder, "a.txt", "todo.txt", reads=False)
+    out = _remove(monkeypatch, altium, "todo.txt")
+    assert out["success"] is False and "another Claude session" in out["reason"]
+    assert "could not load" not in out["reason"]
     assert "project.close" not in altium.sent
     assert not (folder / "todo.txt").exists()
 
