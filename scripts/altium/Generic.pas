@@ -11619,6 +11619,11 @@ Begin
             Begin
                 Param.Name := PName;
                 Param.Text := PValue;
+                { A new parameter sits at the sheet origin, so a shown one     }
+                { printed there. Beside the directive instead: right of its    }
+                { symbol (250 mil) and clear of the wire or blanket edge it    }
+                { stands on (50 mil up), the next ones a row above each.       }
+                Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Added));
                 PSet.AddSchObject(Param);
                 SchRegisterObject(PSet, Param);
                 If Added = 0 Then
@@ -11645,10 +11650,11 @@ Var
     PSet : ISch_ParameterSet;
     Param : ISch_Parameter;
     CountStr, PName, PValue, SetName : String;
-    I, N : Integer;
+    I, N, Shown : Integer;
 Begin
     Result := Nil;
     Problem := '';
+    Shown := 0;
     CountStr := ExtractJsonValue(Params, 'param_count');
     SetName := ExtractJsonValue(Params, 'set_name');
     If CountStr = '' Then
@@ -11700,10 +11706,15 @@ Begin
             End;
             Param.Name := PName;
             Param.Text := PValue;
+            { Beside the directive, as in NewParamSet; each shown one a row }
+            { above the last, a hidden one where the next shown one goes.   }
+            Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Shown));
             If LowerCase(ExtractJsonValue(Params, 'param_hidden_' + IntToStr(I))) = 'true' Then
             Begin
                 Try Param.IsHidden := True; Except NoteWriteFailed('directive parameter IsHidden'); End;
-            End;
+            End
+            Else
+                Shown := Shown + 1;
             PSet.AddSchObject(Param);
             SchRegisterObject(PSet, Param);
             If I = 0 Then
