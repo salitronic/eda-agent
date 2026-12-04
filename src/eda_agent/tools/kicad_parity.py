@@ -348,6 +348,7 @@ NOT_APPLICABLE: dict[str, str] = {
     # Waits in Altium for a click; KiCad 10.0's API has no wait for one.
     "pcb_pick": _NO_API,
     "app_update_from_libraries": "Altium's update-from-libraries dialog",
+    "app_sch_display": "Altium's schematic canvas stays light in any theme; KiCad has colour themes",
     "obj_refresh_document": "KiCad redraws after every API change",
     "sch_reload_document": "the schematic editor has no reload call; revert it in KiCad",
     "proj_net_color": "per-net colours have no call in KiCad 10.0's API",
