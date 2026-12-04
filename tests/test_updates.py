@@ -490,3 +490,20 @@ def test_a_set_aside_launcher_goes_once_nothing_holds_it(running_launcher, monke
 def test_a_tool_install_is_told_to_upgrade_with_its_own_tool(monkeypatch, prefix, says):
     monkeypatch.setattr(updates.sys, "prefix", prefix)
     assert says in updates._upgrade_how(from_index=True)
+
+
+@pytest.mark.parametrize("info, expected", [
+    ({"kind": "package", "update_available": True, "installed": "0.1.0",
+      "latest": "0.2.0", "how": "update it with: uv tool upgrade eda-agent"},
+     ["0.2.0", "0.1.0", "uv tool upgrade eda-agent"]),
+    ({"kind": "package", "update_available": True, "installed": "0.1.0",
+      "latest": "0.1.0", "how": "update it with: uv tool upgrade eda-agent"},
+     ["newer commits", "uv tool upgrade eda-agent"]),
+])
+def test_cmd_update_handles_package_install(monkeypatch, capsys, info, expected):
+    from eda_agent import cli
+    monkeypatch.setattr(updates, "check", lambda force=True: info)
+    assert cli.cmd_update() == 0
+    out = capsys.readouterr().out
+    for piece in expected:
+        assert piece in out

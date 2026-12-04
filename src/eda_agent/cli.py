@@ -442,6 +442,16 @@ def cmd_update(check_only: bool = False, assume_yes: bool = False,
     if not info.get("update_available"):
         print("eda-agent is up to date.")
         return 0
+    if info.get("kind") == "package":
+        if info.get("latest") == info.get("installed"):
+            print(f"eda-agent {info.get('installed')} has newer commits on "
+                  f"{updates.BRANCH} than the one this copy was installed from.")
+        else:
+            print(f"eda-agent {info.get('latest')} is out (installed: "
+                  f"{info.get('installed')}).")
+        if info.get("how"):
+            print(info["how"])
+        return 0
     print(f"{info['behind']} new commit(s) on {updates.REMOTE}/{updates.BRANCH}:")
     for title in info.get("new_commits", []):
         print(f"  - {title}")
