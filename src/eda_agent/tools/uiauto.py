@@ -1299,6 +1299,49 @@ def register_uiauto_tools(mcp):
         return out
 
     @mcp.tool()
+    async def app_sch_display(mode: str = "") -> dict[str, Any]:
+        """Show the schematic editor dark or light, on this screen only.
+
+        Altium draws the schematic canvas light whatever its UI theme, and
+        the area round the sheet has no setting. "dark" starts a
+        click-through overlay over the visible sheet or schematic library
+        canvas that shows it with brightness flipped and hue kept (white
+        sheet black, black lines light, navy light blue). Nothing in
+        Altium, its preferences or any document changes, so saving is
+        safe. It shows only while Altium is in front, follows the canvas,
+        and keeps running until "light". Selection colours and menus over
+        the canvas show inverted too. Windows only; no bridge needed.
+
+        Args:
+            mode: "dark", "light", or "" to read which one is on.
+
+        Returns:
+            ``ok``, ``mode`` ("dark" / "light", what is on now) and
+            ``changed``; ``reason`` when it could not.
+        """
+        from ..ui import sch_display
+
+        if not sch_display.supported():
+            return {"ok": False, "reason": "the dark display is Windows only"}
+        want = (mode or "").strip().lower()
+        if want not in ("", "dark", "light"):
+            return {"ok": False, "reason": (
+                f"mode is 'dark', 'light' or '' (read), not {mode!r}")}
+        was = sch_display.running()
+        if want == "dark" and not was:
+            await asyncio.to_thread(sch_display.start)
+        elif want == "light" and was:
+            await asyncio.to_thread(sch_display.stop)
+        now = sch_display.running()
+        out: dict[str, Any] = {"ok": not want or now == (want == "dark"),
+                               "mode": "dark" if now else "light",
+                               "changed": now != was}
+        if not out["ok"]:
+            out["reason"] = (f"the dark display did not "
+                             f"{'start' if want == 'dark' else 'stop'}")
+        return out
+
+    @mcp.tool()
     async def app_recover_script(force: bool = False) -> dict[str, Any]:
         """Clear a crashed bridge script and restart the loop.
 
