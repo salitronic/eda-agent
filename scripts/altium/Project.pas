@@ -449,6 +449,79 @@ Begin
     End;
 End;
 
+{ The board projects a project lists, '|' separated ('' when it lists none:  }
+{ only a multi-board project does).                                         }
+Function BoardProjectsOf(Project : IProject) : String;
+Var
+    I : Integer;
+    Doc : IDocument;
+Begin
+    Result := '';
+    If Project = Nil Then Exit;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Project.DM_LogicalDocuments(I);
+        If Doc = Nil Then Continue;
+        If Doc.DM_DocumentKind <> 'PcbProject' Then Continue;
+        If Result <> '' Then Result := Result + '|';
+        Result := Result + Doc.DM_FullPath;
+    End;
+End;
+
+{ The projects Altium closes together with TargetPath: a multi-board        }
+{ project closes its boards, and a board closes the multi-board project      }
+{ that lists it, with that project's other boards. '|' separated, with a    }
+{ leading and a trailing '|' and upper-cased, for a Pos test.              }
+Function ProjectsClosedWith(Workspace : IWorkspace; TargetPath : String) : String;
+Var
+    I : Integer;
+    Proj : IProject;
+    Boards : String;
+Begin
+    Result := '|';
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Proj := Workspace.DM_Projects(I);
+        If Proj = Nil Then Continue;
+        Boards := BoardProjectsOf(Proj);
+        If Boards = '' Then Continue;
+        If SameText(Proj.DM_ProjectFullPath, TargetPath)
+            Or (Pos('|' + UpperCase(TargetPath) + '|', '|' + UpperCase(Boards) + '|') > 0) Then
+            Result := Result + UpperCase(Proj.DM_ProjectFullPath) + '|' + UpperCase(Boards) + '|';
+    End;
+End;
+
+{ The '|' separated paths of List that are, or are not, in Linked (as      }
+{ ProjectsClosedWith gives it).                                             }
+Function PathsLinked(List, Linked : String; Wanted : Boolean) : String;
+Var
+    Remaining, P : String;
+    At : Integer;
+Begin
+    Result := '';
+    Remaining := List;
+    While Remaining <> '' Do
+    Begin
+        At := Pos('|', Remaining);
+        If At > 0 Then
+        Begin
+            P := Copy(Remaining, 1, At - 1);
+            Remaining := Copy(Remaining, At + 1, Length(Remaining));
+        End
+        Else
+        Begin
+            P := Remaining;
+            Remaining := '';
+        End;
+        If P = '' Then Continue;
+        If (Pos('|' + UpperCase(P) + '|', Linked) > 0) = Wanted Then
+        Begin
+            If Result <> '' Then Result := Result + '|';
+            Result := Result + P;
+        End;
+    End;
+End;
+
 Function Proj_Save(Params : String; RequestId : String) : String;
 Var
     ProjectPath : String;
@@ -503,7 +576,7 @@ End;
 Function Proj_Close(Params : String; RequestId : String) : String;
 Var
     ProjectPath, Discarded, StillDirty, More : String;
-    ClosedInstead, BeforeClose, Why : String;
+    ClosedInstead, BeforeClose, Why, Linked, ClosedWith : String;
     SaveFirst, Closed : Boolean;
     Attempts : Integer;
     Workspace : IWorkspace;
@@ -576,6 +649,8 @@ Begin
             Attempts := 0;
             Closed := False;
             ClosedInstead := '';
+            ClosedWith := '';
+            Linked := ProjectsClosedWith(Workspace, ProjectPath);
             While (Not Closed) And (Attempts < 2) Do
             Begin
                 { CloseObject closes the FOCUSED project, whatever FileName  }
@@ -592,6 +667,9 @@ Begin
                 Closed := FindProjectByPath(Workspace, ProjectPath) = Nil;
                 ClosedInstead := PathsGoneOtherThan(BeforeClose,
                     OpenProjectPaths(Workspace), ProjectPath);
+                { Boards of a multi-board design close with it: expected.   }
+                ClosedWith := PathsLinked(ClosedInstead, Linked, True);
+                ClosedInstead := PathsLinked(ClosedInstead, Linked, False);
                 { Never retry after something else closed. The retry is what }
                 { turned one wrong close into two.                            }
                 If ClosedInstead <> '' Then Break;
@@ -615,6 +693,7 @@ Begin
                     + ',"saved":' + BoolToJsonStr(SaveFirst)
                     + ',"discarded":' + PipePathsToJsonArray(Discarded)
                     + ',"attempts":' + IntToStr(Attempts)
+                    + ',"closed_with":' + PipePathsToJsonArray(ClosedWith)
                     + ',"closed_instead":[]}')
             Else
             Begin
@@ -633,6 +712,7 @@ Begin
                     + ',"project_path":"' + EscapeJsonString(ProjectPath) + '"'
                     + ',"discarded":' + PipePathsToJsonArray(Discarded)
                     + ',"attempts":' + IntToStr(Attempts)
+                    + ',"closed_with":' + PipePathsToJsonArray(ClosedWith)
                     + ',"closed_instead":' + PipePathsToJsonArray(ClosedInstead)
                     + ',"reason":"' + Why + '"}');
             End;
@@ -9395,6 +9475,155 @@ Begin
         + ',"note":"' + EscapeJsonString(Note) + '"}');
 End;
 
+{..............................................................................}
+{ The connections of a multi-board design (.PrjMbd): its multi-board           }
+{ schematic's connectors and the nets that join their pins, and the board     }
+{ projects it is built from. Read through Altium's compiled model only; the   }
+{ boards' own nets are read per board project by the caller.                 }
+{ Params: project_path (else the focused project)                            }
+{..............................................................................}
+
+Function Proj_MultiboardConnections(Params : String; RequestId : String) : String;
+Var
+    ProjectPath, Kind, CompsJson, NetsJson, BoardsJson, DocsJson, PinsJson, Sep : String;
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Comp : IComponent;
+    Net : INet;
+    Pin : INetItem;
+    I, J, K, SdDocs : Integer;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
+        Exit;
+    End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+            'No open project ' + ProjectPath + '; open it with proj_open first');
+        Exit;
+    End;
+    SmartCompile(Project);
+
+    CompsJson := '';
+    NetsJson := '';
+    BoardsJson := '';
+    DocsJson := '';
+    SdDocs := 0;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Project.DM_LogicalDocuments(I);
+        If Doc = Nil Then Continue;
+        Kind := Doc.DM_DocumentKind;
+        If Kind = 'PcbProject' Then
+        Begin
+            If BoardsJson <> '' Then BoardsJson := BoardsJson + ',';
+            BoardsJson := BoardsJson + '"' + EscapeJsonString(Doc.DM_FullPath) + '"';
+            Continue;
+        End;
+        If Kind <> 'SdDoc' Then Continue;
+        Inc(SdDocs);
+        If DocsJson <> '' Then DocsJson := DocsJson + ',';
+        DocsJson := DocsJson + '"' + EscapeJsonString(Doc.DM_FullPath) + '"';
+        For J := 0 To Doc.DM_ComponentCount - 1 Do
+        Begin
+            Comp := Doc.DM_Components(J);
+            If Comp = Nil Then Continue;
+            If CompsJson <> '' Then CompsJson := CompsJson + ',';
+            CompsJson := CompsJson + '{' + JsonStr('designator', Comp.DM_PhysicalDesignator)
+                + ',' + JsonStr('comment', Comp.DM_Comment)
+                + ',' + JsonStr('unique_id', Comp.DM_UniqueId)
+                + ',' + JsonInt('pin_count', Comp.DM_PinCount) + ',"parameters":{';
+            Sep := '';
+            For K := 0 To Comp.DM_ParameterCount - 1 Do
+            Begin
+                CompsJson := CompsJson + Sep + '"' + EscapeJsonString(Comp.DM_Parameters(K).DM_Name)
+                    + '":"' + EscapeJsonString(Comp.DM_Parameters(K).DM_Value) + '"';
+                Sep := ',';
+            End;
+            CompsJson := CompsJson + '}}';
+        End;
+        For J := 0 To Doc.DM_NetCount - 1 Do
+        Begin
+            Net := Doc.DM_Nets(J);
+            If Net = Nil Then Continue;
+            PinsJson := '';
+            For K := 0 To Net.DM_PinCount - 1 Do
+            Begin
+                Pin := Net.DM_Pins(K);
+                If Pin = Nil Then Continue;
+                If PinsJson <> '' Then PinsJson := PinsJson + ',';
+                PinsJson := PinsJson + '[' + '"' + EscapeJsonString(Pin.DM_LogicalPartDesignator)
+                    + '","' + EscapeJsonString(Pin.DM_PinNumber)
+                    + '","' + EscapeJsonString(Pin.DM_PinName)
+                    + '","' + EscapeJsonString(Pin.DM_PartUniqueId) + '"]';
+            End;
+            If NetsJson <> '' Then NetsJson := NetsJson + ',';
+            NetsJson := NetsJson + '{' + JsonStr('name', Net.DM_NetName)
+                + ',"pins":[' + PinsJson + ']}';
+        End;
+    End;
+
+    Result := BuildSuccessResponse(RequestId, '{'
+        + JsonStr('project', Project.DM_ProjectFullPath)
+        + ',' + JsonStr('kind', Project.DM_ObjectKindString)
+        + ',"documents":[' + DocsJson + ']'
+        + ',"boards":[' + BoardsJson + ']'
+        + ',"components":[' + CompsJson + ']'
+        + ',"nets":[' + NetsJson + ']'
+        + ',"pin_fields":["designator","pin","name","part_unique_id"]}');
+End;
+
+{..............................................................................}
+{ Export the multi-board assembly in front to STEP or Parasolid with Altium's }
+{ own exporter, the route its Export menu takes. With a file name given it    }
+{ writes there and shows no dialog (measured on AD 26.12).                   }
+{ Params: output_path, format ('step' or 'xt')                                }
+{..............................................................................}
+
+Function Proj_ExportMultiboard(Params : String; RequestId : String) : String;
+Var
+    OutputPath, Format, Kind : String;
+    View : IServerDocumentView;
+Begin
+    OutputPath := ExtractJsonValue(Params, 'output_path');
+    Format := LowerCase(ExtractJsonValue(Params, 'format'));
+    If OutputPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'output_path is required');
+        Exit;
+    End;
+    If (Format <> 'step') And (Format <> 'xt') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'format is step or xt');
+        Exit;
+    End;
+    Kind := '';
+    View := Client.GetCurrentView;
+    If View <> Nil Then
+        If View.OwnerDocument <> Nil Then Kind := View.OwnerDocument.Kind;
+    If Not SameText(Kind, 'MultiBoardAssembly') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_AN_ASSEMBLY',
+            'The document in front is not a multi-board assembly (' + Kind + '); nothing was exported');
+        Exit;
+    End;
+    ResetParameters;
+    If Format = 'step' Then AddStringParameter('Action', 'ExportToSTEP')
+    Else AddStringParameter('Action', 'ExportToXT');
+    AddStringParameter('FileName', OutputPath);
+    RunProcess('MultiBoardAssembly:ExportPart');
+    Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)
+        + ',' + JsonStr('format', Format)
+        + ',' + JsonStr('document', View.OwnerDocument.FileName) + '}');
+End;
+
 Function HandleProjectCommand(Action : String; Params : String; RequestId : String) : String;
 Begin
     Case Action Of
@@ -9415,6 +9644,8 @@ Begin
         'compile':           Result := Proj_Compile(Params, RequestId);
         'get_focused':       Result := Proj_GetFocused(RequestId);
         'get_nets':          Result := Proj_GetNets(Params, RequestId);
+        'multiboard_connections': Result := Proj_MultiboardConnections(Params, RequestId);
+        'export_multiboard': Result := Proj_ExportMultiboard(Params, RequestId);
         'get_bom':           Result := Proj_GetBOM(Params, RequestId);
         'get_component_info': Result := Proj_GetComponentInfo(Params, RequestId);
         'get_component_info_batch': Result := Proj_GetComponentInfoBatch(Params, RequestId);

@@ -1,4 +1,4 @@
-# Release verification: 2026.12.03.1
+# Release verification: 2026.12.04.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -444,7 +444,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.03.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.04.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
@@ -4937,3 +4937,27 @@ in `sch_members.py`. Ran live on AD 26.12 on scratch documents:
 4. A restart names the script project the last ping reported.
 
 Not run: AD 25.7, a script project opened from an unregistered folder.
+
+## 100. Multi-board designs
+
+New identifiers: `DM_PartUniqueId` and `DM_LogicalPartDesignator` on a
+net's pins in a multi-board schematic, and the process
+`MultiBoardAssembly:ExportPart`. Ran live on AD 26.12 on a scratch copy of
+Altium's Mini PC example (three board projects, two memory modules built
+from one of them):
+
+1. `proj_multiboard_connections` names 4 modules with their boards and
+   572 connections, each pin with the net it carries on its board.
+2. `proj_multiboard_audit` reports no errors on the example. With the
+   WiFi board's 3V3 power ports changed to GND it reports power_to_ground
+   at J13.2, J13.52, P1.2 and P1.52, and nothing else; closed unsaved, the
+   audit is clean again.
+3. `proj_export_multiboard_step` writes the assembly to STEP (95 MB, 222 s)
+   and Parasolid (67 MB, 204 s) with no dialog, and refuses an existing
+   file without `overwrite`.
+4. `proj_close` of a board of the design reports the multi-board project
+   and the other boards under `closed_with` and succeeds; closing the
+   multi-board project lists its three boards there.
+
+Not run: AD 25, a design whose boards are not open, a harness or cable
+between modules.

@@ -467,7 +467,9 @@ def register_project_tools(mcp):
 
         Altium closes the FOCUSED project, so this focuses the named one
         first and refuses if it cannot; if any other project closes, it
-        stops and reports it as ``closed_instead``. Without saving, it
+        stops and reports it as ``closed_instead``. Altium closes the boards
+        of a multi-board project with it, and the multi-board project that
+        lists a board with that board: those are ``closed_with``, expected. Without saving, it
         clears each member's modified flag so no save prompt appears; if
         one appears anyway it answers "Save None" then "OK", but only
         when every listed document belongs to this project. A prompt
@@ -484,7 +486,7 @@ def register_project_tools(mcp):
 
         Returns:
             ``success``, ``closed`` (checked by looking again),
-            ``project_path``; ``prompts_answered`` and ``discarded`` when a
+            ``project_path``, ``closed_with``; ``prompts_answered`` and ``discarded`` when a
             prompt was answered, ``prompt`` and ``reason`` when one was
             left; otherwise ``discarded`` (members closed unsaved, not
             proof of edits) and ``attempts``.

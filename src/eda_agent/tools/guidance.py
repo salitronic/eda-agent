@@ -1396,6 +1396,24 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "whole design."),
     },
     {
+        "task": "Check how the boards of a multi-board design connect (power, ground, shorts, unmated connectors)",
+        "keywords": ("multi-board", "multiboard", "mbsdoc", "prjmbd", "system",
+                     "boards", "connector", "mating", "interconnect", "harness"),
+        "when": (("multi", "board"), ("multiboard",), ("prjmbd",), ("mbsdoc",),
+                 ("board", "connector", "mating"), ("system", "connectors")),
+        "document_kind": "project",
+        "backends": ("altium",),
+        "use": ["proj_multiboard_audit", "proj_multiboard_connections",
+                "proj_export_multiboard_step"],
+        "avoid": [("proj_get_nets", "reads a multi-board schematic's pins with no net; "
+                                    "the connections and each board's own nets are in "
+                                    "proj_multiboard_connections")],
+        "note": ("Open the .PrjMbd with proj_open. The audit sets each board's own "
+                 "nets against the mating. The 3D assembly (.MbaDoc) can be exported "
+                 "to STEP but not read or moved: Altium does not give scripts its "
+                 "parts or mates."),
+    },
+    {
         "task": "Annotate a project by your own rules (a range per sheet, locks by pattern, sub-parts packed, was-is, undo)",
         "keywords": ("annotate", "annotation", "renumber", "designators", "range",
                      "sheet", "lock", "was-is", "matrix"),
