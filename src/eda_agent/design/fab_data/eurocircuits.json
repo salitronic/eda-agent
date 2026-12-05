@@ -76,6 +76,14 @@
      "mm": 1.0,
      "quote": "[read from the image Legend-Line-width-and-Height.jpg] Min. Text Height 1.00mm"
     }
+   ],
+   "pth_tool_oversize": [
+    {
+     "mm": 0.1,
+     "quote": "Plated Through Holes (PTH) TOOLSIZE = ENDSIZE + 0.100mm (4mil)",
+     "page": "https://www.eurocircuits.com/technical-guidelines/pcb-design-guidelines/drilled-holes/",
+     "note": "Annular ring and hole to hole are measured from the TOOLSIZE; a non-plated hole's TOOLSIZE is its ENDSIZE."
+    }
    ]
   },
   "standard": {
@@ -148,6 +156,14 @@
     {
      "mm": 1.0,
      "quote": "[read from the image Legend-Line-width-and-Height.jpg] Min. Text Height 1.00mm"
+    }
+   ],
+   "pth_tool_oversize": [
+    {
+     "mm": 0.1,
+     "quote": "Plated Through Holes (PTH) TOOLSIZE = ENDSIZE + 0.100mm (4mil)",
+     "page": "https://www.eurocircuits.com/technical-guidelines/pcb-design-guidelines/drilled-holes/",
+     "note": "Annular ring and hole to hole are measured from the TOOLSIZE; a non-plated hole's TOOLSIZE is its ENDSIZE."
     }
    ]
   }

@@ -67,8 +67,14 @@ def _is_folder(value: str) -> bool:
 #: OutJob layer codes of the copper layers: top, mid 1..30, bottom, and
 #: internal planes 1..16 (Altium's V7 layer ids).
 _V7_TOP, _V7_BOTTOM, _V7_PLANE0 = 16777217, 16842751, 16842752
-_PLOT_SET = re.compile(r"(Plot\.Set=SerializeLayerHash\.Version~2,ClassName~TLayerToBoolean)"
+# Altium's template says TLayerToBoolean; Gerber and ODB++ setups saved by
+# the output editors say TPlotLayerStateArray. The entries are the same.
+_PLOT_SET = re.compile(r"(Plot\.Set=SerializeLayerHash\.Version~2,ClassName~\w+)"
                        r"((?:,\d+~\d+)*)")
+#: An ODB++ setup's copper selection: one key per layer in its configuration
+#: line (PlotTopLayerPlot=True|PlotMidLayer5Plot=False|...).
+_ODB_COPPER = re.compile(r"(?<=[|=])Plot(TopLayer|BottomLayer|MidLayer(\d+)|InternalPlane(\d+))"
+                         r"Plot=(True|False)")
 
 
 def copper_layer_codes(layer_ids: Iterable[int]) -> list[int]:
@@ -112,6 +118,27 @@ def _plot_copper(text: str, codes: list[int]) -> str:
     return _PLOT_SET.sub(fix, text)
 
 
+def _odb_code(m: re.Match) -> int:
+    if m.group(1) == "TopLayer":
+        return _V7_TOP
+    if m.group(1) == "BottomLayer":
+        return _V7_BOTTOM
+    if m.group(2):
+        return _V7_TOP + int(m.group(2))
+    return _V7_PLANE0 + int(m.group(3))
+
+
+def _plot_odb_copper(text: str, codes: list[int]) -> str:
+    """An ODB++ configuration line with each copper layer key set to whether
+    the board has that layer; other lines unchanged."""
+    if "PlotTopLayerPlot=" not in text:
+        return text
+    wanted = set(codes)
+    return _ODB_COPPER.sub(
+        lambda m: m.group(0)[:m.group(0).rindex("=") + 1]
+        + ("True" if _odb_code(m) in wanted else "False"), text)
+
+
 def clone(data: bytes, project_path: str, documents: Iterable[str],
           output_dir: str, copper_codes: Iterable[int] = ()) -> tuple[bytes, dict[str, Any]]:
     """The OutJob ``data`` pointed at another project.
@@ -125,7 +152,9 @@ def clone(data: bytes, project_path: str, documents: Iterable[str],
         copper_codes: the target board's copper layers as OutJob layer
             codes (copper_layer_codes). Given, every layer set that plots
             copper plots exactly these: a template made for four signal
-            layers plotted none of a board's internal planes.
+            layers plotted none of a board's internal planes. That is each
+            Gerber layer set and each ODB++ setup's per-layer keys; PCB
+            print pages keep the source job's layers.
 
     Returns:
         The new bytes and a report: ``retargeted`` (output number, old,
@@ -187,8 +216,9 @@ def clone(data: bytes, project_path: str, documents: Iterable[str],
             out.append(line)
             continue
 
-        if codes and section.startswith("outputgroup") and "Plot.Set=" in text:
-            fixed = _plot_copper(text, codes)
+        if codes and section.startswith("outputgroup") and (
+                "Plot.Set=" in text or "PlotTopLayerPlot=" in text):
+            fixed = _plot_odb_copper(_plot_copper(text, codes), codes)
             if fixed != text:
                 copper_sets += 1
                 out.append(fixed + eol)

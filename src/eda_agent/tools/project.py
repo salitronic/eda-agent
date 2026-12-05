@@ -2051,6 +2051,11 @@ def register_project_tools(mcp):
                 "the board's layer stack could not be read, so the Gerber "
                 "layer set is the template's own: check it plots every "
                 "copper and plane layer")
+        elif not report.get("copper_layer_sets"):
+            report["copper_layers_note"] = (
+                "no Gerber or ODB++ layer selection in the source job took "
+                "the board's copper layers: check that every output plots "
+                "every copper and plane layer")
         # Altium writes the project's file. The clone is staged in the bridge
         # workspace and Altium saves it as the target, so no OutJob lands in
         # the project unless Altium itself saved it.
@@ -2569,6 +2574,36 @@ def register_project_tools(mcp):
                 return boards[0] if boards else ""
         return ""
 
+    async def _board_holes(bridge) -> Optional[list[dict[str, Any]]]:
+        """Every drilled via and pad of the focused board, in mm, for the
+        fab check's hole gaps; None when Altium did not give them."""
+        from .rows import decode_reply, encode_where, field_types
+        wanted = {"via": "x,y,hole", "pad": ("x,y,hole,hole_type,hole_width,rotation,"
+                                             "hole_rotation,plated")}
+        holes: list[dict[str, Any]] = []
+        try:
+            for kind, fields in wanted.items():
+                types = await field_types(bridge, "pcb", kind)
+                offset = 0
+                while True:
+                    reply = decode_reply(await bridge.send_command_async(
+                        "rows.read_rows",
+                        {"doc": "pcb", "kind": kind, "fields": fields,
+                         "where": encode_where(["hole>0"] if kind == "pad" else "",
+                                               types, "mm"),
+                         "offset": str(offset), "limit": "5000"},
+                        timeout=180.0), types, "mm")
+                    data = reply.get("data", reply) if isinstance(reply, dict) else {}
+                    names = data.get("fields") or []
+                    for row in data.get("rows") or []:
+                        holes.append(dict(zip(names, row)))
+                    if not data.get("more"):
+                        break
+                    offset += len(data.get("rows") or []) or 5000
+        except Exception:                                         # noqa: BLE001
+            return None
+        return holes
+
     async def _fab_gate(bridge, outjob_path, containers, fab, fab_tier, outer_oz,
                         fab_limits=None):
         """``(refusal, note)`` for containers about to write fab files: the
@@ -2618,7 +2653,7 @@ def register_project_tools(mcp):
         checked = check_board(stats if isinstance(stats, dict) else {},
                               (rules or {}).get("rules") or [] if isinstance(rules, dict) else [],
                               fab, tier=fab_tier, outer_oz=outer_oz,
-                              limits=fab_limits)
+                              limits=fab_limits, holes=await _board_holes(bridge))
         checked["board"] = board or str((rules or {}).get("board_path") or "") \
             if isinstance(rules, dict) else board
         checked["fab_outputs"] = kinds

@@ -233,3 +233,64 @@ def test_an_export_can_use_custom_limits(monkeypatch, project):
         fab_limits={"min_track": 5, "copper_layer_counts": [2]}))
     assert out["fab_check"]["ok"] and out["fab_check"]["vendor"] == "custom"
     assert any(c == "project.run_outjob" for c, _ in sent)
+
+
+# Hole gaps measured on the board, at the fab's drill tool size (#520: a
+# hole rule scoped to micro vias failed a board with none, and two holes
+# closer than the fab allows passed).
+from eda_agent.design.fab_check import closest_holes  # noqa: E402
+
+_MICRO_ONLY = [{"name": "Micro", "enabled": True, "scope_1": "IsMicroVia",
+                "descriptor": "Hole To Hole Clearance (Gap=0.1mm) (IsMicroVia),(IsMicroVia)",
+                "gap_mm": 0.1}]
+
+
+def _vias(*xs, hole=0.15):
+    return [{"x": x, "y": 0.0, "hole": hole} for x in xs]
+
+
+def test_hole_gap_is_edge_to_edge_at_the_tool_size():
+    gap, a, b = closest_holes(_vias(0.0, 0.5, 3.0), oversize_mm=0.1)
+    assert gap == pytest.approx(0.5 - 0.25)              # 0.15 + 0.1 tool each
+    assert {a[0], b[0]} == {0.0, 0.5}
+    gap, _a, _b = closest_holes(_vias(0.0, 0.5))
+    assert gap == pytest.approx(0.35)
+    # A non-plated hole is drilled at its own size.
+    npth = [{"x": 0.0, "y": 0.0, "hole": 1.0, "plated": False}, {"x": 1.0, "y": 0.0, "hole": 0.2}]
+    assert closest_holes(npth, 0.1)[0] == pytest.approx(1.0 - 0.5 - 0.15)
+
+
+def test_a_slot_reaches_along_its_rotation():
+    slot = {"x": 0.0, "y": 0.0, "hole": 0.6, "hole_type": "slot", "hole_width": 2.0,
+            "rotation": 90.0, "hole_rotation": 0.0, "plated": False}
+    near = {"x": 0.0, "y": 1.5, "hole": 0.2, "plated": False}
+    # The slot's end is at y = 0.7 + 0.3 = 1.0; the via's edge at 1.4.
+    assert closest_holes([slot, near])[0] == pytest.approx(0.4)
+
+
+def test_far_holes_and_lone_holes():
+    assert closest_holes(_vias(0.0, 5.0)) is None
+    assert closest_holes(_vias(0.0)) is None
+
+
+def test_measured_gaps_replace_a_rule_that_matches_nothing():
+    stats = {**_STATS, "min_annular_ring_mils": 8.0}
+    by_rule = _row(check_board(stats, _MICRO_ONLY, "Eurocircuits"), "min_hole_to_hole")
+    assert by_rule["ok"] is False
+    ok = _row(check_board(stats, _MICRO_ONLY, "Eurocircuits", holes=_vias(0.0, 0.8)),
+              "min_hole_to_hole")
+    assert ok["ok"] is True and "closest holes" in ok["measured"]
+    close = _row(check_board(stats, _RULES, "Eurocircuits", holes=_vias(0.0, 0.45)),
+                 "min_hole_to_hole")
+    assert close["ok"] is False                           # 0.2 mm apart at the tool size
+
+
+def test_eurocircuits_rings_are_measured_from_the_tool():
+    # 0.40 pad on a 0.15 hole: 0.125 mm finished, 0.075 mm from the tool.
+    stats = {**_STATS, "min_annular_ring_mils": 0.125 / 0.0254}
+    ring = _row(check_board(stats, _RULES, "Eurocircuits", tier="pcb_proto"), "min_annular_ring")
+    assert ring["board_mils"] == pytest.approx(0.075 / 0.0254, abs=0.01)
+    assert ring["ok"] is False
+    # A fab that publishes no tool allowance keeps the finished ring.
+    plain = _row(check_board(stats, _RULES, "JLCPCB"), "min_annular_ring")
+    assert plain["board_mils"] == pytest.approx(0.125 / 0.0254, abs=0.01)

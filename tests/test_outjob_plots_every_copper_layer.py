@@ -58,3 +58,36 @@ def test_the_stackup_reports_layer_ids():
     body = pas[pas.index("Function PCB_GetLayerStackup"):]
     body = body[:body.index("\nFunction ", 10)]
     assert '"layer_id":' in body and "LayerObj.LayerID" in body
+
+
+# A Gerber setup saved by the output editor names another class with the
+# same entries; an ODB++ setup keeps one key per layer (measured in real
+# jobs: an 8-layer board's copy plotted mid 1-4 only).
+_SAVED = _SRC.decode("utf-8").replace("TLayerToBoolean", "TPlotLayerStateArray").encode("utf-8")
+_ODB = ("[OutputGroup1]\r\nOutputType1=ODB\r\nOutputDocumentPath1=Old.PcbDoc\r\n"
+        "Configuration1_Item1=Compression_zip=True|PlotBottomLayerPlot=True|"
+        "PlotInternalPlane1Plot=True|PlotMechanical1Plot=True|PlotMidLayer1Plot=True|"
+        "PlotMidLayer4Plot=True|PlotMidLayer5Plot=False|PlotMidLayer6Plot=False|"
+        "PlotTopLayerPlot=True\r\n").encode("utf-8")
+
+
+def test_a_saved_gerber_setup_plots_the_boards_copper():
+    codes = outjob.copper_layer_codes([1, 2, 3, 4, 5, 6, 7, 32])
+    data, report = outjob.clone(_SAVED, r"C:\N\N.PrjPcb", [r"C:\N\N.PcbDoc"], r"C:\N\Out", codes)
+    text = data.decode("utf-8")
+    s = text[text.index("ClassName~TPlotLayerStateArray,") + len("ClassName~TPlotLayerStateArray,"):]
+    plotted = [int(e.split("~")[0]) for e in s.split("|", 1)[0].split(",")]
+    assert [c for c in plotted if outjob._is_copper_code(c)] == codes
+    assert report["copper_layer_sets"] == 1
+
+
+def test_an_odb_setup_plots_exactly_the_boards_copper():
+    codes = outjob.copper_layer_codes([1, 2, 3, 4, 5, 6, 7, 32])     # mid 1-6, no plane
+    data, report = outjob.clone(_ODB, r"C:\N\N.PrjPcb", [r"C:\N\N.PcbDoc"], r"C:\N\Out", codes)
+    text = data.decode("utf-8")
+    for key, want in (("TopLayer", "True"), ("MidLayer1", "True"), ("MidLayer4", "True"),
+                      ("MidLayer5", "True"), ("MidLayer6", "True"),
+                      ("InternalPlane1", "False"), ("BottomLayer", "True")):
+        assert f"Plot{key}Plot={want}" in text, key
+    assert "PlotMechanical1Plot=True" in text
+    assert report["copper_layer_sets"] == 1
