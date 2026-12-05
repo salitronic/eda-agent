@@ -1638,7 +1638,8 @@ def register_pcb_tools(mcp):
         """Assign component pads to existing board nets, batch in ONE call.
 
         Part of the scripted netlist transfer (see pcb_build_from_project).
-        Each binding sets the net of a placed part's pad, matched by name.
+        Each binding sets the net of a placed part's pads of that name (all
+        of them: a shield or tab is often several pads with one number).
         The net must already exist; a binding to a missing net fails.
 
         Keep rows for the same designator adjacent; it is faster.
@@ -1648,7 +1649,7 @@ def register_pcb_tools(mcp):
                 ``pin`` (pad name, e.g. "3" or "A1"), ``net``.
 
         Returns:
-            Dict with ``bound`` / ``failed`` counts plus
+            Dict with ``bound`` (pads) / ``failed`` (bindings) counts plus
             ``missing_components`` / ``missing_pads`` / ``missing_nets``
             name lists (each capped at 50 entries).
         """
