@@ -25,8 +25,10 @@ def _fn(unit: str, func: str) -> str:
 
 
 @pytest.mark.parametrize("unit, func, gate, member", [
-    ("Project.pas", "Proj_GetCompileFreshness", "If AltiumVersionCode(0) >= 2600 Then",
+    ("Project.pas", "Proj_GetCompileFreshness", "If AltiumVersionCode(0) >= 2611 Then",
      "DM_ExistingViolationCount"),
+    ("PCB.pas", "PcbPartParameters", "If AltiumVersionCode(0) >= 2611 Then",
+     "CreatePrimitiveParametersWithoutVariant"),
     ("Utils.pas", "ViaStructureSet", "If AltiumVersionCode(0) < 2600 Then Exit;",
      "ViaStructureType :="),
     ("Utils.pas", "ViaStructureOf", "(Code < 2500) Then Exit;", "Via.ViaStructure"),

@@ -9075,9 +9075,10 @@ Begin
     NeedsCompile := False;
     Try NeedsCompile := Project.DM_NeedsCompile; Except End;
     Violations := -1;
-    { AD 25.7 does not declare DM_ExistingViolationCount, and an undeclared }
-    { member stops the script past any Try, so the version is read first.   }
-    If AltiumVersionCode(0) >= 2600 Then
+    { AD 25.7 and AD 26.1.1.7 do not declare DM_ExistingViolationCount, and   }
+    { an undeclared member stops the script past any Try, so check the full   }
+    { major/minor version first (confirmed present from AD 26.11 on).         }
+    If AltiumVersionCode(0) >= 2611 Then
     Begin
         Try Violations := Project.DM_ExistingViolationCount; Except End;
     End;
