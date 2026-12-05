@@ -3482,8 +3482,8 @@ Var
     OffsetX, OffsetY : Integer;
     NewBBoxX1, NewBBoxY1, NewBBoxX2, NewBBoxY2 : Integer;
     SwapWH : Boolean;
-    JsonItems, OtherDes, TargetLayer : String;
-    First : Boolean;
+    JsonItems, OtherDes, OtherLayer, TargetLayer : String;
+    First, GotBBox : Boolean;
     CollisionCount : Integer;
     Overlap : Boolean;
 Begin
@@ -3574,39 +3574,39 @@ Begin
         Begin
             OtherDes := '';
             Try OtherDes := Other.Name.Text; Except End;
+            OtherLayer := '';
+            Try OtherLayer := LayerDisplayName(Other.Layer); Except End;
 
-            { Skip target itself. }
-            If OtherDes = DesStr Then
+            { Skip target itself and cross-side components outside any Try   }
+            { block: in DelphiScript, Continue inside Try..Except exits the  }
+            { Try instead of continuing the loop, letting a Nil Other after  }
+            { NextPCBObject fall through to Other.BoundingRectangle.         }
+            If (OtherDes <> DesStr) And (OtherLayer = TargetLayer) Then
             Begin
-                Other := Iterator.NextPCBObject;
-                Continue;
-            End;
+                GotBBox := False;
+                Try
+                    BBoxOther := Other.BoundingRectangle;
+                    GotBBox := True;
+                Except End;
 
-            { Cross-side components do not collide in plane. }
-            Try
-                If LayerDisplayName(Other.Layer) <> TargetLayer Then
+                If GotBBox Then
                 Begin
-                    Other := Iterator.NextPCBObject;
-                    Continue;
+                    Overlap := (NewBBoxX1 <= BBoxOther.X2) And (NewBBoxX2 >= BBoxOther.X1)
+                        And (NewBBoxY1 <= BBoxOther.Y2) And (NewBBoxY2 >= BBoxOther.Y1);
+
+                    If Overlap Then
+                    Begin
+                        If Not First Then JsonItems := JsonItems + ',';
+                        First := False;
+                        JsonItems := JsonItems +
+                            '{"designator":"' + EscapeJsonString(OtherDes) +
+                            '","bbox":{"x1":' + FloatToJsonStr(CoordToMilsF(BBoxOther.X1)) +
+                            ',"y1":' + FloatToJsonStr(CoordToMilsF(BBoxOther.Y1)) +
+                            ',"x2":' + FloatToJsonStr(CoordToMilsF(BBoxOther.X2)) +
+                            ',"y2":' + FloatToJsonStr(CoordToMilsF(BBoxOther.Y2)) + '}}';
+                        Inc(CollisionCount);
+                    End;
                 End;
-            Except End;
-
-            BBoxOther := Other.BoundingRectangle;
-
-            Overlap := (NewBBoxX1 <= BBoxOther.X2) And (NewBBoxX2 >= BBoxOther.X1)
-                And (NewBBoxY1 <= BBoxOther.Y2) And (NewBBoxY2 >= BBoxOther.Y1);
-
-            If Overlap Then
-            Begin
-                If Not First Then JsonItems := JsonItems + ',';
-                First := False;
-                JsonItems := JsonItems +
-                    '{"designator":"' + EscapeJsonString(OtherDes) +
-                    '","bbox":{"x1":' + FloatToJsonStr(CoordToMilsF(BBoxOther.X1)) +
-                    ',"y1":' + FloatToJsonStr(CoordToMilsF(BBoxOther.Y1)) +
-                    ',"x2":' + FloatToJsonStr(CoordToMilsF(BBoxOther.X2)) +
-                    ',"y2":' + FloatToJsonStr(CoordToMilsF(BBoxOther.Y2)) + '}}';
-                Inc(CollisionCount);
             End;
 
             Other := Iterator.NextPCBObject;
