@@ -10,7 +10,7 @@ import unicodedata
 from typing import Any, Optional
 from .. import __version__ as _mcp_server_version
 from ..bridge import get_bridge, AltiumNotRunningError
-from ..bridge.exceptions import AltiumCommandError
+from ..bridge.exceptions import AltiumCommandError, AltiumTimeoutError
 from ..cli import get_bundled_scripts_path
 from .datasheet_hints import DATASHEET_RULES
 from ..atomicfile import replace_with_retry
@@ -1807,8 +1807,21 @@ def register_application_tools(mcp):
         reply["value_format"] = style + ("_unit" if style == "si" and unit == "with" else "")
         return reply
 
+    def _expected_dialog(exc: Exception, wanted: str) -> str:
+        """The title of the open dialog a timeout names that contains
+        ``wanted``; '' when none does or nothing was wanted."""
+        wanted = (wanted or "").strip().lower()
+        if not wanted:
+            return ""
+        probe = (getattr(exc, "details", None) or {}).get("dialogs") or {}
+        for d in probe.get("dialogs") or []:
+            title = str((d or {}).get("title") or "")
+            if wanted in title.lower():
+                return title
+        return ""
+
     @mcp.tool()
-    async def app_run_menu(menu_path: str) -> dict[str, Any]:
+    async def app_run_menu(menu_path: str, expect_dialog: str = "") -> dict[str, Any]:
         """Dispatch a menu command by path. DISPATCH IS NOT EXECUTION:
         Altium accepts an unknown or unavailable process in silence, so
         the reply says ``dispatched`` with ``outcome_verified: false``.
@@ -1823,8 +1836,17 @@ def register_application_tools(mcp):
         path the install does not declare is refused with
         UNMAPPED_MENU_PATH and the nearest matches.
 
+        A command whose job is to open a dialog (Project|Component Links
+        opens Edit Component Links) holds the bridge while it is up: name
+        part of its title in ``expect_dialog`` and its appearing is the
+        answer, ``awaiting_dialog`` with the title, rather than a timeout.
+        Then read it with ``app_list_open_dialogs`` and answer it with the
+        dialog tools.
+
         Args:
             menu_path: Menu path using pipe separators (e.g., "File|Save All")
+            expect_dialog: Part of the title of the dialog the command
+                opens.
 
         Returns:
             Dictionary with dispatched, outcome_verified (always false),
@@ -1833,13 +1855,24 @@ def register_application_tools(mcp):
         """
         bridge = get_bridge()
         try:
-            result = await bridge.send_command_async(
-                "application.execute_menu", {"menu_path": menu_path}
-            )
-        except AltiumCommandError as exc:
-            if getattr(exc, "code", "") != "UNMAPPED_MENU_PATH":
+            try:
+                result = await bridge.send_command_async(
+                    "application.execute_menu", {"menu_path": menu_path}
+                )
+            except AltiumCommandError as exc:
+                if getattr(exc, "code", "") != "UNMAPPED_MENU_PATH":
+                    raise
+                return await _run_declared_menu(bridge, menu_path)
+        except AltiumTimeoutError as exc:
+            opened = _expected_dialog(exc, expect_dialog)
+            if not opened:
                 raise
-            return await _run_declared_menu(bridge, menu_path)
+            return {"success": True, "dispatched": True, "menu_path": menu_path,
+                    "awaiting_dialog": True, "dialog": opened,
+                    "outcome_verified": True,
+                    "next_step": ("the dialog is open and holds Altium: read it with "
+                                  "app_list_open_dialogs, then set and press what "
+                                  "the task needs")}
         # Report what the handler said, and nothing it did not say. The
         # previous ``{"success": True, **result}`` did preserve an
         # explicit ``success: false`` (the spread wins), but it INVENTED

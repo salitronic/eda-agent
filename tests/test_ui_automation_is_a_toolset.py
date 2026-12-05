@@ -257,6 +257,9 @@ class _FakeWindows:
     def wait_for_close(self, hwnd, timeout=5.0):
         return True
 
+    def is_file_dialog(self, hwnd):
+        return False
+
     def capture(self, hwnd):
         return next((d for d in self._dialogs if d.hwnd == hwnd), None)
 

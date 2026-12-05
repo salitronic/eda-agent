@@ -269,6 +269,63 @@ def set_checked(hwnd: int, want: bool, settle: float = 0.35) -> dict:
             "name": before["name"]}
 
 
+#: Window classes that hold typed text themselves.
+_EDIT_CLASSES = ("edit", "tedit", "richedit20w", "richedit50w")
+#: Classes whose typed text lives in an Edit inside them.
+_COMBO_CLASSES = ("comboboxex32", "combobox", "tcombobox")
+
+
+def _class(hwnd: int) -> str:
+    try:
+        return win32gui.GetClassName(hwnd) or ""
+    except Exception:                            # noqa: BLE001
+        return ""
+
+
+def _edit_inside(hwnd: int) -> int:
+    """The first Edit inside ``hwnd`` (a combo box's own field), or 0."""
+    found: list[int] = []
+
+    def visit(child, _):
+        if not found and _class(child).lower() in _EDIT_CLASSES:
+            found.append(child)
+        return True
+    try:
+        win32gui.EnumChildWindows(hwnd, visit, None)
+    except Exception:                            # noqa: BLE001
+        pass
+    return found[0] if found else 0
+
+
+def text_field(hwnd: int) -> int:
+    """The window that takes typed text for the control found at ``hwnd``.
+
+    A label found by its caption ("File name:") is a static: the field it
+    names is the next window after it. A combo box keeps its text in an
+    Edit inside it. Writing to the label itself changed only the caption:
+    a Windows Open dialog then read an empty file name and stayed open.
+    0 when no field is there."""
+    target = hwnd
+    if _class(target).lower() in ("static", "tlabel"):
+        target = 0
+        sibling = hwnd
+        for _ in range(4):
+            try:
+                sibling = win32gui.GetWindow(sibling, win32con.GW_HWNDNEXT)
+            except Exception:                    # noqa: BLE001
+                sibling = 0
+            if not sibling:
+                break
+            if _class(sibling).lower() not in ("static", "tlabel"):
+                target = sibling
+                break
+        if not target:
+            return 0
+    if _class(target).lower() in _COMBO_CLASSES:
+        return _edit_inside(target) or target
+    return target
+
+
 def set_text(hwnd: int, text: str, settle: float = 0.2) -> dict:
     """Put text into an edit field, and read it back.
 

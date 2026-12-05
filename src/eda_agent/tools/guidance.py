@@ -1414,6 +1414,24 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "parts or mates."),
     },
     {
+        "task": "Pair existing schematic parts with their PCB footprints by unique id",
+        "keywords": ("relink", "unique", "uid", "uniqueid"),
+        "when": (("component", "links"), ("link", "uid"), ("link", "unique"),
+                 ("relink", "pcb"), ("re-link", "pcb"), ("match", "unique", "id")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["app_run_menu", "app_list_open_dialogs", "app_set_dialog_control",
+                "app_press_dialog_button"],
+        "avoid": [("proj_sync_pcb", "an ECO places and deletes parts; Component Links "
+                                    "only links parts already on both sides")],
+        "note": ("With the board in front, app_run_menu(\"Project|Component Links\", "
+                 "expect_dialog=\"Component Links\") opens Altium's Edit Component Links "
+                 "and answers awaiting_dialog. Read it with app_list_open_dialogs, match "
+                 "the parts there and apply, or cancel it. "
+                 "sch_set_component_unique_id sets one part's unique id when it is "
+                 "known."),
+    },
+    {
         "task": "Annotate a project by your own rules (a range per sheet, locks by pattern, sub-parts packed, was-is, undo)",
         "keywords": ("annotate", "annotation", "renumber", "designators", "range",
                      "sheet", "lock", "was-is", "matrix"),

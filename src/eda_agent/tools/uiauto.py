@@ -365,7 +365,12 @@ def register_uiauto_tools(mcp):
         if checked is not None:
             result = controls.set_checked(found["hwnd"], bool(checked))
         elif text is not None:
-            result = controls.set_text(found["hwnd"], text)
+            field = controls.text_field(found["hwnd"])
+            if not field:
+                return {"ok": False, "dialog": dialog.title,
+                        "control_label": control_label, "reason": (
+                            f"{control_label!r} is a label with no field after it")}
+            result = controls.set_text(field, text)
         elif select_row is not None:
             result = controls.select_row(found["hwnd"], select_row)
         else:
@@ -599,6 +604,18 @@ def register_uiauto_tools(mcp):
                             f"{target.title!r} exposes no button handles, "
                             f"and the dialog is still open."),
                     }
+                if windows.is_file_dialog(target.hwnd) and \
+                        button_caption.replace("&", "").strip().lower() in ("open", "save"):
+                    # A Windows Open or Save dialog's split button is no
+                    # plain button handle; it sends IDOK, so that is sent.
+                    windows.send_ok(target.hwnd)
+                    shut = windows.wait_for_close(target.hwnd, timeout=5.0)
+                    return {"ok": shut, "dialog": target.title,
+                            "pressed": button_caption, "method": "idok",
+                            "dialog_closed": shut, "outcome_verified": shut,
+                            "reason": None if shut else (
+                                f"{target.title!r} is still open: check the "
+                                f"file name it holds (app_list_open_dialogs)")}
                 return {"ok": False,
                         "reason": (f"{button_caption!r} is not a button on "
                                    f"{target.title!r}"),

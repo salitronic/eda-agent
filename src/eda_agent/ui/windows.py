@@ -930,6 +930,29 @@ def wait_until(check, timeout: float, poll: float = 0.02) -> bool:
     return False
 
 
+def is_file_dialog(hwnd: int) -> bool:
+    """A Windows Open or Save dialog: a #32770 holding a shell view or the
+    file-name combo box."""
+    try:
+        if win32gui.GetClassName(hwnd) != "#32770":
+            return False
+        found: list[bool] = []
+
+        def visit(child, _):
+            if win32gui.GetClassName(child) in ("SHELLDLL_DefView", "DUIViewWndClassName"):
+                found.append(True)
+            return True
+        win32gui.EnumChildWindows(hwnd, visit, None)
+        return bool(found)
+    except Exception:                            # noqa: BLE001
+        return False
+
+
+def send_ok(hwnd: int) -> None:
+    """Send a dialog its OK command (IDOK), as its default button does."""
+    win32gui.PostMessage(hwnd, win32con.WM_COMMAND, win32con.IDOK, 0)
+
+
 def wait_for_close(hwnd: int, timeout: float, poll: float = 0.05) -> bool:
     """Wait for a window to disappear. True if it did.
 
