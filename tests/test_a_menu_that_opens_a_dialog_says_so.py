@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """A menu command whose job is a dialog answers when the dialog is up (#527).
 
 Project|Component Links opens Edit Component Links, which holds the

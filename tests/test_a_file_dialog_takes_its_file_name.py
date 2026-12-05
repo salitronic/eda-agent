@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """A field named by its label gets the text, not the label (#521).
 
 On a Windows Open dialog, "File name:" is a static label; the text went

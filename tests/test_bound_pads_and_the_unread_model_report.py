@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """A pad binding reaches every pad of the pin and the nets' own lists, and
 the 3D render does not call every part model-less when it read no models."""
 
