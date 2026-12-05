@@ -33103,27 +33103,21 @@ End;
 
 {..............................................................................}
 { PcbPartParameters - the board-side parameter list of a placed part, or Nil. }
-{ Altium 26 renamed the factory call: CreatePrimitiveParametersWithoutVariant }
-{ is not in Altium 25's script engine, and calling it there stops the        }
-{ polling loop with an error box a Try does not catch. So the version is     }
-{ read BEFORE the call, and older builds get the variant form with an empty  }
-{ variant name (the part as placed, no variant), which Altium 25 answers.    }
+{ Later Altium 26 builds (measured on AD 26.11.1.5) renamed the factory call  }
+{ to CreatePrimitiveParametersWithoutVariant. Earlier builds including        }
+{ AD 25.7 and AD 26.1.1.7 only expose CreatePrimitiveParametersOfVariant in   }
+{ ScriptingSystem.dll, and calling the renamed member stops the polling loop  }
+{ with an error box no Try catches. So AltiumVersionCode is checked first.    }
 {..............................................................................}
 Function PcbPartParameters(Comp : IPCB_Component) : IPCB_PrimitiveParameters;
 Var
     Factory : IPCB_ParametersFactory;
-    Ver : String;
-    Major : Integer;
 Begin
     Result := Nil;
     Factory := Nil;
     Try Factory := PCBServer.GetParametersFactory; Except Factory := Nil; End;
     If Factory = Nil Then Exit;
-    Ver := '';
-    Try Ver := Client.GetProductVersion; Except Ver := ''; End;
-    Major := 0;
-    If Pos('.', Ver) > 1 Then Major := StrToIntDef(Copy(Ver, 1, Pos('.', Ver) - 1), 0);
-    If Major >= 26 Then
+    If AltiumVersionCode(0) >= 2611 Then
     Begin
         Try Result := Factory.CreatePrimitiveParametersWithoutVariant(Comp); Except Result := Nil; End;
     End
