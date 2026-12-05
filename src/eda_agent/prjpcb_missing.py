@@ -156,6 +156,17 @@ async def reopen_with_placeholder(bridge, project_path: str,
         if not listed:
             drop_placeholder(document_path)
             return {"ready": False, "refusal": None}
+        # The project file is saved before the close. Whether it holds
+        # unsaved changes cannot be read from a script (an OutJob added
+        # and taken out again leaves it so), and closing it then raised
+        # Altium's Save changes? prompt. The removal saves it anyway.
+        try:
+            await bridge.send_command_async(
+                "project.save", {"project_path": project_path})
+        except Exception as exc:                          # noqa: BLE001
+            drop_placeholder(document_path)
+            return no(f"the project could not be saved before closing ({exc}); "
+                      f"it was not closed")
         try:
             closed = await bridge.send_command_async(
                 "project.close", {"project_path": project_path, "save": True}) or {}

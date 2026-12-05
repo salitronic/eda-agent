@@ -78,7 +78,10 @@ class _Altium:
             return {"documents": [{"file_path": m} for m in self.members]}
         if command == "application.get_open_documents":
             return [{"file_path": p, "unsaved": True} for p in self.unsaved]
+        if command == "project.save":
+            return {"success": True}
         if command == "project.close":
+            assert self.sent[-2] == "project.save", "the project is saved before it closes"
             self.is_open = False
             return {"closed": True}
         if command == "project.open":
@@ -140,9 +143,9 @@ def test_the_order_is_ask_close_open_remove(folder, monkeypatch):
     sent = altium.sent
     assert sent[0] == "project.remove_document"      # refused first, as ever
     rest = [c for c in sent[1:] if c in (
-        "project.file_documents", "project.close", "project.open",
+        "project.file_documents", "project.save", "project.close", "project.open",
         "project.remove_document", "project.rewrite_file")]
-    assert rest == ["project.file_documents", "project.close", "project.open",
+    assert rest == ["project.file_documents", "project.save", "project.close", "project.open",
                     "project.remove_document", "project.rewrite_file"]
 
 
