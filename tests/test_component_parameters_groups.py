@@ -38,15 +38,13 @@ def _pcb() -> dict[str, str]:
 
 def test_the_factory_call_is_chosen_by_version_before_it_is_made():
     body = _pcb()["PcbPartParameters"]
-    ver = body.index("Ver := Client.GetProductVersion")
-    major = body.index("Major := StrToIntDef(Copy(Ver, 1, Pos('.', Ver) - 1), 0)")
-    gate = body.index("If Major >= 26 Then")
+    gate = body.index("If AltiumVersionCode(0) >= 2611 Then")
     without = body.index("CreatePrimitiveParametersWithoutVariant(Comp)")
     of = body.index("CreatePrimitiveParametersOfVariant(Comp, '')")
-    # The version is read and tested before either call is reached.
-    assert ver < major < gate < without
+    # The version is tested before either call is reached.
+    assert gate < without
     assert gate < of
-    # WithoutVariant only on 26 and later; 25 and older take the variant
+    # WithoutVariant only from 26.11 on; 26.1 and older take the variant
     # form with an empty variant name.
     branch_26 = body[gate:body.index("Else", gate)]
     assert "CreatePrimitiveParametersWithoutVariant" in branch_26

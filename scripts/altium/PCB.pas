@@ -33104,10 +33104,10 @@ End;
 {..............................................................................}
 { PcbPartParameters - the board-side parameter list of a placed part, or Nil. }
 { Later Altium 26 builds (measured on AD 26.11.1.5) renamed the factory call  }
-{ to CreatePrimitiveParametersWithoutVariant. Earlier builds including        }
-{ AD 25.7 and AD 26.1.1.7 only expose CreatePrimitiveParametersOfVariant in   }
-{ ScriptingSystem.dll, and calling the renamed member stops the polling loop  }
-{ with an error box no Try catches. So AltiumVersionCode is checked first.    }
+{ to CreatePrimitiveParametersWithoutVariant. AD 25.7 and AD 26.1.1.7 do not  }
+{ declare it, only CreatePrimitiveParametersOfVariant, and calling the        }
+{ renamed member there stops the polling loop with an error box no Try        }
+{ catches. So the version is checked before the call.                        }
 {..............................................................................}
 Function PcbPartParameters(Comp : IPCB_Component) : IPCB_PrimitiveParameters;
 Var
