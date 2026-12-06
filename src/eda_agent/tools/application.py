@@ -1856,12 +1856,18 @@ def register_application_tools(mcp):
         bridge = get_bridge()
         try:
             try:
+                # unmapped_ok: a path the bridge does not map comes back as
+                # mapped false, not an error, since the installed menus are
+                # asked next; an older script still raises the error.
                 result = await bridge.send_command_async(
-                    "application.execute_menu", {"menu_path": menu_path}
+                    "application.execute_menu",
+                    {"menu_path": menu_path, "unmapped_ok": True}
                 )
             except AltiumCommandError as exc:
                 if getattr(exc, "code", "") != "UNMAPPED_MENU_PATH":
                     raise
+                return await _run_declared_menu(bridge, menu_path)
+            if isinstance(result, dict) and result.get("mapped") is False:
                 return await _run_declared_menu(bridge, menu_path)
         except AltiumTimeoutError as exc:
             opened = _expected_dialog(exc, expect_dialog)

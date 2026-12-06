@@ -569,7 +569,18 @@ Begin
           only became the better answer once app_click_menu existed:
           it drives the real menu bar, so it reaches the arbitrary
           paths this branch was invented to guess at, and says what
-          the menu actually contained when an item is missing. }
+          the menu actually contained when an item is missing.
+
+          app_run_menu looks the path up in the installed menus next,
+          so for it a miss here is a step, not a failure: asked with
+          unmapped_ok, it is answered as one and the log shows no
+          error for a command that then runs. }
+        If ExtractJsonValue(Params, 'unmapped_ok') = 'true' Then
+        Begin
+            Result := BuildSuccessResponse(RequestId,
+                '{"mapped":false,"menu_path":"' + EscapeJsonString(MenuPath) + '"}');
+            Exit;
+        End;
         Result := BuildErrorResponse(RequestId, 'UNMAPPED_MENU_PATH',
             'This path is not one the bridge maps to a process, and the '
             + 'old fallback that guessed a MenuID from it was measured '
