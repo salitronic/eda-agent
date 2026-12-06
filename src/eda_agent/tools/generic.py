@@ -487,6 +487,7 @@ _SCH_EDITOR_OPTIONS = {
     "allow_device_sheet_editing": "AllowDeviceSheetEditing",
     "watermark_device_sheets": "WatermarkDeviceSheet",
     "dot_grid": "VisibleGridStyle",
+    "grid_color": "VisibleGridColor",
     "cutter_grid_multiple": "CutterGridSizeMultiple",
     "cutter_fixed_length": "CutterFixedLength",
     "physical_view_dim_level": "PhysicalViewDimLevel",
@@ -3787,6 +3788,7 @@ def register_generic_tools(mcp):
         cutter_fixed_length: Optional[int] = None,
         physical_view_dim_level: Optional[int] = None,
         dot_grid: Optional[bool] = None,
+        grid_color: Optional[str] = None,
     ) -> dict[str, Any]:
         """Read, or set, the schematic editor's preferences.
 
@@ -3817,19 +3819,16 @@ def register_generic_tools(mcp):
             signal_ground_name: Net name of a new signal ground port.
             earth_name: Net name of a new earth port.
             expand_designators / expand_net_labels / expand_ports /
-                expand_sheet_number / expand_document_number: In a
-                multi-channel design, show these as they are on each
-                channel rather than as drawn.
+                expand_sheet_number / expand_document_number: In a multi-channel
+                design, show these as they are on each channel, not as drawn.
             watermark_read_only_sheets: Mark sheets that cannot be edited.
             always_drag: Moving a part drags its wires along.
             use_printer_fonts: Draw text with the printer's fonts.
             default_template: The template file new sheets start from.
             increment_drops_leading_zero: Repeated placement drops a
                 leading zero (R09 is followed by R10, not R010).
-            ctrl_double_click_goes_down: Ctrl + double-click on a sheet
-                symbol opens the sheet below.
-            confirm_selection_memory_clear: Ask before a selection
-                memory is cleared.
+            ctrl_double_click_goes_down: Ctrl + double-click opens a sheet symbol's sheet.
+            confirm_selection_memory_clear: Ask before a selection memory is cleared.
             allow_device_sheet_editing: Device sheets may be edited.
             watermark_device_sheets: Mark device sheets.
             cutter_grid_multiple: The wire cutter's length in snap grids.
@@ -3837,10 +3836,11 @@ def register_generic_tools(mcp):
             physical_view_dim_level: How far the physical view dims what
                 is not in focus (Altium's number).
             dot_grid: Draw the visible grid as dots, not lines.
+            grid_color: The grid's colour, "#RRGGBB".
 
         Returns:
-            ``options`` (each option by these names), ``changed``,
-            ``not_applied``, ``refused`` and ``unknown``.
+            ``options`` (by name, with ``grid_color_bgr``), ``changed``,
+            ``redrawn``, ``not_applied``, ``refused`` and ``unknown``.
         """
         values = {
             "snap_to_electrical_grid": snap_to_electrical_grid,
@@ -3882,7 +3882,12 @@ def register_generic_tools(mcp):
             "cutter_fixed_length": cutter_fixed_length,
             "physical_view_dim_level": physical_view_dim_level,
             "dot_grid": dot_grid,
+            "grid_color": None,
         }
+        if grid_color is not None and grid_color.strip():
+            values["grid_color"] = _hex_to_bgr(grid_color)
+            if values["grid_color"] is None:
+                return {"ok": False, "reason": f"grid_color {grid_color!r} is not #RRGGBB"}
         for key, value in values.items():
             if isinstance(value, int) and not isinstance(value, bool) and value < 0:
                 return {"ok": False, "reason": f"{key} is 0 or more"}
@@ -3898,6 +3903,9 @@ def register_generic_tools(mcp):
             for key in _SCH_MARGINS:
                 if isinstance(options.get(key), int):
                     options[key] = options[key] / 10000
+            if "grid_color" in options:
+                options["grid_color_bgr"] = options["grid_color"]
+                options["grid_color"] = _bgr_to_hex(options["grid_color"])
         return reply
 
     @mcp.tool()

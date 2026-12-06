@@ -14692,7 +14692,8 @@ End;
 { for every sheet. 'b' a switch, 'i' a whole number of 0 or more, 't' text,   }
 { '' not one of these. VisibleGridStyle is the visible grid's look, a switch  }
 { here: True = dots (eDotGrid), False = lines (eLineGrid), set by the enum's  }
-{ own names (Preferences > Schematic > Grids).                               }
+{ own names (Preferences > Schematic > Grids). VisibleGridColor is its       }
+{ colour, blue-green-red, at most $FFFFFF.                                    }
 Function SchOptionKind(Name : String) : String;
 Begin
     Result := '';
@@ -14712,7 +14713,8 @@ Begin
     Else If (Name = 'HotSpotGridDistance') Or (Name = 'UndoRedoStackSize') Or
        (Name = 'PinNameMargin') Or (Name = 'PinNumberMargin') Or
        (Name = 'MultiPartNamingMethod') Or (Name = 'CutterGridSizeMultiple') Or
-       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Then Result := 'i'
+       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Or
+       (Name = 'VisibleGridColor') Then Result := 'i'
     Else If (Name = 'StringIncA') Or (Name = 'StringIncB') Or
        (Name = 'DefaultPowerGndName') Or (Name = 'DefaultSignalGndName') Or
        (Name = 'DefaultEarthName') Or (Name = 'DefaultTemplateFileName') Then Result := 't';
@@ -14750,6 +14752,7 @@ Begin
     Else If Name = 'CutterGridSizeMultiple' Then Result := IntToStr(Prefs.CutterGridSizeMultiple)
     Else If Name = 'CutterFixedLength' Then Result := IntToStr(Prefs.CutterFixedLength)
     Else If Name = 'PhysicalViewDimLevel' Then Result := IntToStr(Prefs.PhysicalViewDimLevel)
+    Else If Name = 'VisibleGridColor' Then Result := IntToStr(Prefs.VisibleGridColor)
     Else If Name = 'HotSpotGridDistance' Then Result := IntToStr(Prefs.HotSpotGridDistance)
     Else If Name = 'UndoRedoStackSize' Then Result := IntToStr(Prefs.UndoRedoStackSize)
     Else If Name = 'PinNameMargin' Then Result := IntToStr(Prefs.PinNameMargin)
@@ -14784,6 +14787,7 @@ Begin
         If Not IsIntStr(Value) Then Exit;
         N := StrToInt(Value);
         If N < 0 Then Exit;
+        If (Name = 'VisibleGridColor') And (N > 16777215) Then Exit;
     End
     Else If Kind <> 't' Then Exit;
     If Name = 'SnapToHotSpot' Then Prefs.SnapToHotSpot := B
@@ -14817,6 +14821,7 @@ Begin
     Else If Name = 'CutterGridSizeMultiple' Then Prefs.CutterGridSizeMultiple := N
     Else If Name = 'CutterFixedLength' Then Prefs.CutterFixedLength := N
     Else If Name = 'PhysicalViewDimLevel' Then Prefs.PhysicalViewDimLevel := N
+    Else If Name = 'VisibleGridColor' Then Prefs.VisibleGridColor := N
     Else If Name = 'HotSpotGridDistance' Then Prefs.HotSpotGridDistance := N
     Else If Name = 'UndoRedoStackSize' Then Prefs.UndoRedoStackSize := N
     Else If Name = 'PinNameMargin' Then Prefs.PinNameMargin := N
@@ -14836,13 +14841,17 @@ End;
 { Params: names (comma-separated, to read), set ('Name=Value|Name=Value').    }
 { Every option set is read back: one that reads otherwise is in not_applied, }
 { a value of the wrong kind in refused, a name not offered in unknown.       }
+{ After a write the schematic document in front is redrawn (redrawn): an     }
+{ open sheet does not repaint itself when a preference that changes its look }
+{ is written (measured, the grid colour and style, AD 26.12).                 }
 {..............................................................................}
 Function Gen_SchEditorOptions(Params : String; RequestId : String) : String;
 Var
     Prefs : ISch_Preferences;
+    SchDoc : ISch_Document;
     Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got, Wanted : String;
     CommaPos, PipePos, EqPos : Integer;
-    Changed : Boolean;
+    Changed, Redrawn : Boolean;
 Begin
     Names := ExtractJsonValue(Params, 'names');
     SetStr := ExtractJsonValue(Params, 'set');
@@ -14892,6 +14901,20 @@ Begin
             Names := Names + Name;
         End;
     End;
+    Redrawn := False;
+    If Changed Then
+    Begin
+        SchDoc := Nil;
+        Try SchDoc := SchServer.GetCurrentSchDocument; Except SchDoc := Nil; End;
+        If SchDoc <> Nil Then
+        Begin
+            Try
+                SchDoc.GraphicallyInvalidate;
+                Redrawn := True;
+            Except
+            End;
+        End;
+    End;
     While Names <> '' Do
     Begin
         CommaPos := Pos(',', Names);
@@ -14914,6 +14937,7 @@ Begin
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonRaw('options', '{' + Items + '}') + ','
         + JsonBool('changed', Changed) + ','
+        + JsonBool('redrawn', Redrawn) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']') + ','
         + JsonRaw('refused', '[' + Refused + ']') + ','
         + JsonRaw('unknown', '[' + Unknown + ']')));
