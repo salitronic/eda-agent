@@ -51,7 +51,8 @@ def _place(monkeypatch, text, reply=None):
 def test_a_tilde_is_said_in_the_reply(monkeypatch):
     out, bridge = _place(monkeypatch, "within ~10 mm")
     assert out["placed"] is True
-    assert "'~'" in out["tilde"] and "loaded from its file" in out["tilde"]
+    assert "'~'" in out["tilde"] and "loaded" in out["tilde"]
+    assert "AD 23.3.1" in out["tilde"] and "AD 26.12 keeps it" in out["tilde"]
     assert bridge.text == "within ~10 mm"       # sent as written, not changed
 
 

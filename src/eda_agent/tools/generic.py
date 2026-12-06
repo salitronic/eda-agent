@@ -4810,9 +4810,9 @@ def register_generic_tools(mcp):
         text. A newline becomes Altium's own line break; a text with no
         newline may type ``\\n`` for one instead. The style is set before
         the frame is placed, so a table of filled cells needs no search
-        and restyle afterwards. Altium does not keep a ``~`` in a text
-        frame: it goes when the sheet is next loaded from its file
-        (``tilde``), so write the word.
+        and restyle afterwards. AD 23.3.1 drops a ``~`` from a text frame
+        when the sheet is next loaded from its file (AD 26.12 keeps it):
+        the reply says so (``tilde``).
 
         Args:
             x1, y1, x2, y2: The two rectangle corners in mils.
@@ -4868,11 +4868,11 @@ def register_generic_tools(mcp):
                     style[key] = _bgr_to_hex(style[key])
         if isinstance(reply, dict) and "~" in text:
             reply["tilde"] = (
-                "the text holds '~'. It shows and reads back now, but Altium "
-                "saves it as '~~' and drops it when the sheet is loaded from "
-                "its file again (seen on AD 23.3.1): 'within ~10 mm' came "
-                "back as 'within 10 mm'. Write the word instead ('about', "
-                "'approx.') and place the frame again")
+                "the text holds '~'. It shows and reads back now. AD 23.3.1 "
+                "saved it as '~~' and dropped it when the sheet was loaded "
+                "from its file again: 'within ~10 mm' came back as 'within "
+                "10 mm'. AD 26.12 keeps it. On an older Altium, write the "
+                "word instead ('about', 'approx.')")
         return reply
 
     @mcp.tool()
