@@ -2196,7 +2196,7 @@ Var
     BoardIter : IPCB_BoardIterator;
     PcbComp : IPCB_Component;
     I, J, DocCount : Integer;
-    UsePhysical, Found : Boolean;
+    UsePhysical, Found, Hit : Boolean;
     FilterWas : Boolean;
 Begin
     Designator := ExtractJsonValue(Params, 'designator');
@@ -2373,14 +2373,17 @@ Begin
                     SchObj := SchIter.FirstSchObject;
                     While SchObj <> Nil Do
                     Begin
+                        Hit := False;
                         Try
                             SchComp := SchObj;
-                            If SchComp.Designator.Text = Designator Then
-                            Begin
-                                Try SchComp.Selection := True; Except NoteWriteFailed('select the part on the sheet'); End;
-                                Break;
-                            End;
+                            Hit := SchComp.Designator.Text = Designator;
                         Except { not a component: skipped } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Hit Then
+                        Begin
+                            Try SchComp.Selection := True; Except NoteWriteFailed('select the part on the sheet'); End;
+                            Break;
+                        End;
                         SchObj := SchIter.NextSchObject;
                     End;
                 Finally

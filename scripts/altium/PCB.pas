@@ -16679,7 +16679,7 @@ Function PCB_DistributeComponents(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
     DesStr, AxisStr, StartStr, EndStr, Remaining, DesName : String;
-    AxisX : Boolean;
+    AxisX, Hit : Boolean;
     CommaPos, Count, I : Integer;
     StartVal, EndVal, Step : Double;
     NewPos : Double;
@@ -16740,13 +16740,16 @@ Begin
         Comp := Iterator.FirstPCBObject;
         While Comp <> Nil Do
         Begin
+            Hit := False;
             Try
-                If Comp.Name.Text = DesName Then
-                Begin
-                    CompList.Add(Comp);
-                    Break;
-                End;
+                Hit := Comp.Name.Text = DesName;
             Except End;
+            { A Break inside the Try would not leave the loop. }
+            If Hit Then
+            Begin
+                CompList.Add(Comp);
+                Break;
+            End;
             Comp := Iterator.NextPCBObject;
         End;
     End;
@@ -18911,11 +18914,11 @@ Begin
             Try
                 If (NetClassObj.MemberKind = eClassMemberKind_Net)
                    And (NetClassObj.Name = NetClassName) Then
-                Begin
                     ClassFound := True;
-                    Break;
-                End;
             Except End;
+            { A Break inside the Try would not leave the loop, and the  }
+            { loop would run on and leave NetClassObj Nil.               }
+            If ClassFound Then Break;
             NetClassObj := Iter.NextPCBObject;
         End;
     Finally
@@ -19977,6 +19980,7 @@ Var
     OtherEndpoint : Integer;
     SaveNeeded : Boolean;
     ApplyOk : Boolean;
+    NetMatches : Boolean;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -20034,15 +20038,18 @@ Begin
             Begin
                 { Optional net filter. Net handling is wrapped because    }
                 { Track.Net may be Nil on free tracks.                      }
+                { No Continue inside a Try in this loop: DelphiScript does  }
+                { not leave the loop from there. The skips below are Breaks  }
+                { out of one-pass Repeat blocks, or tests outside the Try.  }
                 If NetFilter <> '' Then
                 Begin
+                    NetMatches := False;
                     Try
-                        If (Track.Net = Nil) Or (Track.Net.Name <> NetFilter) Then
-                        Begin
-                            Track := Iter.NextPCBObject;
-                            Continue;
-                        End;
-                    Except
+                        If Track.Net <> Nil Then
+                            NetMatches := Track.Net.Name = NetFilter;
+                    Except End;
+                    If Not NetMatches Then
+                    Begin
                         Track := Iter.NextPCBObject;
                         Continue;
                     End;
@@ -20059,6 +20066,7 @@ Begin
                 For Endpoint := 1 To 2 Do
                 Begin
                     Try
+                    Repeat  { one pass; Break skips this endpoint }
                         { REALS: an Integer difference kept in a Double  }
                         { variable stays an Integer in DelphiScript, and }
                         { its square overflowed on any track longer than }
@@ -20074,11 +20082,11 @@ Begin
                             V1X := (Track.X1 - PX) * 1.0; V1Y := (Track.Y1 - PY) * 1.0;
                         End;
                         L1 := Sqrt(V1X * V1X + V1Y * V1Y);
-                        If L1 < 1 Then Continue;
+                        If L1 < 1 Then Break;
 
                         SpatIter := Nil;
                         Try SpatIter := Board.SpatialIterator_Create; Except End;
-                        If SpatIter = Nil Then Continue;
+                        If SpatIter = Nil Then Break;
 
                         Try
                             SpatIter.AddFilter_ObjectSet(MkSet(eTrackObject));
@@ -20091,6 +20099,7 @@ Begin
                                   And (Filleted + Skipped < MaxItems) Do
                             Begin
                                 Try
+                                Repeat  { one pass; Break skips this neighbour }
                                     Other := Obj;
                                     OtherAddr := '';
                                     Try OtherAddr := Other.I_ObjectAddress; Except End;
@@ -20099,25 +20108,16 @@ Begin
                                     { I_ObjectAddress so each corner is only }
                                     { visited once.                            }
                                     If (OtherAddr = '') Or (OtherAddr = TrackAddr)
-                                       Or (OtherAddr <= TrackAddr) Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                       Or (OtherAddr <= TrackAddr) Then Break;
 
                                     { Same-net check. Tracks with no net are }
                                     { skipped because we can't safely match. }
+                                    NetMatches := False;
                                     Try
-                                        If (Track.Net = Nil) Or (Other.Net = Nil)
-                                           Or (Track.Net.Name <> Other.Net.Name) Then
-                                        Begin
-                                            Obj := SpatIter.NextPCBObject;
-                                            Continue;
-                                        End;
-                                    Except
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                        If (Track.Net <> Nil) And (Other.Net <> Nil) Then
+                                            NetMatches := Track.Net.Name = Other.Net.Name;
+                                    Except End;
+                                    If Not NetMatches Then Break;
 
                                     { Identify which of Other's endpoints sits }
                                     { on (PX, PY) and build a vector away from }
@@ -20138,18 +20138,10 @@ Begin
                                         V2Y := (Other.Y1 - PY) * 1.0;
                                         OX := Other.X1; OY := Other.Y1;
                                     End
-                                    Else
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    Else Break;
 
                                     L2 := Sqrt(V2X * V2X + V2Y * V2Y);
-                                    If L2 < 1 Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If L2 < 1 Then Break;
 
                                     { Interior angle from dot product. The   }
                                     { vectors point AWAY from the shared    }
@@ -20164,19 +20156,11 @@ Begin
 
                                     { Skip nearly-collinear joins (almost 180 }
                                     { degrees) -- no corner to fillet.        }
-                                    If ThetaDeg > 179.0 Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If ThetaDeg > 179.0 Then Break;
 
                                     { Only act on corners sharper than the   }
                                     { user-specified threshold.               }
-                                    If ThetaDeg >= MinAngleDeg Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If ThetaDeg >= MinAngleDeg Then Break;
 
                                     { Unit vectors along each track, away    }
                                     { from the shared endpoint.               }
@@ -20196,8 +20180,7 @@ Begin
                                     If (TangentDist >= L1) Or (TangentDist >= L2) Then
                                     Begin
                                         Inc(Skipped);
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
+                                        Break;
                                     End;
 
                                     { Tangent points along each track.        }
@@ -20215,8 +20198,7 @@ Begin
                                     If BLen < 0.0001 Then
                                     Begin
                                         Inc(Skipped);
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
+                                        Break;
                                     End;
                                     BX := BX / BLen;
                                     BY := BY / BLen;
@@ -20348,12 +20330,14 @@ Begin
                                         JsonFloat('radius_mils', RadiusMils) + ',' +
                                         JsonBool('applied', ApplyOk And (Not DryRun));
                                     ItemsJson := ItemsJson + JsonObj(EntryJson);
+                                Until True;
                                 Except End;
                                 Obj := SpatIter.NextPCBObject;
                             End;
                         Finally
                             Try Board.SpatialIterator_Destroy(SpatIter); Except End;
                         End;
+                    Until True;
                     Except End;
                     If Filleted + Skipped >= MaxItems Then Break;
                 End;

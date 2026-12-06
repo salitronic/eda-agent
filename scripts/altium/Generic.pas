@@ -5350,8 +5350,9 @@ Begin
                             Sym.RemoveSchObject(FoundObj);
                             Removed := True;
                             SchRegisterObject(Sym, FoundObj);
-                            Break;
                         Except { not this symbol's entry; try the next } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Removed Then Break;
                         Sym := SymIter.NextSchObject;
                     End;
                 Finally
@@ -15710,9 +15711,8 @@ Begin
             Begin
                 Target := Comp;
                 Found := True;
-                Break;
-            End;
-            If Comp.Designator.Text = Designator Then
+            End
+            Else If Comp.Designator.Text = Designator Then
             Begin
                 SchBeginEdit(SchDoc, '');
                 Comp.LibReference := NewLibRef;
@@ -15726,11 +15726,12 @@ Begin
                     Comp.SourceLibraryName := NewLibrary;
                 SchEndEdit(SchDoc, 'Edit');
                 Found := True;
-                Break;
             End;
         Except
             { An object that is not a component has no Designator: skip it. }
         End;
+        { A Break inside the Try would not leave the loop. }
+        If Found Then Break;
         Obj := Iterator.NextSchObject;
     End;
     SchDoc.SchIterator_Destroy(Iterator);
@@ -19975,6 +19976,7 @@ Var
     DmComp : IComponent;
     DmLogical, DmPhysical : String;
     DI, DJ, MapIdx : Integer;
+    DocMatches : Boolean;
 Begin
     SchDoc := SchServer.GetCurrentSchDocument;
     If SchDoc = Nil Then
@@ -20003,26 +20005,32 @@ Begin
             Try
                 For DI := 0 To Project.DM_LogicalDocumentCount - 1 Do
                 Begin
+                    { No Continue inside these Trys: DelphiScript does not   }
+                    { leave the loop from inside a Try.                      }
                     Try
                         DmDoc := Project.DM_LogicalDocuments(DI);
-                        If DmDoc = Nil Then Continue;
                         { Match by file name -- the DM doc and the open sch doc both }
                         { resolve to the same .SchDoc file. Only walk components of  }
                         { the doc that matches the active SchDoc so we don't pull in }
                         { other sheets' designators (multi-channel sheets share a   }
                         { logical doc but have distinct physical designators per     }
                         { channel; we want THIS sheet's mapping).                    }
-                        If (DmDoc.DM_FullPath <> SchDocName)
-                           And (DmDoc.DM_FileName <> SchDocName) Then Continue;
+                        DocMatches := False;
+                        If DmDoc <> Nil Then
+                            DocMatches := (DmDoc.DM_FullPath = SchDocName)
+                                Or (DmDoc.DM_FileName = SchDocName);
+                        If DocMatches Then
                         For DJ := 0 To DmDoc.DM_ComponentCount - 1 Do
                         Begin
                             Try
                                 DmComp := DmDoc.DM_Components(DJ);
-                                If DmComp = Nil Then Continue;
                                 DmLogical := '';
                                 DmPhysical := '';
-                                Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
-                                Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                If DmComp <> Nil Then
+                                Begin
+                                    Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
+                                    Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                End;
                                 If (DmLogical <> '') And (DmPhysical <> '')
                                    And (DmLogical <> DmPhysical) Then
                                     PhysMap.Add(DmLogical + '|' + DmPhysical);

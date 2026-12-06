@@ -11658,12 +11658,11 @@ Begin
     Begin
         Try
             If IntegratedLibraryManager.AvailableLibraryPath(I) = LibPath Then
-            Begin
                 Result := IntegratedLibraryManager.AvailableLibraryType(I);
-                Break;
-            End;
         Except
         End;
+        { A Break inside the Try would not leave the loop. }
+        If Result <> -1 Then Break;
     End;
 End;
 

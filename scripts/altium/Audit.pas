@@ -76,11 +76,10 @@ Begin
                 If (Length(PName) >= PLen)
                    And (Copy(PName, 1, PLen) = NamePrefix)
                    And (Not Param.IsHidden) Then
-                Begin
                     Result := True;
-                    Break;
-                End;
             Except End;
+            { A Break inside the Try would not leave the loop. }
+            If Result Then Break;
             Obj := Iter.NextSchObject;
         End;
     Finally
@@ -115,11 +114,10 @@ Begin
                 Try PText := Param.Text; Except End;
                 If (ParamLooksLikeUnit(PText, UnitSuffix))
                    And (Not Param.IsHidden) Then
-                Begin
                     Result := True;
-                    Break;
-                End;
             Except End;
+            { A Break inside the Try would not leave the loop. }
+            If Result Then Break;
             Obj := Iter.NextSchObject;
         End;
     Finally
@@ -768,23 +766,18 @@ Begin
         While Prim1 <> Nil Do
         Begin
             Try
+            { One pass: Break skips the rest of this object. A Continue   }
+            { inside a Try does not leave the loop in DelphiScript.       }
+            Repeat
                 { Skip teardrops (intentionally not endpoint-aligned), pads  }
                 { inside components (already shouldered onto the pad shape), }
                 { primitives without a net (decorative silkscreen on a sig   }
                 { layer), and full-circle arcs (no endpoint to anchor on).   }
-                If Prim1.TearDrop Or Prim1.InComponent Or (Not Prim1.InNet) Then
-                Begin
-                    Prim1 := BIter.NextPCBObject;
-                    Continue;
-                End;
+                If Prim1.TearDrop Or Prim1.InComponent Or (Not Prim1.InNet) Then Break;
                 If Prim1.ObjectId = eArcObject Then
                 Begin
                     ArcObj := Prim1;
-                    If (ArcObj.StartAngle = 0) And (ArcObj.EndAngle = 360) Then
-                    Begin
-                        Prim1 := BIter.NextPCBObject;
-                        Continue;
-                    End;
+                    If (ArcObj.StartAngle = 0) And (ArcObj.EndAngle = 360) Then Break;
                 End;
 
                 Inc(Checked);
@@ -879,6 +872,7 @@ Begin
                         ItemsJson := ItemsJson + JsonObj(EntryJson);
                     End;
                 End;
+            Until True;
             Except End;
             Prim1 := BIter.NextPCBObject;
         End;
@@ -3772,7 +3766,10 @@ Begin
                         V1X := (Track.X1 - PX) / 10000.0; V1Y := (Track.Y1 - PY) / 10000.0;
                     End;
                     L1 := Sqrt(V1X * V1X + V1Y * V1Y);
-                    If L1 < 0.01 Then Continue;
+                    { One pass: Break skips this endpoint. A Continue     }
+                    { inside a Try does not leave the loop in DelphiScript. }
+                    Repeat
+                    If L1 < 0.01 Then Break;
 
                     SpatIter := Board.SpatialIterator_Create;
                     Try
@@ -3781,9 +3778,10 @@ Begin
                         SpatIter.AddFilter_Area(
                             PX - Tol, PY - Tol, PX + Tol, PY + Tol);
                         Obj := SpatIter.FirstPCBObject;
-                        While Obj <> Nil Do
+                        While (Obj <> Nil) And (Bad < 100) Do
                         Begin
                             Try
+                            Repeat  { one pass; Break skips this neighbour }
                                 Other := Obj;
                                 { Each join is seen from both of its tracks: }
                                 { reported from the lower address only. The   }
@@ -3808,17 +3806,9 @@ Begin
                                         V2X := (Other.X1 - PX) / 10000.0;
                                         V2Y := (Other.Y1 - PY) / 10000.0;
                                     End
-                                    Else
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    Else Break;
                                     L2 := Sqrt(V2X * V2X + V2Y * V2Y);
-                                    If L2 < 0.01 Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If L2 < 0.01 Then Break;
                                     Dot := V1X * V2X + V1Y * V2Y;
                                     { Positive dot product -> vectors within 90 deg    }
                                     { of each other -> interior angle < 90 deg.        }
@@ -3841,15 +3831,16 @@ Begin
                                             JsonFloat('y_mils', CoordToMilsF(PY)) + ',' +
                                             JsonFloat('angle_deg', ThetaDeg);
                                         ItemsJson := ItemsJson + JsonObj(EntryJson);
-                                        If Bad >= 100 Then Break;
                                     End;
                                 End;
+                            Until True;
                             Except End;
                             Obj := SpatIter.NextPCBObject;
                         End;
                     Finally
                         Board.SpatialIterator_Destroy(SpatIter);
                     End;
+                    Until True;
                 Except End;
                 If Bad >= 100 Then Break;
             End;
@@ -4085,21 +4076,16 @@ Begin
         While Obj <> Nil Do
         Begin
             Try
+            { One pass: Break skips the rest of this pad. A Continue      }
+            { inside a Try does not leave the loop in DelphiScript.       }
+            Repeat
                 Pad := Obj;
                 Inc(Checked);
                 { Skip pads without a net -- there is nothing to verify.    }
-                If Not Pad.InNet Then
-                Begin
-                    Obj := BIter.NextPCBObject;
-                    Continue;
-                End;
+                If Not Pad.InNet Then Break;
                 PadNetName := '';
                 Try PadNetName := Pad.Net.Name; Except End;
-                If PadNetName = '' Then
-                Begin
-                    Obj := BIter.NextPCBObject;
-                    Continue;
-                End;
+                If PadNetName = '' Then Break;
 
                 Try PadX := Pad.x; Except PadX := 0; End;
                 Try PadY := Pad.y; Except PadY := 0; End;
@@ -4248,6 +4234,7 @@ Begin
                         ItemsJson := ItemsJson + JsonObj(EntryJson);
                     End;
                 End;
+            Until True;
             Except End;
             Obj := BIter.NextPCBObject;
         End;
