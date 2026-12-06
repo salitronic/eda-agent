@@ -2178,6 +2178,7 @@ def register_pcb_tools(mcp):
         coarse_color: Optional[str] = None,
         fine_style: Optional[str] = None,
         coarse_style: Optional[str] = None,
+        display_unit: Optional[str] = None,
     ) -> dict[str, Any]:
         """Read, or set, the active board's grids, in mils, and their look.
 
@@ -2204,6 +2205,8 @@ def register_pcb_tools(mcp):
                 and the coarse visible grid.
             fine_style / coarse_style: "lines", "dots" or "none" (not
                 drawn). dot_grid sets the fine style too: give one.
+            display_unit: "mm" or "mil", the grid's own unit (the grid
+                editor's Units), which snap_unit does not set.
 
         Returns:
             ``snap_x``, ``snap_y``, ``component_x``, ``component_y``,
@@ -2211,7 +2214,8 @@ def register_pcb_tools(mcp):
             ``visible_factor``, ``visible_big_factor``, ``snap_unit``,
             ``visible_unit``, ``visible_big_unit``, ``dot_grid``,
             ``fine_color``, ``coarse_color``, ``fine_style``,
-            ``coarse_style``, ``document`` and ``not_applied``.
+            ``coarse_style``, ``display_unit`` (with Altium's number,
+            ``display_unit_raw``), ``document`` and ``not_applied``.
         """
         params: dict[str, Any] = {}
         for key, value in (("snap_x", snap_x), ("snap_y", snap_y),
@@ -2229,7 +2233,8 @@ def register_pcb_tools(mcp):
                 return {"ok": False, "reason": "visible_big_factor is more than 0"}
             params["visible_big_factor"] = repr(float(visible_big_factor))
         for key, value in (("snap_unit", snap_unit), ("visible_unit", visible_unit),
-                           ("visible_big_unit", visible_big_unit)):
+                           ("visible_big_unit", visible_big_unit),
+                           ("display_unit", display_unit)):
             if value is None:
                 continue
             if value.strip().lower() not in ("mm", "mil"):

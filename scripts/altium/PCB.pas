@@ -25640,6 +25640,39 @@ Begin
         + JsonBool('dot_grid', Board.DrawDotGrid);
 End;
 
+{ BOARD DISPLAY UNIT, the unit the status bar and the dialogs show (Ctrl+Q }
+{ in the editor). Board.DisplayUnit reads THE OTHER WAY ROUND from the    }
+{ TUnit constant names (eImperial = 0, eMetric = 1): 0 is metric on       }
+{ screen and 1 imperial. Measured on AD 26.12 against the status bar, on  }
+{ a board and on a PCB library: written 1, the status bar read mil; 0, mm }
+{ (and older scripts say the same). So the raw numbers are used here, not }
+{ the names. A unit that is neither reads as an empty name. The default  }
+{ grid's own unit (IPCB_PlacementGrid DisplayUnit, the grid editor's     }
+{ Units) numbers the same way: in saved files a metric step sits under 0 }
+{ (68 of 76 grids read). Defined before the grid code that uses them.    }
+Function DisplayUnitName(U : Integer) : String;
+Begin
+    If U = 1 Then Result := 'mil'
+    Else If U = 0 Then Result := 'mm'
+    Else Result := '';
+End;
+
+{ The raw unit to write for mil (1), mm (0) or toggle (the other one of   }
+{ Current); -1 for any other word.                                        }
+Function DisplayUnitWanted(Value : String; Current : Integer) : Integer;
+Var
+    W : String;
+Begin
+    W := LowerCase(Trim(Value));
+    Result := -1;
+    If W = 'mil' Then Result := 1
+    Else If W = 'mm' Then Result := 0
+    Else If W = 'toggle' Then
+    Begin
+        If Current = 1 Then Result := 0 Else Result := 1;
+    End;
+End;
+
 { A grid style as Altium's TDrawGridMode: lines 0 (dgLines), dots 1         }
 { (dgDots), none 2 (dgDoNotDraw), the engine's own values (read from it on  }
 { AD 26.12); -1 for any other word.                                          }
@@ -25691,10 +25724,11 @@ Begin
 End;
 
 { The default grid's look as JSON members (no braces): fine and coarse      }
-{ colour as #RRGGBB and style as lines / dots / none ('' when unread).      }
+{ colour as #RRGGBB and style as lines / dots / none ('' when unread), and  }
+{ its own unit as mil / mm with Altium's number (-1 when unread).           }
 Function GridLookJson(G : IPCB_PlacementGrid) : String;
 Var
-    FineColor, CoarseColor, FineStyle, CoarseStyle : Integer;
+    FineColor, CoarseColor, FineStyle, CoarseStyle, GridUnit : Integer;
     FineHex, CoarseHex : String;
 Begin
     FineColor := -1;
@@ -25705,6 +25739,8 @@ Begin
     Try CoarseColor := G.GetProperty_ColorLarge; Except End;
     Try FineStyle := G.GetProperty_DrawMode; Except End;
     Try CoarseStyle := G.GetProperty_DrawModeLarge; Except End;
+    GridUnit := -1;
+    Try GridUnit := G.GetProperty_DisplayUnit; Except End;
     FineHex := '';
     CoarseHex := '';
     If FineColor >= 0 Then FineHex := ColorToHexRgb(FineColor);
@@ -25712,7 +25748,9 @@ Begin
     Result := JsonStr('fine_color', FineHex) + ','
         + JsonStr('coarse_color', CoarseHex) + ','
         + JsonStr('fine_style', GridStyleWord(FineStyle)) + ','
-        + JsonStr('coarse_style', GridStyleWord(CoarseStyle));
+        + JsonStr('coarse_style', GridStyleWord(CoarseStyle)) + ','
+        + JsonStr('display_unit', DisplayUnitName(GridUnit)) + ','
+        + JsonInt('display_unit_raw', GridUnit);
 End;
 
 {..............................................................................}
@@ -25729,7 +25767,10 @@ End;
 { coarse visible grid as a multiple of the snap grid, more than 0),         }
 { snap_unit, visible_unit and visible_big_unit ('mm' or 'mil'), fine_color }
 { and coarse_color ('#RRGGBB'), fine_style and coarse_style ('lines',      }
-{ 'dots' or 'none'; dot_grid sets the fine style too, so not both).        }
+{ 'dots' or 'none'; dot_grid sets the fine style too, so not both),        }
+{ display_unit ('mm' or 'mil'): the default grid's own unit, the grid     }
+{ editor's Units, which snap_unit does not reach (Board.SnapGridUnit left  }
+{ the saved grid's unit as it was, measured on AD 26.12).                  }
 { Colour and style are the default grid's, the grid manager's "Global Board }
 { Snap Grid", whose step is the snap grid. A style or multiplier written to }
 { it is kept but not drawn until the grid manager's BeginUpdate / EndUpdate }
@@ -25743,8 +25784,8 @@ Var
     Board : IPCB_Board;
     Mgr : IPCB_GridManager;
     G : IPCB_PlacementGrid;
-    Keys, Key, ValStr, NotApplied, DotStr, Problem, Look : String;
-    CommaPos, UnitWanted, UnitGot, N : Integer;
+    Keys, Key, ValStr, NotApplied, DotStr, Problem, Look, GridUnitStr : String;
+    CommaPos, UnitWanted, UnitGot, N, GridUnit : Integer;
     FineColor, CoarseColor, FineStyle, CoarseStyle : Integer;
     V, Got : Double;
     Changed : Boolean;
@@ -25830,6 +25871,17 @@ Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'fine_style and coarse_style are lines, dots or none');
         Exit;
     End;
+    GridUnitStr := LowerCase(Trim(ExtractJsonValue(Params, 'display_unit')));
+    GridUnit := -2;
+    If GridUnitStr <> '' Then
+    Begin
+        If (GridUnitStr <> 'mm') And (GridUnitStr <> 'mil') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'display_unit is mm or mil');
+            Exit;
+        End;
+        GridUnit := DisplayUnitWanted(GridUnitStr, 1);
+    End;
     DotStr := LowerCase(ExtractJsonValue(Params, 'dot_grid'));
     If (DotStr <> '') And (FineStyle <> -2) Then
     Begin
@@ -25842,6 +25894,11 @@ Begin
     If (G = Nil) And ((FineColor <> -2) Or (CoarseColor <> -2) Or (FineStyle <> -2) Or (CoarseStyle <> -2)) Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NOT_SUPPORTED', 'The board gives scripts no default grid, so its colours and styles cannot be set');
+        Exit;
+    End;
+    If (G = Nil) And (GridUnit >= 0) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_SUPPORTED', 'The board gives scripts no default grid, so its display unit cannot be set');
         Exit;
     End;
 
@@ -25904,6 +25961,7 @@ Begin
         If CoarseColor >= 0 Then Begin G.SetProperty_ColorLarge(CoarseColor); Changed := True; End;
         If FineStyle >= 0 Then Begin G.SetProperty_DrawMode(FineStyle); Changed := True; End;
         If CoarseStyle >= 0 Then Begin G.SetProperty_DrawModeLarge(CoarseStyle); Changed := True; End;
+        If GridUnit >= 0 Then Begin G.SetProperty_DisplayUnit(GridUnit); Changed := True; End;
     Except
         Problem := 'a grid write raised an error';
     End;
@@ -26005,6 +26063,16 @@ Begin
         Begin
             If NotApplied <> '' Then NotApplied := NotApplied + ',';
             NotApplied := NotApplied + '"coarse_style"';
+        End;
+    End;
+    If GridUnit >= 0 Then
+    Begin
+        N := -1;
+        Try N := G.GetProperty_DisplayUnit; Except End;
+        If N <> GridUnit Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"display_unit"';
         End;
     End;
     If Changed Then
@@ -26526,36 +26594,6 @@ Begin
         + JsonRaw('not_applied', '[' + NotApplied + ']') + ','
         + JsonRaw('refused', '[' + Refused + ']') + ','
         + JsonRaw('unknown', '[' + Unknown + ']')));
-End;
-
-{ BOARD DISPLAY UNIT, the unit the status bar and the dialogs show (Ctrl+Q }
-{ in the editor). Board.DisplayUnit reads THE OTHER WAY ROUND from the    }
-{ TUnit constant names (eImperial = 0, eMetric = 1): 0 is metric on       }
-{ screen and 1 imperial. Measured on AD 26.12 against the status bar, on  }
-{ a board and on a PCB library: written 1, the status bar read mil; 0, mm }
-{ (and older scripts say the same). So the raw numbers are used here, not }
-{ the names. A unit that is neither reads as an empty name.              }
-Function DisplayUnitName(U : Integer) : String;
-Begin
-    If U = 1 Then Result := 'mil'
-    Else If U = 0 Then Result := 'mm'
-    Else Result := '';
-End;
-
-{ The raw unit to write for mil (1), mm (0) or toggle (the other one of   }
-{ Current); -1 for any other word.                                        }
-Function DisplayUnitWanted(Value : String; Current : Integer) : Integer;
-Var
-    W : String;
-Begin
-    W := LowerCase(Trim(Value));
-    Result := -1;
-    If W = 'mil' Then Result := 1
-    Else If W = 'mm' Then Result := 0
-    Else If W = 'toggle' Then
-    Begin
-        If Current = 1 Then Result := 0 Else Result := 1;
-    End;
 End;
 
 {..............................................................................}

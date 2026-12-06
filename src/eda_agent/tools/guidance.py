@@ -1973,7 +1973,9 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": ("Mils. Every value is read back; the grid for moving parts "
                  "follows the snap grid. fine_color / coarse_color and "
                  "fine_style / coarse_style (lines, dots, none) set how the "
-                 "visible grid is drawn; a .PcbLib in front is acted on."),
+                 "visible grid is drawn; display_unit (mm / mil) is the "
+                 "grid's own unit, which snap_unit does not set; a .PcbLib "
+                 "in front is acted on."),
     },
     {
         "task": "Export one placed part's 3D model to STEP",
