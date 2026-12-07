@@ -33,6 +33,7 @@ Begin
         + ',' + RowsKindJson('pcblib', 'arc', 'footprint', LibScope, RowsPcbLibArcSpec(0))
         + ',' + RowsKindJson('pcblib', 'text', 'footprint', LibScope, RowsPcbLibTextSpec(0))
         + ',' + RowsKindJson('pcblib', 'region', 'footprint', LibScope, RowsPcbLibRegionSpec(0))
+        + ',' + RowsKindJson('pcblib', 'fill', 'footprint', LibScope, RowsPcbLibFillSpec(0))
         + ',' + RowsKindJson('pcblib', 'via', 'footprint', LibScope, RowsPcbLibViaSpec(0))
         + ',' + RowsKindJson('pcblib', 'pad', 'footprint', LibScope, RowsPcbLibPadSpec(0))
         + ',' + RowsKindJson('pcb', 'track', '', CopperScope, RowsPcbTrackSpec(0))
@@ -75,7 +76,7 @@ Function RowsBadKind(RequestId : String; Doc : String; Kind : String) : String;
 Begin
     Result := BuildErrorResponse(RequestId, 'BAD_KIND',
         'No rows kind "' + Kind + '" for doc "' + Doc + '". Built: pcblib/track, '
-        + 'pcblib/arc, pcblib/text, pcblib/region, pcblib/via, pcblib/pad, pcb/track, pcb/arc, '
+        + 'pcblib/arc, pcblib/text, pcblib/region, pcblib/fill (read only), pcblib/via, pcblib/pad, pcb/track, pcb/arc, '
         + 'pcb/region, pcb/via, pcb/pad, pcb/text, pcb/part, schlib/pin, and line, polyline, arc, polygon, rectangle, '
         + 'text, frame, round_rectangle, ellipse, elliptical_arc for schlib and sch, schlib/parameter, '
         + 'schlib/designator, project/part. rows.list_kinds lists them with their fields.');
@@ -107,6 +108,7 @@ Begin
             'pcblib/arc':   Result := RowsPcbLibArcRead(Params, RequestId);
             'pcblib/text':  Result := RowsPcbLibTextRead(Params, RequestId);
             'pcblib/region': Result := RowsPcbLibMoreRead(Params, RequestId, 'region');
+            'pcblib/fill':  Result := RowsPcbLibMoreRead(Params, RequestId, 'fill');
             'pcb/region':   Result := RowsPcbRead('region', Params, RequestId);
             'pcblib/via':   Result := RowsPcbLibViaRead(Params, RequestId);
             'pcblib/pad':   Result := RowsPcbLibPadRead(Params, RequestId);
@@ -211,7 +213,7 @@ Begin
         If Key = 'schlib/pin' Then
             Result := RowsSchLibPinDelete(Params, RequestId)
         Else If (Key = 'pcblib/track') Or (Key = 'pcblib/arc') Or (Key = 'pcblib/text')
-            Or (Key = 'pcblib/region') Then
+            Or (Key = 'pcblib/region') Or (Key = 'pcblib/fill') Then
             Result := RowsPcbLibDelete(Kind, Params, RequestId)
         Else If (Key = 'pcb/track') Or (Key = 'pcb/arc') Or (Key = 'pcb/text')
             Or (Key = 'pcb/region') Then
@@ -220,7 +222,7 @@ Begin
             Result := RowsSGDelete(Doc, Kind, Params, RequestId)
         Else
             Result := BuildErrorResponse(RequestId, 'BAD_KIND',
-                'rows.delete_rows is built for pcblib and pcb track, arc, text, region; schlib/pin '
+                'rows.delete_rows is built for pcblib and pcb track, arc, text, region; pcblib/fill; schlib/pin '
                 + 'and the sch and schlib drawing kinds, not ' + Key + '; nothing was removed');
     End
     Else

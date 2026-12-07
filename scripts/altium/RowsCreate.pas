@@ -1489,10 +1489,12 @@ Begin
 End;
 
 {..............................................................................}
-{ rows.delete_rows doc=pcblib kind=track|arc|text                              }
+{ rows.delete_rows doc=pcblib kind=track|arc|text|region|fill                  }
 {                                                                              }
-{ The objects of one kind in ONE footprint that layer= and the conditions      }
-{ select. The route is the one Lib_DeleteFootprintPrimitives proved: the       }
+{ The objects of one kind in ONE footprint that layer=, bounds= and the        }
+{ conditions select. bounds = x1,y1,x2,y2 from the footprint origin: an object }
+{ whose drawn box overlaps or touches it, as the board's bounds scope takes.   }
+{ The route is the one Lib_DeleteFootprintPrimitives proved: the               }
 { footprint must NOT be current while it loses objects (the library board      }
 { writes the current footprint back at the next switch), so another footprint  }
 { -- a temporary one in a one-footprint library -- holds the editor meanwhile; }
@@ -1511,16 +1513,27 @@ End;
 Function RowsPcbLibDeleteKeeps(Prim : IPCB_Primitive; Kind : String; WantLayer : TLayer;
     CF : TStringList; CO : TStringList; CV : TStringList; CT : TStringList;
     NConds : Integer; FpName : String; XOrg : Integer; YOrg : Integer;
-    Board : IPCB_Board) : Boolean;
+    Board : IPCB_Board; HasBounds : Boolean; BL : Integer; BB : Integer;
+    BR : Integer; BT : Integer) : Boolean;
 Var
     Track : IPCB_Track;
     Have, Field : String;
-    I : Integer;
+    Rect : TCoordRect;
+    I, L, B, R, T : Integer;
 Begin
     Result := False;
     Try
         If WantLayer <> eNoLayer Then
             If Prim.Layer <> WantLayer Then Exit;
+        If HasBounds Then
+        Begin
+            Rect := Prim.BoundingRectangle;
+            L := Rect.Left - XOrg;
+            B := Rect.Bottom - YOrg;
+            R := Rect.Right - XOrg;
+            T := Rect.Top - YOrg;
+            If Not RowsBoxesTouch(L, B, R, T, BL, BB, BR, BT) Then Exit;
+        End;
         Result := True;
         I := 0;
         While Result And (I < NConds) Do
@@ -1545,7 +1558,8 @@ End;
 Function RowsPcbLibDeleteCount(Target : IPCB_LibComponent; ObjKind : Integer; Kind : String;
     WantLayer : TLayer; CF : TStringList; CO : TStringList; CV : TStringList;
     CT : TStringList; NConds : Integer; FpName : String; XOrg : Integer; YOrg : Integer;
-    Board : IPCB_Board) : Integer;
+    Board : IPCB_Board; HasBounds : Boolean; BL : Integer; BB : Integer;
+    BR : Integer; BT : Integer) : Integer;
 Var
     GrpIter : IPCB_GroupIterator;
     Prim : IPCB_Primitive;
@@ -1558,7 +1572,7 @@ Begin
         While Prim <> Nil Do
         Begin
             If RowsPcbLibDeleteKeeps(Prim, Kind, WantLayer, CF, CO, CV, CT, NConds, FpName,
-                XOrg, YOrg, Board) Then Inc(Result);
+                XOrg, YOrg, Board, HasBounds, BL, BB, BR, BT) Then Inc(Result);
             Prim := GrpIter.NextPCBObject;
         End;
     Finally
@@ -1568,7 +1582,7 @@ End;
 
 Function RowsPcbLibDelete(Kind : String; Params : String; RequestId : String) : String;
 Var
-    LibPath, UsedPath, Problem, FpName, LayerStr : String;
+    LibPath, UsedPath, Problem, FpName, LayerStr, BoundsStr : String;
     PcbLib : IPCB_Library;
     Target, Holder : IPCB_LibComponent;
     LibBoard : IPCB_Board;
@@ -1577,11 +1591,13 @@ Var
     Conds, CF, CO, CV, CT : TStringList;
     WantLayer : TLayer;
     ObjKind, XOrg, YOrg, Before, Remain, NConds, Pass : Integer;
-    WasCurrent, TempMade, Hit, Go : Boolean;
+    BL, BB, BR, BT : Integer;
+    WasCurrent, TempMade, Hit, Go, HasBounds : Boolean;
 Begin
     If Kind = 'arc' Then ObjKind := eArcObject
     Else If Kind = 'text' Then ObjKind := eTextObject
     Else If Kind = 'region' Then ObjKind := eRegionObject
+    Else If Kind = 'fill' Then ObjKind := eFillObject
     Else ObjKind := eTrackObject;
     FpName := Trim(ExtractJsonValue(Params, 'footprint'));
     If FpName = '' Then
@@ -1589,6 +1605,20 @@ Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
             'footprint (the exact name) is required; nothing was removed');
         Exit;
+    End;
+    HasBounds := False;
+    BL := 0;  BB := 0;  BR := 0;  BT := 0;
+    BoundsStr := Trim(ExtractJsonValue(Params, 'bounds'));
+    If BoundsStr <> '' Then
+    Begin
+        Problem := RowsParseBounds(BoundsStr, 'coord', BL, BB, BR, BT);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        HasBounds := True;
     End;
     Conds := Nil;
     CF := Nil;  CO := Nil;  CV := Nil;  CT := Nil;
@@ -1632,10 +1662,6 @@ Begin
                 Exit;
             End;
         End;
-        { the origin while the footprint may still be current: off screen it reads 0 }
-        XOrg := 0;  YOrg := 0;
-        Try XOrg := Target.X; Except End;
-        Try YOrg := Target.Y; Except End;
         RowsProfMark('open');
 
         WasCurrent := IsCurrentFootprint(PcbLib, Target);
@@ -1646,11 +1672,19 @@ Begin
             Holder := FootprintToHoldFocus(PcbLib, Target, TempMade);
             PcbLib.SetState_CurrentComponent(Holder);
         End;
+        { the origin as the objects stand NOW, off screen: read while the       }
+        { footprint was still current it is the library board's (50000 mil),     }
+        { while its objects have gone back to the footprint's own frame -- every }
+        { coordinate condition and box would be 50000 mil off (seen live).       }
+        XOrg := 0;  YOrg := 0;
+        Try XOrg := Target.X; Except End;
+        Try YOrg := Target.Y; Except End;
         Before := 0;
         Remain := 0;
         Try
             Before := RowsPcbLibDeleteCount(Target, ObjKind, Kind, WantLayer, CF, CO, CV, CT,
-                NConds, FpName, XOrg, YOrg, LibBoard);
+                NConds, FpName, XOrg, YOrg, LibBoard,
+                HasBounds, BL, BB, BR, BT);
             RowsProfMark('find');
             PcbBeginEdit(0);
             Try
@@ -1667,7 +1701,7 @@ Begin
                         While (Prim <> Nil) And (Not Hit) Do
                         Begin
                             If RowsPcbLibDeleteKeeps(Prim, Kind, WantLayer, CF, CO, CV, CT, NConds,
-                                FpName, XOrg, YOrg, LibBoard) Then Hit := True
+                                FpName, XOrg, YOrg, LibBoard, HasBounds, BL, BB, BR, BT) Then Hit := True
                             Else Prim := GrpIter.NextPCBObject;
                         End;
                         { removed while the iterator is open: closing it first  }
@@ -1690,7 +1724,8 @@ Begin
                 PcbEndEdit(0);
             End;
             Remain := RowsPcbLibDeleteCount(Target, ObjKind, Kind, WantLayer, CF, CO, CV, CT,
-                NConds, FpName, XOrg, YOrg, LibBoard);
+                NConds, FpName, XOrg, YOrg, LibBoard,
+                HasBounds, BL, BB, BR, BT);
         Finally
             If WasCurrent Then
             Begin

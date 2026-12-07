@@ -139,6 +139,7 @@ _LIFTED = [
     ("RowsCore.pas", "RowsAngle"), ("RowsCore.pas", "RowsFieldAt"),
     ("RowsCore.pas", "RowsFieldType"), ("RowsCore.pas", "RowsFieldWritable"),
     (UNIT, "RowsPcbLibArcSpec"), (UNIT, "RowsPcbLibTextSpec"), (UNIT, "RowsPcbLibRegionSpec"),
+    (UNIT, "RowsPcbLibFillSpec"),
     (UNIT, "RowsPcbLibMoreSpec"), ("RowsCore.pas", "RowsArcSweep"), (UNIT, "RowsArcLength"),
     (UNIT, "RowsTextIsSpecial"), (UNIT, "RowsTextWriteProblem"),
 ]
@@ -148,6 +149,11 @@ CHECKS = [
     "Pos('id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r|', RowsPcbLibMoreSpec('arc')) = 1",
     "Pos('id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r|', RowsPcbLibMoreSpec('text')) = 1",
     "RowsPcbLibMoreSpec('pad') = ''",
+    # a fill is read only (found and removed, never written)
+    "RowsPcbLibMoreSpec('fill') = RowsPcbLibFillSpec(0)",
+    "Pos(':w', RowsPcbLibFillSpec(0)) = 0",
+    "RowsFieldType(RowsPcbLibFillSpec(0), 'left') = 'l'",
+    "RowsFieldType(RowsPcbLibFillSpec(0), 'rotation') = 'a'",
     "RowsFieldWritable(RowsPcbLibArcSpec(0), 'start_angle')",
     "RowsFieldWritable(RowsPcbLibArcSpec(0), 'radius')",
     "not RowsFieldWritable(RowsPcbLibArcSpec(0), 'sweep')",

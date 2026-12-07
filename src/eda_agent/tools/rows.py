@@ -437,7 +437,8 @@ CREATE_PAIRS = (tuple(("pcblib", k) for k in PCBLIB_CREATE)
 DELETE_KINDS = ((("schlib", "pin"),)
                 + tuple((d, k) for d in ("schlib", "sch") for k in DRAW_KINDS)
                 + tuple((d, k) for d in ("pcblib", "pcb")
-                        for k in ("track", "arc", "text", "region")))
+                        for k in ("track", "arc", "text", "region"))
+                + (("pcblib", "fill"),))
 
 
 def create_fields(doc: str, kind: str) -> tuple[str, ...]:
@@ -841,10 +842,13 @@ def register_rows_tools(mcp) -> None:
                 footprint) or pcb (the board in front: FREE objects
                 only, never a part's or a pour's).
             kind: pin (schlib); the drawing kinds of sch and schlib;
-                track, arc, text, region for pcblib and pcb.
+                track, arc, text, region for pcblib and pcb; fill for
+                pcblib.
             footprint: pcblib: the footprint whose objects go.
             layer: pcblib: only the objects on this layer.
             scope: pcb: net, layer and bounds as rows_read takes them.
+                pcblib: bounds only, from the footprint origin: the
+                objects whose box overlaps or touches it.
             symbol: schlib: the symbol whose objects go (exact name).
             part: schlib: only the objects of this part (0 = shared by
                 every part). Left out: every part.
@@ -871,6 +875,9 @@ def register_rows_tools(mcp) -> None:
             return {"success": False, "error": "symbol is required"}
         if doc == "pcblib" and not str(footprint).strip():
             return {"success": False, "error": "footprint is required"}
+        if doc == "pcblib" and scope and set(scope) != {"bounds"}:
+            return {"success": False, "error": "in a footprint scope takes bounds only "
+                    "(layer and footprint are their own arguments)"}
         if doc == "sch" and not where and not everything:
             return {"success": False, "error": "on a sheet give where, or everything=True "
                     "to remove every object of the kind"}
@@ -890,6 +897,10 @@ def register_rows_tools(mcp) -> None:
             params["library_path"] = library_path
             if str(layer).strip():
                 params["layer"] = str(layer).strip()
+            try:
+                params.update(_scope_wire(scope, unit_for(doc, "") or ""))
+            except ValueError as exc:
+                return {"success": False, "error": str(exc)}
             part = mode = None
         else:
             if doc == "sch":
