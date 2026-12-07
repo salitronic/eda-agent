@@ -3,7 +3,7 @@
 { Copyright (c) 2026 Vincent Himpe <vincent.himpe@gmail.com>            }
 {..............................................................................}
 { RowsPcbLibMore.pas - more rows kinds of a PcbLib (docs/ROWS_CONTRACT.md):    }
-{ arc and text, on the shape of RowsPcbLib.pas (track).                        }
+{ arc, text, region and fill (read only), on the shape of RowsPcbLib.pas.      }
 {                                                                              }
 { Scope: footprint = a name or wildcard pattern (default every footprint);    }
 { layer = one layer, resolved once. Coordinates are from each footprints     }
@@ -57,13 +57,24 @@ Begin
         + '|left:l:r|bottom:l:r|right:l:r|top:l:r|keepout:b:r|selected:b:r';
 End;
 
+{ The fill table: read only, for finding fills (and removing them with      }
+{ rows.delete_rows). x1 .. y2 are the corners as stored, before rotation;   }
+{ left .. top the box as drawn, all from the footprint origin.              }
+Function RowsPcbLibFillSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:r|layer_name:s:r'
+        + '|x1:l:r|y1:l:r|x2:l:r|y2:l:r|rotation:a:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|keepout:b:r|selected:b:r';
+End;
+
 { The table of a kind of this unit;  for a kind it does not build. }
 Function RowsPcbLibMoreSpec(Kind : String) : String;
 Begin
     Result := '';
     If Kind = 'arc' Then Result := RowsPcbLibArcSpec(0)
     Else If Kind = 'text' Then Result := RowsPcbLibTextSpec(0)
-    Else If Kind = 'region' Then Result := RowsPcbLibRegionSpec(0);
+    Else If Kind = 'region' Then Result := RowsPcbLibRegionSpec(0)
+    Else If Kind = 'fill' Then Result := RowsPcbLibFillSpec(0);
 End;
 
 { The object id a kind of this unit walks. }
@@ -71,6 +82,7 @@ Function RowsPcbLibMoreObj(Kind : String) : Integer;
 Begin
     If Kind = 'arc' Then Result := eArcObject
     Else If Kind = 'region' Then Result := eRegionObject
+    Else If Kind = 'fill' Then Result := eFillObject
     Else Result := eTextObject;
 End;
 
@@ -198,6 +210,52 @@ Begin
     Result := V;
 End;
 
+{ One field of a library fill as text in the calls unit;  when it }
+{ cannot be read.                                                   }
+Function RowsPcbLibFillGet(Fill : IPCB_Fill; Field : String; FpName : String;
+    FpDesc : String; XOrg : Integer; YOrg : Integer; Units : String;
+    Board : IPCB_Board) : String;
+Var
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Case Field Of
+            'id':          V := IntToStr(Fill.I_ObjectAddress);
+            'footprint':   V := FpName;
+            'description': V := FpDesc;
+            'layer':       V := LayerDisplayName(Fill.Layer);
+            'layer_name':  V := RowsLayerUserName(Board, Fill.Layer);
+            'x1':          V := RowsLen(Fill.X1Location - XOrg, Units);
+            'y1':          V := RowsLen(Fill.Y1Location - YOrg, Units);
+            'x2':          V := RowsLen(Fill.X2Location - XOrg, Units);
+            'y2':          V := RowsLen(Fill.Y2Location - YOrg, Units);
+            'rotation':    V := RowsAngle(Fill.Rotation);
+            'keepout':     V := BoolToJsonStr(Fill.IsKeepout);
+            'selected':    V := BoolToJsonStr(Fill.Selected);
+        Else
+            If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right')
+                Or (Field = 'top') Then
+            Begin
+                Rect := Fill.BoundingRectangle;
+                L := Rect.Left;
+                B := Rect.Bottom;
+                R := Rect.Right;
+                T := Rect.Top;
+                If Field = 'left' Then V := RowsLen(L - XOrg, Units)
+                Else If Field = 'bottom' Then V := RowsLen(B - YOrg, Units)
+                Else If Field = 'right' Then V := RowsLen(R - XOrg, Units)
+                Else V := RowsLen(T - YOrg, Units);
+            End;
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
 { The getter of a kind of this unit, on the walks untyped primitive. }
 Function RowsPcbLibMoreGet(Prim : IPCB_Primitive; Kind : String; Field : String;
     FpName : String; FpDesc : String; XOrg : Integer; YOrg : Integer;
@@ -206,11 +264,17 @@ Var
     Arc : IPCB_Arc;
     Txt : IPCB_Text;
     Rgn : IPCB_Region;
+    Fill : IPCB_Fill;
 Begin
     If Kind = 'region' Then
     Begin
         Rgn := Prim;
         Result := RowsPcbLibRegionGet(Rgn, Field, FpName, FpDesc, XOrg, YOrg, Board);
+    End
+    Else If Kind = 'fill' Then
+    Begin
+        Fill := Prim;
+        Result := RowsPcbLibFillGet(Fill, Field, FpName, FpDesc, XOrg, YOrg, Units, Board);
     End
     Else If Kind = 'arc' Then
     Begin
@@ -280,7 +344,9 @@ Var
     Txt : IPCB_Text;
     Rgn : IPCB_Region;
 Begin
-    If Kind = 'region' Then
+    If Kind = 'fill' Then
+        Result := False    { read only: rows writes no fill }
+    Else If Kind = 'region' Then
     Begin
         Rgn := Prim;
         Result := RowsRegionSet(Rgn, Field, Value, XOrg, YOrg, Layer);

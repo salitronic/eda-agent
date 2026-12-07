@@ -35,7 +35,10 @@ class _Bridge:
          "fields": [{"name": "id", "type": "s"}, {"name": "footprint", "type": "s"}] + _TRACK},
         {"doc": "pcblib", "kind": "arc", "container_guard": "footprint",
          "fields": [{"name": "id", "type": "s"}, _w("layer", "s"), _w("x", "l"), _w("y", "l"),
-                    _w("radius", "l")]}]}
+                    _w("radius", "l")]},
+        {"doc": "pcblib", "kind": "fill", "container_guard": "footprint",
+         "fields": [{"name": "id", "type": "s"}, {"name": "layer", "type": "s"}]
+         + [{"name": n, "type": "l"} for n in ("left", "bottom", "right", "top")]}]}
 
     def __init__(self):
         self.sent = []
@@ -168,3 +171,49 @@ def test_regions_are_made_and_removed_on_a_board_and_in_a_footprint():
         "Region.UpdateContourFromShape(True);")
     create = (SCRIPTS / "RowsCreate.pas").read_text(encoding="utf-8")
     assert create.count("a new region needs outline=;") == 2
+
+
+def test_footprint_fills_and_a_box_narrow_a_removal(monkeypatch):
+    tools, bridge = _tools(monkeypatch)
+    assert ("pcblib", "fill") in rows_tools.DELETE_KINDS
+    assert ("pcb", "fill") not in rows_tools.DELETE_KINDS
+    # a footprint scope is the box alone: layer and footprint are arguments
+    out = asyncio.run(tools["rows_delete"](doc="pcblib", kind="fill", footprint="FP",
+                                           scope={"layer": "TopPaste"}))
+    assert out["success"] is False and bridge.sent == []
+    asyncio.run(tools["rows_delete"](doc="pcblib", kind="fill", footprint="FP",
+                                     layer="TopPaste", scope={"bounds": [-1, -2.5, 1, 2.5]}))
+    command, params = bridge.sent[-1]
+    assert (command, params["kind"], params["layer"]) == ("rows.delete_rows", "fill", "TopPaste")
+    # millimetres (the footprint default) to coordinates: 1 mm = 39.37 mil
+    assert params["bounds"] == "-393701,-984252,393701,984252"
+
+
+def test_the_bridge_reads_and_removes_footprint_fills_inside_a_box():
+    rows = (SCRIPTS / "Rows.pas").read_text(encoding="utf-8")
+    assert "RowsKindJson('pcblib', 'fill', 'footprint', LibScope, RowsPcbLibFillSpec(0))" in rows
+    assert "'pcblib/fill':  Result := RowsPcbLibMoreRead(Params, RequestId, 'fill');" in rows
+    delete = rows[rows.index("Action = 'delete_rows'"):]
+    assert delete.index("(Key = 'pcblib/fill')") < delete.index("RowsPcbLibDelete(Kind")
+    assert "'pcblib/fill': Result := RowsPcbLibMoreWrite" not in rows
+    more = (SCRIPTS / "RowsPcbLibMore.pas").read_text(encoding="utf-8")
+    spec = more[more.index("Function RowsPcbLibFillSpec"):more.index("Function RowsPcbLibMoreSpec")]
+    assert ":w" not in spec                       # read only
+    assert "Else If Kind = 'fill' Then Result := eFillObject" in more
+    setter = more[more.index("Function RowsPcbLibMoreSet"):more.index("Procedure RowsPcbLibMoreRefresh")]
+    assert setter.index("If Kind = 'fill' Then") < setter.index("Txt := Prim;")
+    get = more[more.index("Function RowsPcbLibFillGet"):more.index("Function RowsPcbLibMoreGet")]
+    assert "RowsLen(L - XOrg, Units)" in get and "RowsLen(T - YOrg, Units)" in get
+    src = (SCRIPTS / "RowsCreate.pas").read_text(encoding="utf-8")
+    lib = src[src.index("Function RowsPcbLibDeleteKeeps"):src.index("Function RowsPcbCreateSpec")]
+    assert "Else If Kind = 'fill' Then ObjKind := eFillObject" in lib
+    # the box is from the footprint origin, as every footprint reader gives it
+    assert "L := Rect.Left - XOrg;" in lib and "T := Rect.Top - YOrg;" in lib
+    assert "If Not RowsBoxesTouch(L, B, R, T, BL, BB, BR, BT) Then Exit;" in lib
+    assert "RowsParseBounds(BoundsStr, 'coord', BL, BB, BR, BT)" in lib
+    # the origin is read once the footprint is off screen: read while it was
+    # current it is the library board's, 50000 mil off the objects' frame
+    assert lib.index("PcbLib.SetState_CurrentComponent(Holder);") < lib.index(
+        "Try XOrg := Target.X; Except End;")
+    # the counter, the count before, the removal walk and the count after
+    assert lib.count("HasBounds, BL, BB, BR, BT)") == 4
