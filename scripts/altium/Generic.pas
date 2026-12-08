@@ -2722,34 +2722,6 @@ Begin
     Try Result := Impl.MapAsString; Except Result := ''; End;
 End;
 
-{ A component's Component Type by the name obj_modify takes, '' if unknown. }
-Function ComponentKindName(Kind : Integer) : String;
-Begin
-    Result := '';
-    If Kind = eComponentKind_Standard Then Result := 'standard'
-    Else If Kind = eComponentKind_Mechanical Then Result := 'mechanical'
-    Else If Kind = eComponentKind_Graphical Then Result := 'graphical'
-    Else If Kind = eComponentKind_NetTie_BOM Then Result := 'net_tie_bom'
-    Else If Kind = eComponentKind_NetTie_NoBOM Then Result := 'net_tie_no_bom'
-    Else If Kind = eComponentKind_Standard_NoBOM Then Result := 'standard_no_bom'
-    Else If Kind = eComponentKind_Jumper Then Result := 'jumper';
-End;
-
-{ The Component Type a name stands for, -1 for a name that is none. }
-Function ComponentKindOf(Name : String) : Integer;
-Var
-    N : String;
-Begin
-    N := LowerCase(Trim(Name));
-    Result := -1;
-    If N = 'standard' Then Result := eComponentKind_Standard
-    Else If N = 'mechanical' Then Result := eComponentKind_Mechanical
-    Else If N = 'graphical' Then Result := eComponentKind_Graphical
-    Else If N = 'net_tie_bom' Then Result := eComponentKind_NetTie_BOM
-    Else If N = 'net_tie_no_bom' Then Result := eComponentKind_NetTie_NoBOM
-    Else If N = 'standard_no_bom' Then Result := eComponentKind_Standard_NoBOM
-    Else If N = 'jumper' Then Result := eComponentKind_Jumper;
-End;
 
 { The name a harness object gives in its description: the word after its    }
 { kind ("W1", "P1-1"), or empty when it gives only coordinates. A harness   }

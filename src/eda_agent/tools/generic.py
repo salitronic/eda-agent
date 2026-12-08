@@ -1037,10 +1037,10 @@ def register_generic_tools(mcp):
                 ConvertedString (reads: the text as shown) and
                 UnderlyingString (reads: the text as typed); on a 3D body OverrideColor (draw its
                 own colour, not the model's), Texture (an image file) and
-                TextureRotation; on a board pad DrillType (how the hole
-                is made: 0 drilled, 1 punched, 2 laser, 3 plasma) and
-                IsVirtualPin (reads); on a placed part FlippedOnLayer
-                (reads: its "flip on layer" option, not its side); on
+                TextureRotation; on a board pad DrillType (0 drilled,
+                1 punched, 2 laser, 3 plasma) and IsVirtualPin (reads);
+                on a placed part FlippedOnLayer (reads: "flip on layer",
+                not its side) and ComponentKind (as on a symbol); on
                 board text BorderSpaceType (Altium's number).
                 Schematic pins take
                 Symbol_Inner, Symbol_Outer, Symbol_InnerEdge,

@@ -1613,6 +1613,12 @@ Begin
         Begin
             If Oid = eComponentObject Then Begin Comp := Obj; Result := Comp.Pattern; End;
         End
+        { A placed component's Component Type (Standard, Graphical ...) by }
+        { the name obj_modify takes (ComponentKindName).                   }
+        Else If PropName = 'ComponentKind' Then
+        Begin
+            If Oid = eComponentObject Then Begin Comp := Obj; Result := ComponentKindName(Comp.ComponentKind); End;
+        End
         Else If PropName = 'SourceDesignator' Then
         Begin
             If Oid = eComponentObject Then Begin Comp := Obj; Result := Comp.SourceDesignator; End;
@@ -2096,6 +2102,23 @@ Begin
         Else If PropName = 'EndAngle' Then
         Begin
             If Oid = eArcObject Then Begin Arc := Obj; Arc.EndAngle := StrToFloatDef(Value, 0); End
+            Else Matched := False;
+        End
+        { A placed component's Component Type by name (ComponentKindOf), as }
+        { Graphical keeps a board-only part out of the BOM and pick-and-    }
+        { place. Read back; an unknown name is refused, writing nothing.    }
+        Else If PropName = 'ComponentKind' Then
+        Begin
+            If Oid = eComponentObject Then
+            Begin
+                Comp := Obj;
+                If ComponentKindOf(Value) < 0 Then Refused := True
+                Else
+                Begin
+                    Comp.ComponentKind := ComponentKindOf(Value);
+                    If Comp.ComponentKind <> ComponentKindOf(Value) Then Refused := True;
+                End;
+            End
             Else Matched := False;
         End
         Else If PropName = 'Rotation' Then
@@ -2703,7 +2726,7 @@ Begin
         (PropName = 'Size') Or (PropName = 'TopShape') Or
         (PropName = 'TopXSize') Or (PropName = 'TopYSize') Or
         (PropName = 'Rotation') Or (PropName = 'Name') Or
-        (PropName = 'Text') Or (PropName = 'Pattern') Or
+        (PropName = 'Text') Or (PropName = 'Pattern') Or (PropName = 'ComponentKind') Or
         (PropName = 'Designator') Or (PropName = 'Designator.Text') Or
         (PropName = 'Comment') Or (PropName = 'Comment.Text') Or
         (PropName = 'SourceDesignator') Or
@@ -2841,7 +2864,7 @@ Begin
         + 'GroupNum, SwappedPadName, OwnerPart_ID, OverrideColor, Texture, '
         + 'TextureRotation, IsPreRoute, UserRouted, PasteMaskExpansionMode, '
         + 'SolderMaskExpansionMode, PasteMaskUsePercent, PasteMaskPercent, '
-        + 'PasteMaskEnabled, DrillType, IsVirtualPin, FlippedOnLayer, '
+        + 'PasteMaskEnabled, DrillType, IsVirtualPin, FlippedOnLayer, ComponentKind, '
         + 'BorderSpaceType, DocumentPath, RowCount, ColCount, RowSpacing, ColSpacing';
 End;
 
