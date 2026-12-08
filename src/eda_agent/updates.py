@@ -293,9 +293,17 @@ def _installed_version() -> str:
         return ""
 
 
-def _version_key(text: str) -> tuple[int, ...]:
-    return tuple(int("".join(c for c in part if c.isdigit()) or 0)
-                 for part in text.strip().split("."))
+def _version_key(text: str) -> tuple:
+    """Orders versions as PEP 440 does for the forms used here: X.Y.Z and
+    the X.Y.Z.devN main declares before X.Y.Z is released, which comes
+    before it (scripts/release.py)."""
+    release, _, dev = text.strip().partition(".dev")
+    numbers = tuple(int("".join(c for c in part if c.isdigit()) or 0)
+                    for part in release.split("."))
+    numbers += (0,) * (3 - len(numbers))
+    if dev or text.strip().endswith(".dev"):
+        return numbers, 0, int("".join(c for c in dev if c.isdigit()) or 0)
+    return numbers, 1, 0
 
 
 def _published_version() -> str:
