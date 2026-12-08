@@ -41,6 +41,7 @@ from .rows import register_rows_tools
 from .annotation_matrix import register_annotation_matrix_tools
 from .multiboard import register_multiboard_tools
 from .route import register_route_tools
+from .copper_edit import register_copper_edit_tools
 from .sch_template import register_sch_template_tools
 from .easyeda import register_easyeda_tools
 from .kicad import register_kicad_tools
@@ -215,6 +216,7 @@ def register_all_tools(mcp):
     register_annotation_matrix_tools(mcp)
     register_multiboard_tools(mcp)
     register_route_tools(mcp)
+    register_copper_edit_tools(mcp)
     register_sch_template_tools(mcp)
     register_convention_tools(mcp)
     register_altium365_tools(mcp)
@@ -420,6 +422,7 @@ __all__ = [
     "register_render_tools",
     "register_audit_tools",
     "register_route_tools",
+    "register_copper_edit_tools",
     "register_rows_tools",
     "register_annotation_matrix_tools",
     "register_multiboard_tools",

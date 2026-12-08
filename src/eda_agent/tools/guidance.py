@@ -2193,6 +2193,56 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": "pcb_place_vias takes the whole list in one call.",
     },
     {
+        "task": "Fan out pads to vias (dog-bones) for planes",
+        "keywords": ("fanout", "dogbone", "escape"),
+        "when": (("fanout",), ("dogbone",), ("fan", "out", "pad")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_fanout_pads", "pcb_run_drc"],
+        "avoid": [("pcb_place_vias", "places vias where you say, with no "
+                                     "track and no clearance check")],
+        "note": ("pcb_fanout_pads picks each via's spot against the board's "
+                 "clearance rules and never puts a via in a pad; dry_run "
+                 "shows the plan first."),
+    },
+    {
+        "task": "Move a via or track and keep it connected",
+        "keywords": ("drag", "stretch", "nudge"),
+        "when": (("drag",), ("move", "via", "connected"), ("move", "track", "connected")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_drag_copper"],
+        "avoid": [("obj_modify", "moves the object alone and leaves the "
+                                 "tracks joined to it behind")],
+        "note": ("pcb_drag_copper stretches the tracks that end on the moved "
+                 "copper and refuses a move that would leave copper behind."),
+    },
+    {
+        "task": "Route a net through waypoints with a clearance check",
+        "keywords": ("waypoint", "waypoints"),
+        "when": (("waypoint",), ("route", "through", "points")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_route_path"],
+        "avoid": [("pcb_place_tracks", "writes the tracks as given, with no "
+                                       "clearance check")],
+        "note": ("pcb_route_path makes every leg 0, 45 or 90 degrees, puts a "
+                 "via where a waypoint changes layer, and writes nothing "
+                 "that clashes."),
+    },
+    {
+        "task": "Compare the netlist before and after a schematic edit",
+        "keywords": ("netlist", "snapshot", "regression"),
+        "when": (("netlist", "before"), ("netlist", "after"), ("netlist", "compare")),
+        "document_kind": "project",
+        "backends": ("altium",),
+        "use": ["proj_compare_netlist"],
+        "avoid": [("proj_get_differences", "compares the schematics with the "
+                                           "board, not with an earlier netlist")],
+        "note": ("Call proj_compare_netlist before the edit and again after; "
+                 "it names renamed nets, moved pins and new single-pin nets."),
+    },
+    {
         "task": "Count tracks, vias, pads or any objects without reading them",
         "keywords": ("count", "number", "total", "tally", "quantity", "track",
                      "via", "pad", "layer"),

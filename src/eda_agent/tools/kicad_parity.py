@@ -532,6 +532,10 @@ NOT_APPLICABLE: dict[str, str] = {
 }
 
 GAPS: dict[str, str] = {
+    "pcb_fanout_pads": "the fan-out plan reads an Altium board; no KiCad board is read into it yet",
+    "pcb_route_path": "the waypoint route reads an Altium board; no KiCad board is read into it yet",
+    "pcb_drag_copper": "the drag reads an Altium board; no KiCad board is read into it yet",
+    "proj_compare_netlist": "the netlist comes from the compiled Altium project; no KiCad netlist is read into it yet",
     "lib_create_electrode": "KiCad has custom pads; the electrode outlines are not sent to them yet",
     "pcb_drc_rules": "no tool keeps an approved copy of a KiCad board's rules or compares a DRC against it",
     "pcb_pad_relief": "a KiCad pad carries its own zone connection, spoke width, gap and spoke angle; no tool sets them yet",
