@@ -714,9 +714,10 @@ def _click_path(pid: int, path, settle: float) -> dict:
             close_open_menu(pid)
             return {"ok": False, "reason": (
                 f"a menu opened but exposed no items, so {wanted!r} could "
-                f"not be looked for. The accessible layer returned "
-                f"nothing, which usually means COM is not initialised on "
-                f"this thread"), "offered": [], "_read_failed": True}
+                f"not be looked for and nothing was run. Altium's "
+                f"accessible layer returned no entries for it; a menu "
+                f"that has not finished opening reads this way"),
+                "offered": [], "_read_failed": True}
 
         hits = [e for e in entries if _same(_name(e), wanted)]
         if not hits:

@@ -104,3 +104,16 @@ def test_other_failures_are_not_retried(monkeypatch):
     out = menu.click_path(1, "Tools", settle=0.1)
     assert out["ok"] is False and "retried" not in out
     assert m.pressed == ["Tools"]
+
+
+def test_an_empty_menu_is_not_blamed_on_com(monkeypatch):
+    # click_path initialises COM on its own thread before any read, so a
+    # popup with no entries says nothing about COM; saying it did sent a
+    # reporter after the wrong cause.
+    m = _Menu([[], []])
+    m.install(monkeypatch)
+    out = menu.click_path(1, "Tools|Update From PCB Libraries", settle=0.1)
+    assert out["ok"] is False
+    assert "exposed no items" in out["reason"]
+    assert "COM" not in out["reason"]
+    assert "nothing was run" in out["reason"]
