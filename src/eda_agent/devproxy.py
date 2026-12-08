@@ -82,7 +82,10 @@ class Proxy:
         self.root = root
         self.stdin = stdin
         self.stdout = stdout
-        self.write_lock = threading.Lock()
+        # Shared with early.py, which answers the client from this process
+        # before and beside the proxy.
+        from .early import WRITE_LOCK
+        self.write_lock = WRITE_LOCK
         self.state = threading.Condition()
         self.child: Optional[subprocess.Popen] = None
         self.ready = False
@@ -109,24 +112,27 @@ class Proxy:
 
     def read_client(self) -> None:
         for line in iter(self.stdin.readline, b""):
-            if not line.strip():
-                continue
-            message = _parse(line)
-            method = message.get("method") if message else None
-            if method == "initialize":
-                self.init_line = line
-                self.client_init_id = message.get("id")
-            elif method == "notifications/initialized":
-                self.initialized_line = line
-            elif method == "notifications/cancelled":
-                # The client no longer waits for it, so neither may a restart.
-                request_id = (message.get("params") or {}).get("requestId")
-                if request_id is not None:
-                    with self.state:
-                        self.pending.discard(_key(request_id))
-                        self.state.notify_all()
-            self._forward(line, message)
+            self._take(line)
         self.stop()
+
+    def _take(self, line: bytes) -> None:
+        if not line.strip():
+            return
+        message = _parse(line)
+        method = message.get("method") if message else None
+        if method == "initialize":
+            self.init_line = line
+            self.client_init_id = message.get("id")
+        elif method == "notifications/initialized":
+            self.initialized_line = line
+        elif method == "notifications/cancelled":
+            # The client no longer waits for it, so neither may a restart.
+            request_id = (message.get("params") or {}).get("requestId")
+            if request_id is not None:
+                with self.state:
+                    self.pending.discard(_key(request_id))
+                    self.state.notify_all()
+        self._forward(line, message)
 
     def _forward(self, line: bytes, message: Optional[dict]) -> None:
         with self.state:
@@ -192,13 +198,20 @@ class Proxy:
                 self._dispatch(line, _parse(line))
 
     def _read_child(self, child: subprocess.Popen, generation: int) -> None:
+        from . import early
         for line in iter(child.stdout.readline, b""):
+            if early.drops(line.decode("utf-8", "replace")):
+                # The answer to initialize this process gave the client
+                # before it loaded the MCP library (early.py).
+                continue
             message = _parse(line)
             if message and "id" in message and not message.get("method"):
                 key = _key(message["id"])
                 with self.state:
                     if key in self.swallow:
                         self.swallow.discard(key)
+                        self.pending.discard(key)
+                        self.state.notify_all()
                         continue
                     self.pending.discard(key)
                     self.state.notify_all()
@@ -326,6 +339,6 @@ def _announce_list_changes(message: dict, line: bytes) -> bytes:
     return json.dumps(message).encode("utf-8") + b"\n"
 
 
-def main(child_args: list) -> int:
+def main(child_args: list, stdin=None) -> int:
     _log(f"serving through a reloading proxy; watching {_PACKAGE}")
-    return Proxy(child_args, sys.stdin.buffer, sys.stdout.buffer).run()
+    return Proxy(child_args, stdin or sys.stdin.buffer, sys.stdout.buffer).run()

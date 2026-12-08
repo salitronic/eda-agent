@@ -217,3 +217,62 @@ def test_a_script_version_bump_is_watched_too(tmp_path, monkeypatch):
     later = main.stat().st_mtime_ns + 1_000_000_000
     os.utime(main, ns=(later, later))
     assert devproxy.script_version_stamp() != before
+
+
+SLOW_START = textwrap.dedent('''
+    import json, sys, time
+    time.sleep(float(sys.argv[2]))
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if "id" not in msg:
+            continue
+        result = ({"capabilities": {"tools": {}}, "serverInfo": {"name": "child"}}
+                  if msg.get("method") == "initialize" else {"tools": [{"name": "t"}]})
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + chr(10))
+        sys.stdout.flush()
+''')
+
+ANSWERED_DRIVER = textwrap.dedent("""
+    import json, sys
+    from pathlib import Path
+    import eda_agent.devproxy as d
+    from eda_agent import early
+    # This process answered the client's initialize before the proxy ran.
+    early.state.client_line = b"{}"
+    watched = Path(sys.argv[1])
+    d.Proxy([], sys.stdin.buffer, sys.stdout.buffer,
+            child_command=[sys.executable, sys.argv[2], str(watched), sys.argv[3]],
+            root=watched).run()
+""")
+
+
+def test_the_server_answer_to_an_initialize_answered_early_is_dropped(tmp_path):
+    # The process answers initialize before it loads the MCP library
+    # (early.py) and passes the proxy a copy under its own id: the server
+    # starts its session with it, and its answer is not passed on.
+    from eda_agent import early
+
+    watched = tmp_path / "pkg"
+    watched.mkdir()
+    (watched / "mod.py").write_text("x = 1\n")
+    fake = tmp_path / "slow_server.py"
+    fake.write_text(SLOW_START)
+    driver = tmp_path / "driver.py"
+    driver.write_text(ANSWERED_DRIVER)
+    proc = subprocess.Popen(
+        [sys.executable, str(driver), str(watched), str(fake), "1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        def send(msg):
+            proc.stdin.write(json.dumps(msg).encode() + b"\n")
+            proc.stdin.flush()
+
+        send({"jsonrpc": "2.0", "id": early.REPLAY_ID, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18"}})
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        reply = json.loads(proc.stdout.readline())
+        assert reply["id"] == 2, reply
+        assert reply.get("result", {}).get("tools") == [{"name": "t"}], reply
+    finally:
+        proc.kill()

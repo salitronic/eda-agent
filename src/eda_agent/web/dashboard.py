@@ -1677,9 +1677,11 @@ def create_app(workspace_dir: Optional[Path] = None) -> Flask:
         UI uses to badge edit-class tools.
         """
         try:
-            from eda_agent.server import mcp
+            from eda_agent.server import mcp, wait_for_tools
         except Exception as e:
             return jsonify({"ok": False, "reason": f"mcp unavailable: {e}"})
+        if not wait_for_tools(120):
+            return jsonify({"ok": False, "reason": "the tools are still registering"})
         reg = getattr(getattr(mcp, "_tool_manager", None), "_tools", None)
         if not isinstance(reg, dict):
             return jsonify({"ok": False, "reason": "tool registry unavailable"})
@@ -1716,9 +1718,11 @@ def create_app(workspace_dir: Optional[Path] = None) -> Flask:
         if not isinstance(args, dict):
             return jsonify({"ok": False, "reason": "args must be an object"}), 400
         try:
-            from eda_agent.server import mcp
+            from eda_agent.server import mcp, wait_for_tools
         except Exception as e:
             return jsonify({"ok": False, "reason": f"mcp unavailable: {e}"}), 500
+        if not wait_for_tools(120):
+            return jsonify({"ok": False, "reason": "the tools are still registering"}), 503
         reg = getattr(getattr(mcp, "_tool_manager", None), "_tools", None)
         if not isinstance(reg, dict) or name not in reg:
             return jsonify({"ok": False, "reason": f"unknown tool: {name}"}), 404

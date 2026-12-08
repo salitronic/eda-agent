@@ -90,7 +90,9 @@ def plan(action: str, args: dict, selected: dict, view: Optional[dict],
 
 
 def _tool(name: str) -> Callable:
-    from ..server import mcp
+    from ..server import mcp, wait_for_tools
+    if not wait_for_tools(120):
+        raise RuntimeError("the tools are still registering")
     reg = getattr(getattr(mcp, "_tool_manager", None), "_tools", None) or {}
     tool = reg.get(name)
     if tool is None or getattr(tool, "fn", None) is None:

@@ -3,6 +3,7 @@
 """EDA Agent MCP Server - Main entry point + CLI subcommands."""
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -10,12 +11,27 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
-from mcp.server.fastmcp import FastMCP
 
-from .tools import (
-    BACKENDS, DEFAULT_BACKEND, DEFAULT_TOOLSET, TOOLSETS, register_backend,
-)
+# Run as ``python -m eda_agent.server`` this module is ``__main__``; a later
+# ``import eda_agent.server`` (the dashboard does one) would otherwise load
+# it a second time, a second server with its own tools.
+if __name__ == "__main__":
+    sys.modules.setdefault("eda_agent.server", sys.modules[__name__])
+
+from .surface import BACKENDS, DEFAULT_BACKEND, DEFAULT_TOOLSET, TOOLSETS
 from .config import get_config
+
+
+def register_backend(mcp, backend: str = DEFAULT_BACKEND,
+                     toolset: str = DEFAULT_TOOLSET) -> str:
+    """Register one backend's tools on ``mcp`` (tools.register_backend).
+
+    The tools package is imported here and not at the top of this module:
+    it imports every tool module, seconds of work a server started to
+    serve does after it has answered the client (see _register_tools).
+    """
+    from .tools import register_backend as register
+    return register(mcp, backend, toolset)
 
 logger = logging.getLogger("eda_agent")
 
@@ -118,6 +134,11 @@ def setup_logging() -> None:
 # with this set for terminal use. Altium is the default so existing installs
 # are unaffected.
 ACTIVE_BACKEND = os.environ.get("EDA_AGENT_BACKEND", DEFAULT_BACKEND)
+# Normalised here as registration does, since the server is named for it
+# before its tools are registered.
+ACTIVE_BACKEND = (ACTIVE_BACKEND or DEFAULT_BACKEND).strip().lower()
+if ACTIVE_BACKEND not in BACKENDS:
+    ACTIVE_BACKEND = DEFAULT_BACKEND
 
 # Some MCP clients cap tool count or stall serializing hundreds of schemas
 # at startup. EDA_AGENT_TOOLSET=minimal advertises only tool_catalog and
@@ -268,6 +289,54 @@ def build_server_instructions(
 
 
 SERVER_INSTRUCTIONS = build_server_instructions(ACTIVE_TOOLSET, ACTIVE_BACKEND)
+
+
+def _starts_to_serve(argv: list[str], as_main: bool) -> bool:
+    """Whether this process was started to serve MCP on stdio: as the
+    ``eda-agent`` command, ``python -m eda_agent`` or ``python -m
+    eda_agent.server``, with no subcommand or ``serve``."""
+    first = (argv[0] if argv else "").replace("\\", "/").lower()
+    name = first.rsplit("/", 1)[-1]
+    launched = (as_main or name in ("eda-agent", "eda-agent.exe", "eda-agent-script.py")
+                or first.endswith("eda_agent/__main__.py"))
+    if not launched:
+        return False
+    args = iter(argv[1:])
+    for arg in args:
+        if arg in ("--backend", "--toolset"):
+            next(args, None)
+            continue
+        if arg.startswith("-"):
+            continue
+        return arg == "serve"
+    return True
+
+
+def _lists_path() -> Optional[Path]:
+    """Where a server keeps its tool, prompt and resource lists for the
+    next one to answer with (early.py)."""
+    try:
+        return (Path(get_config().workspace_dir) / "cache"
+                / f"lists-{ACTIVE_BACKEND}-{ACTIVE_TOOLSET.strip().lower()}.json")
+    except Exception:  # noqa: BLE001 - then the session answers them
+        return None
+
+
+# A server started to serve answers the client's initialize request here,
+# before the MCP library is loaded (early.py): loading it took 15 to 35
+# seconds on a busy machine, longer than a client waits for the answer.
+_SERVING = _starts_to_serve(sys.argv, __name__ == "__main__")
+if _SERVING:
+    from . import early
+    if early.should_answer(sys.argv):
+        from . import __version__
+        from .stdin_handle import private_stdin
+        _client_in = private_stdin()
+        early.answer(_client_in, sys.stdout.buffer,
+                     name=f"eda-agent-{ACTIVE_BACKEND}", version=__version__,
+                     instructions=SERVER_INSTRUCTIONS)
+        early.relay(_client_in, sys.stdout.buffer, lists_path=_lists_path(),
+                    key_parts=(__version__, ACTIVE_BACKEND, ACTIVE_TOOLSET))
 
 
 def compact_text_blocks(blocks):
@@ -619,6 +688,46 @@ def _lengths_out(result, plan):
     return (blocks, structured) if isinstance(result, tuple) else blocks
 
 
+class _FirstLine:
+    """A text stream that yields ``first`` and then the lines of ``rest``."""
+
+    def __init__(self, first: str, rest) -> None:
+        self._first, self._rest = first, rest
+
+    def __aiter__(self):
+        return self._lines()
+
+    async def _lines(self):
+        yield self._first
+        async for line in self._rest:
+            yield line
+
+
+class _DropEarlyAnswer:
+    """The session's output, less its answer to the copied initialize,
+    written to the binary stream ``out``."""
+
+    def __init__(self, out) -> None:
+        self._out = out
+
+    async def write(self, text: str):
+        import anyio
+
+        from . import early
+        if early.drops(text.rstrip("\n")):
+            return len(text)
+        # Under the lock the relay answers with (early.write_line).
+        await anyio.to_thread.run_sync(early.write_line, self._out,
+                                       text.encode("utf-8"))
+        return len(text)
+
+    async def flush(self) -> None:
+        pass
+
+
+from mcp.server.fastmcp import FastMCP  # noqa: E402
+
+
 class _CompactFastMCP(FastMCP):
     """FastMCP whose tool results carry compact JSON text, and the news of
     a newer eda-agent on the first reply after it is found; requests are
@@ -635,15 +744,50 @@ class _CompactFastMCP(FastMCP):
         import anyio
         from mcp.server.stdio import stdio_server
 
+        from . import early
         from .stdin_handle import private_stdin
 
-        stdin = anyio.wrap_file(TextIOWrapper(private_stdin(), encoding="utf-8",
-                                              errors="replace"))
-        async with stdio_server(stdin=stdin) as (read_stream, write_stream):
+        raw = early.state.stdin or private_stdin()
+        stdin = anyio.wrap_file(TextIOWrapper(raw, encoding="utf-8", errors="replace"))
+        stdout = None
+        if early.state.out is not None:
+            # The client was answered before the library loaded (early.py):
+            # the session's answer to its copy of initialize is dropped.
+            stdout = _DropEarlyAnswer(early.state.out)
+        if early.state.first is not None:
+            stdin = _FirstLine(early.state.first.decode("utf-8", "replace"), stdin)
+        async with stdio_server(stdin=stdin, stdout=stdout) as (read_stream, write_stream):
             await self._mcp_server.run(read_stream, write_stream,
                                        self._mcp_server.create_initialization_options())
 
+    # Until the tools are registered (_register_tools), everything that
+    # reads them waits; the handshake does not.
+    async def list_tools(self):
+        await _tools_ready()
+        return await super().list_tools()
+
+    async def list_prompts(self):
+        await _tools_ready()
+        return await super().list_prompts()
+
+    async def get_prompt(self, name, arguments=None):
+        await _tools_ready()
+        return await super().get_prompt(name, arguments)
+
+    async def list_resources(self):
+        await _tools_ready()
+        return await super().list_resources()
+
+    async def list_resource_templates(self):
+        await _tools_ready()
+        return await super().list_resource_templates()
+
+    async def read_resource(self, uri):
+        await _tools_ready()
+        return await super().read_resource(uri)
+
     async def call_tool(self, name, arguments):
+        await _tools_ready()
         logger.info("Tool call: %s", name)
         # Lengths are given and returned in the session's unit; the tools
         # work in their own (lengths.py). Only the outermost call converts:
@@ -716,10 +860,131 @@ mcp = _CompactFastMCP(
     f"eda-agent-{ACTIVE_BACKEND.strip().lower() or DEFAULT_BACKEND}",
     instructions=SERVER_INSTRUCTIONS,
 )
+# Reported as eda-agent's version, as the early answer reports it.
+from . import __version__ as _VERSION  # noqa: E402
+mcp._mcp_server.version = _VERSION
 
-# Register only the selected backend's tools. Returns the normalised name
-# (an unrecognised value falls back to the default).
-ACTIVE_BACKEND = register_backend(mcp, ACTIVE_BACKEND, ACTIVE_TOOLSET)
+
+def _with_list_changes(create):
+    """The session says the tool list can change: a server whose tools
+    differ from the lists answered for it says so (_save_lists)."""
+    from mcp.server.lowlevel.server import NotificationOptions
+
+    def options(notification_options=None, experimental_capabilities=None):
+        return create(notification_options or NotificationOptions(tools_changed=True),
+                      experimental_capabilities or {})
+    return options
+
+
+mcp._mcp_server.create_initialization_options = _with_list_changes(
+    mcp._mcp_server.create_initialization_options)
+
+# Registering the tools takes tens of seconds (a pydantic model and a JSON
+# schema for each of several hundred tools), and an MCP client gives a
+# server about 30 seconds to answer its first message. A server started to
+# serve therefore answers first and registers in the background
+# (serve_mcp); the tool list, tool calls and prompts wait until it is done
+# (_CompactFastMCP). Imported for anything else, tests included, it
+# registers here, so ``mcp`` holds every tool once the import returns.
+_TOOLS_READY = threading.Event()
+_TOOLS_FAILED: list[str] = []
+_REGISTERING = threading.Lock()
+
+
+def _register_tools() -> None:
+    """Register the selected backend's tools on ``mcp``, once."""
+    global ACTIVE_BACKEND
+    with _REGISTERING:
+        if _TOOLS_READY.is_set():
+            return
+        try:
+            # The normalised name: an unrecognised value falls back to the
+            # default.
+            ACTIVE_BACKEND = register_backend(mcp, ACTIVE_BACKEND, ACTIVE_TOOLSET)
+        except BaseException as exc:  # noqa: BLE001 - told to every caller
+            logger.exception("The tools failed to register")
+            _TOOLS_FAILED.append(f"{type(exc).__name__}: {exc}")
+        finally:
+            _TOOLS_READY.set()
+
+
+async def _list_results() -> dict:
+    """The four lists as the session answers them."""
+    from mcp import types
+
+    server = mcp._mcp_server
+    requests = {
+        "tools/list": types.ListToolsRequest(method="tools/list"),
+        "prompts/list": types.ListPromptsRequest(method="prompts/list"),
+        "resources/list": types.ListResourcesRequest(method="resources/list"),
+        "resources/templates/list": types.ListResourceTemplatesRequest(
+            method="resources/templates/list"),
+    }
+    results = {}
+    for method, request in requests.items():
+        handler = server.request_handlers.get(type(request))
+        if handler is None:
+            continue
+        reply = await handler(request)
+        results[method] = reply.root.model_dump(by_alias=True, mode="json",
+                                                exclude_none=True)
+    return results
+
+
+def _save_lists() -> None:
+    """Keep the lists for the next server (early.py), and tell the client
+    when one it was answered with from the saved lists has changed."""
+    from . import __version__, early
+    import anyio
+
+    path = _lists_path()
+    if path is None or _TOOLS_FAILED:
+        return
+    results = anyio.run(_list_results)
+    try:
+        early.save_lists(path, early.lists_key(__version__, ACTIVE_BACKEND, ACTIVE_TOOLSET),
+                         results)
+    except OSError as exc:
+        # Another server is reading them; the client is still told below.
+        logger.info("Could not keep the tool lists for the next server: %s", exc)
+    notices = {"tools/list": "notifications/tools/list_changed",
+               "prompts/list": "notifications/prompts/list_changed",
+               "resources/list": "notifications/resources/list_changed",
+               "resources/templates/list": "notifications/resources/list_changed"}
+    sent = set()
+    for method, given in list(early.state.served.items()):
+        notice = notices[method]
+        if results.get(method) != given and notice not in sent and early.state.out:
+            sent.add(notice)
+            logger.info("The %s given from the saved lists changed; telling the client", method)
+            early.write_line(early.state.out, json.dumps(
+                {"jsonrpc": "2.0", "method": notice}).encode("utf-8") + b"\n")
+
+
+def _register_and_save_lists() -> None:
+    _register_tools()
+    try:
+        _save_lists()
+    except Exception:  # noqa: BLE001 - the next server answers from its own
+        logger.exception("Could not keep the tool lists for the next server")
+
+
+def wait_for_tools(timeout: Optional[float] = None) -> bool:
+    """Whether the tools are registered, waiting up to ``timeout`` seconds."""
+    return _TOOLS_READY.wait(timeout)
+
+
+async def _tools_ready() -> None:
+    if not _TOOLS_READY.is_set():
+        import anyio
+        await anyio.to_thread.run_sync(_TOOLS_READY.wait)
+    if _TOOLS_FAILED:
+        raise RuntimeError(f"eda-agent's tools failed to register: {_TOOLS_FAILED[0]}. "
+                           "The server log has the traceback.")
+
+
+if not _SERVING:
+    _register_tools()
 
 
 def _probe_port_owner(host: str, port: int) -> Optional[int]:
@@ -888,6 +1153,11 @@ def serve_mcp(no_dashboard: bool = False) -> int:
         print(launch_guard.refusal(launcher), file=sys.stderr, flush=True)
         return 2
 
+    # The tools register while the client is answered (see _register_tools).
+    if not _TOOLS_READY.is_set():
+        threading.Thread(target=_register_and_save_lists, name="register-tools",
+                         daemon=True).start()
+
     setup_logging()
     logger.info("Starting EDA Agent MCP Server")
 
@@ -901,40 +1171,53 @@ def serve_mcp(no_dashboard: bool = False) -> int:
     threading.Thread(target=housekeeping.run, args=(config.workspace_dir,),
                      name="workspace-housekeeping", daemon=True).start()
 
-    # The first 3D model would otherwise wait on a cold CadQuery import.
-    from .design.models3d import warm_cadquery
-    warm_cadquery()
-
     # Record this server and warn (stderr only) about others on the same
     # workspace. Never refuses and never stops anything: several sessions
     # at once are allowed. app_ping and app_get_status repeat the warning.
-    from . import server_registry, updates
+    from . import server_registry
     server_registry.register(config.workspace_dir)
-    # Once a day at most, in the background, while the server runs: a newer
-    # eda-agent is then reported on the next tool reply and by app_ping and
-    # app_context, never installed unasked.
-    updates.start_background_check()
-    # Altium never runs the panel's own wheel events, so the server scrolls
-    # the Config tab while the cursor is over it.
-    from .ui import panel_wheel
-    panel_wheel.start()
-    duplicate = server_registry.duplicate_warning(
-        server_registry.others(config.workspace_dir))
-    if duplicate:
-        logger.warning("%s", duplicate)
 
-    # Auto-launch the web dashboard in-process. Skip for headless / strict
-    # MCP clients that can't tolerate dashboard side-effects.
-    if no_dashboard or _dashboard_disabled_via_env():
-        logger.info("headless mode -- dashboard not started")
-        dash = None
-    else:
-        dash = _spawn_dashboard_background(host="127.0.0.1", port=8766)
+    # Everything else a server sets up beside its tools runs off the main
+    # thread, so the client's first message is answered without waiting on
+    # it: the COM library the panel scroller loads, the dashboard's web
+    # server and the update check took seconds there on a busy machine,
+    # inside the 30 seconds a client gives a server to answer.
+    dash_holder: list = []
+
+    def start_extras() -> None:
+        try:
+            # The first 3D model would otherwise wait on a cold CadQuery import.
+            from .design.models3d import warm_cadquery
+            warm_cadquery()
+            # Once a day at most, while the server runs: a newer eda-agent is
+            # then reported on the next tool reply and by app_ping and
+            # app_context, never installed unasked.
+            from . import updates
+            updates.start_background_check()
+            # Altium never runs the panel's own wheel events, so the server
+            # scrolls the Config tab while the cursor is over it.
+            from .ui import panel_wheel
+            panel_wheel.start()
+            duplicate = server_registry.duplicate_warning(
+                server_registry.others(config.workspace_dir))
+            if duplicate:
+                logger.warning("%s", duplicate)
+            # The web dashboard, in-process. Skipped for headless / strict
+            # MCP clients that can't tolerate dashboard side-effects.
+            if no_dashboard or _dashboard_disabled_via_env():
+                logger.info("headless mode -- dashboard not started")
+            else:
+                dash_holder.append(_spawn_dashboard_background(host="127.0.0.1", port=8766))
+        except Exception:  # noqa: BLE001 - none of these is needed to serve
+            logger.exception("A startup step beside the tools failed")
+
+    threading.Thread(target=start_extras, name="startup-extras", daemon=True).start()
 
     code = 0
     try:
         code = _run_stdio(lambda: mcp.run(transport="stdio"))
     finally:
+        dash = dash_holder[0] if dash_holder else None
         # Shut down the in-process Werkzeug server so the process can
         # actually exit. Werkzeug's request-handler threads aren't
         # daemonic, so without this they keep the process alive past
@@ -1286,8 +1569,9 @@ def main() -> int:
             and os.environ.get("EDA_AGENT_RELOAD") == "1":
         # Development: a proxy runs the server as a child and restarts it
         # when the source changes, so the client never reconnects.
+        from . import early
         from .devproxy import main as reload_main
-        return reload_main(sys.argv[1:])
+        return reload_main(sys.argv[1:], stdin=early.state.stdin)
 
     if args.command is None or args.command == "serve":
         # Honour the flag whether it was given at the top level

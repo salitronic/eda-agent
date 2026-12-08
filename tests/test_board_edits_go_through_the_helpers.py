@@ -161,7 +161,7 @@ def test_the_server_does_not_use_the_reload_proxy_unless_asked(monkeypatch):
     import eda_agent.server as server
 
     called = []
-    monkeypatch.setattr(devproxy, "main", lambda args: called.append(args) or 0)
+    monkeypatch.setattr(devproxy, "main", lambda args, **kw: called.append(args) or 0)
     monkeypatch.setattr(server, "serve_mcp", lambda **k: 7)
     monkeypatch.delenv("EDA_AGENT_RELOAD", raising=False)
     monkeypatch.setattr("sys.argv", ["eda-agent"])

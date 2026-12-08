@@ -58,24 +58,9 @@ from .conventions import register_convention_tools
 from .altium365 import register_altium365_tools
 from .requests import register_request_prompts
 
-# Recognised backends. "altium" is the default and stays the full historical
-# suite; "kicad" exposes only the KiCad-native tools; "easyeda" drives
-# EasyEDA Pro through its extension API; "both" unions Altium and KiCad for
-# the rare user who drives both EDA tools from one server.
-#
-# "both" deliberately does NOT include easyeda. It exists for the two
-# desktop tools a user is likely to run side by side, and quietly widening
-# it would change what an existing setting means.
-BACKENDS = ("altium", "kicad", "easyeda", "both")
-DEFAULT_BACKEND = "altium"
-
-# "full" advertises every tool. "minimal" registers them all internally
-# but advertises only tool_catalog + tool_invoke, for MCP clients that
-# cap tool count or stall serializing hundreds of schemas at startup.
-# See eda_agent.tools.registry for why this beats merging tools into
-# generic dispatchers.
-TOOLSETS = ("full", "minimal")
-DEFAULT_TOOLSET = "full"
+# The backends and toolsets live in ..surface, which loads nothing else, so
+# the server can read them before any tool module is imported.
+from ..surface import BACKENDS, DEFAULT_BACKEND, DEFAULT_TOOLSET, TOOLSETS  # noqa: E402
 
 #: Design tools that compute over a plan and never touch a bridge, so
 #: they work on any backend.
