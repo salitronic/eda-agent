@@ -1,4 +1,4 @@
-# Release verification: 2026.12.07.1
+# Release verification: 2026.12.08.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -444,7 +444,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.07.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.08.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.6.dev0`.
 
 Those are two different versions and they fail differently.
