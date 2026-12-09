@@ -3411,7 +3411,8 @@ def register_project_tools(mcp):
         it when it has one, and with ``kind="remove"`` deletes it, varied
         parameter values included, so the part follows the base design
         again. Parameter values: ``proj_set_parameter_variation``. The part is found by its
-        designator in the compiled project; the entry is read back.
+        designator in the compiled project; the entry is read back. An
+        entry made before the part was renamed takes its new designator.
 
         Args:
             variant: The variant's name or description.
@@ -3433,8 +3434,9 @@ def register_project_tools(mcp):
 
         Returns:
             ``before`` and ``after`` (the entry's kind, or "none"),
-            ``alternate_part``, ``alternate_link``, ``unique_id`` and
-            ``applied``.
+            ``alternate_part``, ``alternate_link``, ``unique_id``,
+            ``designator_was`` (the entry's old designator when it was
+            rewritten, else "") and ``applied``.
         """
         kind = kind.strip().lower()
         if kind not in ("fitted", "not_fitted", "alternate", "remove"):
@@ -3489,8 +3491,10 @@ def register_project_tools(mcp):
 
         Returns:
             ``parameters`` (the part's varied values afterwards),
-            ``entry_created``, ``not_on_part`` (names the part does not
-            carry, written anyway), ``not_applied`` and ``applied``.
+            ``entry_created``, ``designator_was`` (as
+            proj_set_component_variation), ``not_on_part`` (names the part
+            does not carry, written anyway), ``not_applied`` and
+            ``applied``.
         """
         if not variant.strip() or not designator.strip():
             return {"ok": False, "reason": "variant and designator are required"}

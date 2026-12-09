@@ -5527,6 +5527,25 @@ Begin
 End;
 
 {..............................................................................}
+{ RefreshVariationDesignator - write Desig into an existing variant entry     }
+{ whose designator text is another. A part renamed after its entry was made   }
+{ keeps the old text, which the variant matrix and ERC read as another part   }
+{ (#543). Returns the old text when it was changed, else ''.                  }
+{..............................................................................}
+Function RefreshVariationDesignator(CompVar : IComponentVariation; Desig : String) : String;
+Var
+    Old : String;
+Begin
+    Result := '';
+    If (CompVar = Nil) Or (Desig = '') Then Exit;
+    Old := '';
+    Try Old := CompVar.DM_PhysicalDesignator; Except Exit; End;
+    If Old = Desig Then Exit;
+    CompVar.DM_SetPhysicalDesignator(Desig);
+    Result := Old;
+End;
+
+{..............................................................................}
 { Proj_SetComponentVariation - add, change or remove one part's entry in a    }
 { project variant: IProjectVariant.DM_AddComponentVariation,                  }
 { DM_RemoveComponentVariation and the IComponentVariation DM_Set* writers     }
@@ -5540,7 +5559,7 @@ End;
 Function Proj_SetComponentVariation(Params : String; RequestId : String) : String;
 Var
     ProjectPath, VarWanted, Desig, KindStr, AltPart, UniqueId, Before, After : String;
-    AltLib, AltRef, AltFp, LinkJson : String;
+    AltLib, AltRef, AltFp, LinkJson, CompDesig, WasDesig : String;
     Link : IComponentLibraryLink;
     Workspace : IWorkspace;
     Project : IProject;
@@ -5600,6 +5619,8 @@ Begin
     End;
 
     UniqueId := '';
+    CompDesig := '';
+    WasDesig := '';
     FlatDoc := Nil;
     Try FlatDoc := Project.DM_DocumentFlattened; Except End;
     If FlatDoc <> Nil Then
@@ -5612,6 +5633,7 @@ Begin
             If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
             Begin
                 UniqueId := Comp.DM_UniqueId;
+                CompDesig := Comp.DM_PhysicalDesignator;
                 Break;
             End;
         End;
@@ -5652,8 +5674,9 @@ Begin
         Begin
             CompVar := Variant.DM_AddComponentVariation;
             CompVar.DM_SetUniqueId(UniqueId);
-            CompVar.DM_SetPhysicalDesignator(Desig);
-        End;
+            CompVar.DM_SetPhysicalDesignator(CompDesig);
+        End
+        Else WasDesig := RefreshVariationDesignator(CompVar, CompDesig);
         CompVar.DM_SetVariationKind(Kind);
         If AltPart <> '' Then CompVar.DM_SetAlternatePart(AltPart);
         { The alternate's library link. Without one Altium saves the entry
@@ -5695,8 +5718,9 @@ Begin
     MarkDocDirtyByPath(Project.DM_ProjectFullPath);
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('variant', Variant.DM_Description) + ','
-        + JsonStr('designator', Desig) + ','
+        + JsonStr('designator', CompDesig) + ','
         + JsonStr('unique_id', UniqueId) + ','
+        + JsonStr('designator_was', WasDesig) + ','
         + JsonStr('before', Before) + ','
         + JsonStr('after', After) + ','
         + JsonStr('alternate_part', AltPart) + ','
@@ -5926,7 +5950,7 @@ End;
 Function Proj_SetParameterVariation(Params : String; RequestId : String) : String;
 Var
     ProjectPath, VarWanted, Desig, SetStr, ClearStr, Item, PName, PValue : String;
-    Unknown, Missed, Response : String;
+    Unknown, Missed, Response, WasDesig : String;
     Workspace : IWorkspace;
     Project : IProject;
     Variant : IProjectVariant;
@@ -5977,6 +6001,12 @@ Begin
             Desig + ' is not fitted in ' + VarWanted + '; set it fitted or alternate first');
         Exit;
     End;
+
+    { Only an entry found by the part's own unique id is the part's: one    }
+    { found by designator text may be the entry of a part renamed away.    }
+    WasDesig := '';
+    If (CompVar <> Nil) And (CompVar.DM_UniqueId = Comp.DM_UniqueId) Then
+        WasDesig := RefreshVariationDesignator(CompVar, Comp.DM_PhysicalDesignator);
 
     SetItems := TStringList.Create;
     ClearItems := TStringList.Create;
@@ -6083,6 +6113,7 @@ Begin
         JsonStr('variant', VariantLabel(Variant)) + ','
         + JsonStr('designator', Comp.DM_PhysicalDesignator) + ','
         + JsonStr('unique_id', Comp.DM_UniqueId) + ','
+        + JsonStr('designator_was', WasDesig) + ','
         + JsonBool('entry_created', Created) + ','
         + JsonRaw('parameters', ParamVariationsJson(CompVar)) + ','
         + JsonRaw('not_on_part', '[' + Unknown + ']') + ','
