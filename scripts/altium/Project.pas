@@ -545,6 +545,7 @@ Begin
             { scratch project wrote every dirty document in the workspace,    }
             { client projects included. app_save_all is the tool for that,    }
             { and its name says so.                                           }
+            SavePassSeen := '';
             SaveProjectMembers(Project);
             { The project file too: its document list changes without the }
             { modified flag, so SaveProjectMembers alone left it unwritten. }
@@ -615,7 +616,16 @@ Begin
             End;
 
             If SaveFirst Then
-                SaveProjectMembers(Project)
+            Begin
+                { A fresh pass: a document written by an earlier save in this }
+                { session was skipped as already seen, and Altium then asked  }
+                { about it on close. The project file is written as proj_save }
+                { writes it: a variant change leaves Altium's modified flag   }
+                { unset, so the close asked about the project too.            }
+                SavePassSeen := '';
+                SaveProjectMembers(Project);
+                SaveProjectFile(Project);
+            End
             Else
             Begin
                 { DISCARD BEFORE CLOSING, then check the discard took. A close }
@@ -5422,8 +5432,12 @@ Begin
     { that file is written. This saves the project's own members rather   }
     { than the workspace, for the reason proj_close was changed: a        }
     { workspace-wide save can raise an Unsaved Changes prompt naming a    }
-    { project the caller never mentioned.                                 }
+    { project the caller never mentioned. The project file is written    }
+    { even when Altium does not mark it modified, which a variant change }
+    { does not.                                                          }
+    SavePassSeen := '';
     SaveProjectMembers(Project);
+    SaveProjectFile(Project);
 
     Result := BuildSuccessResponse(RequestId,
         JsonObj(
