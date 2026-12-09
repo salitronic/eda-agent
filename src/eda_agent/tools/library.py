@@ -7698,6 +7698,14 @@ def register_library_tools(mcp):
             shared = {k: v for k, v in (("new_name", new_name),
                                         ("component_name", component_name),
                                         ("library_path", library_path)) if v}
+            takes = {"new_name", "component_name", "library_path",
+                     "component_index"}
+            for n, item in enumerate(items):
+                unknown = sorted(k for k in item if k not in takes)
+                if unknown:
+                    return {"ok": False, "reason": f"items[{n}] takes no "
+                            f"argument {', '.join(unknown)}; nothing was sent",
+                            "takes": sorted(takes)}
             merged = [{**shared, **i} for i in items]
             libraries = {m.get("library_path", "") for m in merged}
             by_name = all(m.get("component_name") and m.get("new_name")

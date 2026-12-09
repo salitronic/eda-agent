@@ -343,3 +343,37 @@ def test_an_item_that_placed_nothing_and_failed_counts_as_failed():
     assert tool_bulk._failed({"placed": 0, "failed": 1, "total": 1})
     assert not tool_bulk._failed({"placed": 1, "failed": 0, "total": 1})
     assert not tool_bulk._failed({"placed": 2, "failed": 1, "total": 3})
+
+
+@pytest.mark.parametrize("tool,item", [
+    ("obj_create", {"object_type": "eLabel", "properties": "Text=B"}),
+    ("obj_modify", {"object_type": "eLabel", "filter": "Text=B", "set": "Text=C"}),
+    ("obj_delete", {"object_type": "eLabel", "filter": "Text=B"}),
+])
+def test_an_item_naming_its_own_document_is_refused_before_anything_is_sent(
+        monkeypatch, tool, item):
+    # A per-item target_document was dropped: every object went onto the
+    # sheet in front and the reply counted them all created (#542).
+    tools, bridge = _generic_tools(monkeypatch)
+    out = asyncio.run(tools[tool](items=[
+        {**item, "target_document": "C:/p/SheetB.SchDoc"}, item]))
+    assert out["ok"] is False and out["error"] == "TARGET_IN_ITEM"
+    assert "items[0]" in out["reason"] and "beside items" in out["reason"]
+    assert bridge.sent == []
+
+
+def test_an_item_key_the_tool_does_not_read_is_refused(monkeypatch):
+    tools, bridge = _generic_tools(monkeypatch)
+    out = asyncio.run(tools["obj_create"](object_type="eLabel", items=[
+        {"properties": "Text=A"}, {"propertys": "Text=B"}]))
+    assert out["ok"] is False and "items[1] takes no argument propertys" in out["reason"]
+    assert "properties" in out["takes"]
+    assert bridge.sent == []
+
+
+def test_a_rename_item_key_the_tool_does_not_read_is_refused(monkeypatch, tmp_path):
+    tools, bridge = _library_tools(monkeypatch, tmp_path)
+    out = asyncio.run(tools["lib_rename_component"](items=[
+        {"component_name": "A", "new_name": "B", "target_document": "C:/x.SchLib"}]))
+    assert out["ok"] is False and "target_document" in out["reason"]
+    assert bridge.sent == []

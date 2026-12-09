@@ -328,10 +328,13 @@ def _set_in_mils(set_str: str, object_type: str) -> tuple[str, str]:
     return "|".join(out), ""
 
 
-def _merge_items(items: Any, shared: dict[str, Any]) -> Any:
+def _merge_items(items: Any, shared: dict[str, Any],
+                 takes: frozenset[str]) -> Any:
     """The items of a list call with the arguments given beside them;
-    an item's own value wins. A refusal dict when items is not a list of
-    dicts."""
+    an item's own value wins. A refusal dict, with nothing sent, when
+    items is not a list of dicts or an item names an argument outside
+    ``takes``: one that was dropped put every object of a call on the
+    sheet in front while each item named its own (#542)."""
     if not isinstance(items, list) or not items:
         return {"ok": False, "reason": "items must be a non-empty list of "
                                        "argument dicts"}
@@ -339,6 +342,18 @@ def _merge_items(items: Any, shared: dict[str, Any]) -> Any:
         if not isinstance(item, dict):
             return {"ok": False, "reason": f"items[{i}] is not a dict of "
                                            "arguments; nothing was sent"}
+        unknown = sorted(k for k in item if k not in takes)
+        if not unknown:
+            continue
+        if any(k in ("target_document", "target_project") for k in unknown):
+            return {"ok": False, "error": "TARGET_IN_ITEM", "reason":
+                    f"items[{i}] names {', '.join(unknown)}; a target "
+                    "applies to the whole call, so give it beside items "
+                    "and make one call per document. Nothing was sent.",
+                    "takes": sorted(takes)}
+        return {"ok": False, "reason": f"items[{i}] takes no argument "
+                f"{', '.join(unknown)}; nothing was sent",
+                "takes": sorted(takes)}
     return [{**shared, **item} for item in items]
 
 
@@ -1103,7 +1118,8 @@ def register_generic_tools(mcp):
             shared = {k: v for k, v in (("scope", scope),
                                         ("object_type", object_type),
                                         ("filter", filter), ("set", set)) if v}
-            ops = _merge_items(items, shared)
+            ops = _merge_items(items, shared, frozenset(
+                {"scope", "object_type", "filter", "set"}))
             if isinstance(ops, dict):
                 return ops
             for op in ops:
@@ -1202,7 +1218,8 @@ def register_generic_tools(mcp):
             shared = {k: v for k, v in shared.items() if v}
             if container != "document":
                 shared["container"] = container
-            ops = _merge_items(items, shared)
+            ops = _merge_items(items, shared, frozenset(
+                {"scope", "object_type", "properties", "container"}))
             if isinstance(ops, dict):
                 return ops
             return await obj_batch_create(ops)
@@ -1278,7 +1295,8 @@ def register_generic_tools(mcp):
             shared = {k: v for k, v in (("scope", scope),
                                         ("object_type", object_type),
                                         ("filter", filter)) if v}
-            ops = _merge_items(items, shared)
+            ops = _merge_items(items, shared, frozenset(
+                {"scope", "object_type", "filter"}))
             if isinstance(ops, dict):
                 return ops
             return await obj_batch_delete(ops, confirm_delete_all=confirm_delete_all)
