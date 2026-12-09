@@ -7949,12 +7949,9 @@ Begin
         Exit;
     End;
 
-    Try
-        Outline.Invalidate;
-        Outline.Rebuild;
-        Outline.Validate;
-    Except
-    End;
+    { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+    { remade the board regions from the outline alone, one region with no  }
+    { split or bend lines, and a save kept the loss (#544).                 }
 
     // Bounding rectangle, from the vertices it is reported with (see
     // OutlineExtents): the cached one went stale after a reshape.
@@ -15397,6 +15394,7 @@ Var
     LayerStack : IPCB_LayerStack_V7;
     LayerObj : IPCB_LayerObject_V7;
     BR : TCoordRect;
+    EL, EB, ER, ET : Integer;
     TrackCount, ViaCount, PadCount, CompCount : Integer;
     FillCount, TextCount, PolyCount, ConnCount : Integer;
     LayerCount : Integer;
@@ -15457,12 +15455,14 @@ Begin
         Outline := Board.BoardOutline;
         If Outline <> Nil Then
         Begin
-            Outline.Invalidate;
-            Outline.Rebuild;
-            Outline.Validate;
+            { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+            { remade the board regions from the outline alone, one region with no  }
+            { split or bend lines, and a save kept the loss (#544).                 }
             BR := Outline.BoundingRectangle;
-            BoardWidth := CoordToMilsF(BR.Right) - CoordToMilsF(BR.Left);
-            BoardHeight := CoordToMilsF(BR.Top) - CoordToMilsF(BR.Bottom);
+            EL := BR.Left; EB := BR.Bottom; ER := BR.Right; ET := BR.Top;
+            OutlineExtents(Outline, EL, EB, ER, ET);
+            BoardWidth := CoordToMilsF(ER) - CoordToMilsF(EL);
+            BoardHeight := CoordToMilsF(ET) - CoordToMilsF(EB);
             BoardArea := BoardWidth * BoardHeight;
         End;
     Except End;
@@ -23504,6 +23504,7 @@ Var
     Board : IPCB_Board;
     Outline : IPCB_BoardOutline;
     BR : TCoordRect;
+    EL, EB, ER, ET : Integer;
     SIter : IPCB_BoardIterator;
     SObj : IPCB_Primitive;
     LayerStr : String;
@@ -23526,8 +23527,11 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_OUTLINE', 'Board has no outline defined');
         Exit;
     End;
-    Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
+    { Not rebuilt, which on a rigid-flex board remade its regions (#544): }
+    { the extents come from the outline's own vertices.                    }
     BR := Outline.BoundingRectangle;
+    EL := BR.Left; EB := BR.Bottom; ER := BR.Right; ET := BR.Top;
+    OutlineExtents(Outline, EL, EB, ER, ET);
 
     LayerStr := ExtractJsonValue(Params, 'layer');
     If LayerStr = '' Then Lyr := eTopLayer
@@ -23555,11 +23559,11 @@ Begin
 
     PcbBeginEdit(0);
     Try
-        Gy := BR.Bottom + MarginC;
-        While (Gy <= BR.Top - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
+        Gy := EB + MarginC;
+        While (Gy <= ET - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
         Begin
-            Gx := BR.Left + MarginC;
-            While (Gx <= BR.Right - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
+            Gx := EL + MarginC;
+            While (Gx <= ER - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
             Begin
                 Scanned := Scanned + 1;
                 Blocked := False;
@@ -28521,7 +28525,9 @@ Begin
     Outline := Board.BoardOutline;
     If Outline <> Nil Then
     Begin
-        Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
+        { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+        { remade the board regions from the outline alone, one region with no  }
+        { split or bend lines, and a save kept the loss (#544).                 }
         For I := 0 To Outline.PointCount - 1 Do
         Begin
             Seg := Outline.Segments[I];
