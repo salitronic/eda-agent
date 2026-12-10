@@ -1,4 +1,4 @@
-# Release verification: 2026.12.09.2
+# Release verification: 2026.12.10.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -185,10 +185,11 @@ works elsewhere cannot be an undeclared identifier:
 | 48, wire tidy | `OptimizeUseOfPolylines` on a sheet | no, nowhere | medium, rewrites a sheet's wires; ran live, closed unsaved |
 | 48, pre-routes | `IsPreRoute`, `UserRouted` on tracks, arcs and vias | no, nowhere | low, ran live and cleared |
 | 48, paste openings | `PasteMaskExpansionMode`, `PasteMaskUsePercent`, `PasteMaskPercent`, `PasteMaskEnabled` on pads and vias | no, nowhere | low, ran live, board closed unsaved |
-| 49, split lines | `CreateSplitLine`, `DeleteSplitLine`, `RebuildSplitBoardRegions` on the outline | yes, `RefreshBoardOutline` (rebuild) | high, rebuilds regions; refused on a board whose regions are not all from split lines; ran live |
+| 49, split lines | `CreateSplitLine`, `DeleteSplitLine`, `RebuildSplitBoardRegions` on the outline | yes, `FlexRebuildRegions` (rebuild) | high, rebuilds regions; refused on a board whose regions are not all from split lines; ran live |
 | 49, region settings | `Locked3D` on a board region | no, nowhere | low, ran live and read back |
 | 49, layer stacks | `CreateSubstack`, `RemoveSubstack`, `EnableLayer`, `DisableLayer`, `IsFlex` on the layer stack | no, nowhere | medium, changes the stack; ran live and restored |
-| 49, bend lines | `CreateBendingLine`, `DeleteBendingLine`, `FoldIndex` on a region's bend lines | no, nowhere | low, ran live and restored |
+| 49, bend lines | `CreateBendingLine`, `DeleteBendingLine`, `FoldIndex` on a region's bend lines | yes, `FlexRestoreBends` (puts bend lines back after a rebuild) | low, ran live and restored |
+| 49, Advanced rigid-flex | `GetBoardRegionAtPoint` on the board, read against the board's own bend line list | no, nowhere | medium, split and unsplit rebuild regions and put the board's bend lines back; ran live on a copy of the #544 board, saved copy kept 2 regions, the split line and 4 bend lines |
 | 50, dielectrics | `DielectricLossTangent`, `IsStiffener`, `DielectricHeight` on a dielectric or mask layer | no, nowhere | medium, changes the stack; ran live and restored |
 | 50, stack style | `LayerStackStyle` on the master stack | no, nowhere | medium, ran live and restored |
 | 50, impedance profiles | `CreateImpedanceProfile`, `RemoveImpedanceProfile`, `CreateTraceImpedance`, `TraceMinWidth`, `UseSolderMask` | no, nowhere | low, ran live on a copy |
@@ -444,7 +445,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.09.2`, `version_match` =
+Expect `altium_script_version` = `2026.12.10.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.6.dev0`.
 
 Those are two different versions and they fail differently.

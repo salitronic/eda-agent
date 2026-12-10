@@ -2901,6 +2901,12 @@ def register_pcb_tools(mcp):
             in mils, ``radius_mils``, ``angle``, ``fold_index``),
             ``split_lines`` (by index) and ``layer_stacks``. A region is
             named in the other tools by its name or by "#<index>".
+            ``rigid_flex_advanced`` is true on a board in Advanced
+            rigid-flex mode: there the board keeps all bend lines in one
+            list, each region lists the ones whose middle lies in it
+            (``outline_index`` is the place in the board's list), and
+            ``unplaced_bend_lines`` holds those whose middle is in no
+            region, named "#unplaced" in the bend line tools.
         """
         return await _board_regions({"action": "read"})
 
@@ -2917,14 +2923,17 @@ def register_pcb_tools(mcp):
 
         Returns:
             The rigid-flex setup afterwards, with ``changed`` true when a
-            split line was added.
+            split line was added. Rebuilding the regions empties an
+            Advanced-mode board's bend lines; they are put back, and
+            ``bend_lines_not_restored`` counts any that could not be.
         """
         return await _board_regions({"action": "split", **_points(x1, y1, x2, y2)})
 
     @mcp.tool()
     async def pcb_remove_split_line(index: int) -> dict[str, Any]:
         """Remove a split line (its index from pcb_get_board_regions); the
-        regions on either side join again.
+        regions on either side join again. Bend lines are kept as in
+        pcb_split_board.
         """
         if index < 0:
             return {"ok": False, "reason": "index is 0 or more"}
@@ -2941,7 +2950,9 @@ def register_pcb_tools(mcp):
         angle in degrees and fold order (the order bends are folded in 3D).
         The region is named as pcb_get_board_regions lists it, or
         "#<index>". Altium stretches the line to the region's edges; a
-        line that does not cross the region is refused.
+        line that does not cross the region is refused. In Advanced
+        rigid-flex mode the line is kept as drawn and is refused when its
+        middle is not in the region.
 
         Returns:
             The rigid-flex setup afterwards, the new line in
@@ -2970,7 +2981,8 @@ def register_pcb_tools(mcp):
     ) -> dict[str, Any]:
         """Change a bend line's radius, angle or fold order: the region it
         belongs to and its index there, as pcb_get_board_regions lists
-        them. Read back in the region's ``bend_lines``.
+        them ("#unplaced" for a line in ``unplaced_bend_lines``). Read
+        back in the region's ``bend_lines``.
         """
         if index < 0:
             return {"ok": False, "reason": "index is 0 or more"}
@@ -2997,7 +3009,8 @@ def register_pcb_tools(mcp):
     @mcp.tool()
     async def pcb_delete_bend_line(region: str, index: int) -> dict[str, Any]:
         """Delete a bend line: the region it belongs to and its index there,
-        as pcb_get_board_regions lists them."""
+        as pcb_get_board_regions lists them ("#unplaced" for a line in
+        ``unplaced_bend_lines``)."""
         if index < 0:
             return {"ok": False, "reason": "index is 0 or more"}
         if not region.strip():

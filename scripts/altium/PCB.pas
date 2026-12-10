@@ -27456,24 +27456,106 @@ Begin
     Result := '[' + Items + ']';
 End;
 
-Function FlexBendJson(Board : IPCB_Board; BL : IPCB_BendingLine; At : Integer) : String;
+{ A bend line as JSON. OutlineAt is its place in the board's own list, or }
+{ -1 for a line a region holds.                                            }
+Function FlexBendJson(Board : IPCB_Board; BL : IPCB_BendingLine; At : Integer; OutlineAt : Integer) : String;
 Var
     P : TPoint;
     Q : TPoint;
+    Extra : String;
 Begin
     P := BL.FromPoint;
     Q := BL.ToPoint;
+    Extra := '';
+    If OutlineAt >= 0 Then Extra := ',' + JsonInt('outline_index', OutlineAt);
     Result := JsonObj(JsonInt('index', At) + ','
         + FlexPointJson(Board, 'from', P) + ','
         + FlexPointJson(Board, 'to', Q) + ','
         + JsonRaw('radius_mils', FloatToJsonStr(CoordToMilsF(BL.Radius))) + ','
         + JsonRaw('angle', FloatToJsonStr(BL.Angle)) + ','
-        + JsonInt('fold_index', BL.FoldIndex));
+        + JsonInt('fold_index', BL.FoldIndex) + Extra);
 End;
 
-{ Every board region with its bend lines, as a JSON array. Bend lines belong }
-{ to a region (measured on AD 26.11: the outline's own list was empty on a  }
-{ board whose flex regions each had one).                                   }
+{ The board region the middle of a bend line lies in, Nil when none. }
+Function FlexBendRegion(Board : IPCB_Board; BL : IPCB_BendingLine) : IPCB_BoardRegion;
+Var
+    P, Q : TPoint;
+Begin
+    P := BL.FromPoint;
+    Q := BL.ToPoint;
+    Result := Nil;
+    Try
+        Result := Board.GetBoardRegionAtPoint((P.X Div 2) + (Q.X Div 2), (P.Y Div 2) + (Q.Y Div 2));
+    Except
+        Result := Nil;
+    End;
+End;
+
+{ Whether region A is region B; two Nils are the same (no region). }
+Function FlexSameRegion(A : IPCB_BoardRegion; B : IPCB_BoardRegion) : Boolean;
+Begin
+    If (A = Nil) Or (B = Nil) Then
+        Result := (A = Nil) And (B = Nil)
+    Else
+        Result := A.I_ObjectAddress = B.I_ObjectAddress;
+End;
+
+{ Advanced mode: the bend lines of the board's own list whose middle lies }
+{ in Reg (Nil: in no region), as a JSON array, indexed within Reg.         }
+Function FlexAdvBendsJson(Board : IPCB_Board; Reg : IPCB_BoardRegion) : String;
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I, At : Integer;
+    Bends : String;
+Begin
+    Outline := Board.BoardOutline;
+    Bends := '';
+    At := 0;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        If FlexSameRegion(FlexBendRegion(Board, BL), Reg) Then
+        Begin
+            If Bends <> '' Then Bends := Bends + ',';
+            Bends := Bends + FlexBendJson(Board, BL, At, I);
+            Inc(At);
+        End;
+    End;
+    Result := '[' + Bends + ']';
+End;
+
+{ Advanced mode: the At-th bend line of the board's own list whose middle }
+{ lies in Reg (Nil: in no region), Nil when there is none.                }
+Function FlexAdvBendAt(Board : IPCB_Board; Reg : IPCB_BoardRegion; At : Integer) : IPCB_BendingLine;
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I, N : Integer;
+Begin
+    Result := Nil;
+    Outline := Board.BoardOutline;
+    N := 0;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        If FlexSameRegion(FlexBendRegion(Board, BL), Reg) Then
+        Begin
+            If N = At Then
+            Begin
+                Result := BL;
+                Exit;
+            End;
+            Inc(N);
+        End;
+    End;
+End;
+
+
+{ Every board region with its bend lines, as a JSON array. Without        }
+{ Advanced mode bend lines belong to a region (measured on AD 26.11: the   }
+{ board's own list was empty on a board whose flex regions each had one); }
+{ in Advanced mode a region lists the board's lines whose middle it holds. }
 Function FlexRegionsJson(Board : IPCB_Board) : String;
 Var
     Iter : IPCB_BoardIterator;
@@ -27483,9 +27565,11 @@ Var
     BL : IPCB_BendingLine;
     Items, StackName, Bends : String;
     I, RegIdx : Integer;
+    Adv : Boolean;
 Begin
     Items := '';
     RegIdx := 0;
+    Adv := FlexAdvanced(Board);
     Iter := Board.BoardIterator_Create;
     Try
         Iter.AddFilter_ObjectSet(MkSet(eRegionObject));
@@ -27500,19 +27584,25 @@ Begin
                 S := Nil;
                 Try S := Reg.LayerStack; Except S := Nil; End;
                 StackName := FlexStackName(S);
-                Bends := '';
-                For I := 0 To Reg.BendingLinesCount - 1 Do
+                If Adv Then
+                    Bends := FlexAdvBendsJson(Board, Reg)
+                Else
                 Begin
-                    BL := Reg.GetBendingLines(I);
-                    If Bends <> '' Then Bends := Bends + ',';
-                    Bends := Bends + FlexBendJson(Board, BL, I);
+                    Bends := '';
+                    For I := 0 To Reg.BendingLinesCount - 1 Do
+                    Begin
+                        BL := Reg.GetBendingLines(I);
+                        If Bends <> '' Then Bends := Bends + ',';
+                        Bends := Bends + FlexBendJson(Board, BL, I, -1);
+                    End;
+                    Bends := '[' + Bends + ']';
                 End;
                 If Items <> '' Then Items := Items + ',';
                 Items := Items + JsonObj(JsonInt('index', RegIdx) + ','
                     + JsonStr('name', Reg.Name) + ','
                     + JsonStr('layer_stack', StackName) + ','
                     + JsonBool('locked_3d', Reg.Locked3D) + ','
-                    + JsonRaw('bend_lines', '[' + Bends + ']'));
+                    + JsonRaw('bend_lines', Bends));
                 Inc(RegIdx);
             End;
             Prim := Iter.NextPCBObject;
@@ -27644,8 +27734,11 @@ Begin
             + JsonBool('flex', S.IsFlex) + ','
             + JsonRaw('copper_layers', FlexStackLayersJson(S)));
     End;
-    Result := JsonRaw('regions', FlexRegionsJson(Board)) + ','
-        + JsonRaw('split_lines', '[' + Splits + ']') + ','
+    Result := JsonBool('rigid_flex_advanced', FlexAdvanced(Board)) + ','
+        + JsonRaw('regions', FlexRegionsJson(Board)) + ',';
+    If FlexAdvanced(Board) Then
+        Result := Result + JsonRaw('unplaced_bend_lines', FlexAdvBendsJson(Board, Nil)) + ',';
+    Result := Result + JsonRaw('split_lines', '[' + Splits + ']') + ','
         + JsonRaw('layer_stacks', '[' + Stacks + ']');
 End;
 
@@ -27655,6 +27748,9 @@ End;
 { delete_bend | lock_3d | rename.                                              }
 {   split: x1, y1, x2, y2 (mils); unsplit: index (a split line).               }
 {   rename: region, name.                                                      }
+{ In Advanced mode bend lines live in the board's own list and a region     }
+{ lists those whose middle it holds; '#unplaced' names the lines in none,  }
+{ and a rebuild after a split keeps them.                                  }
 { Regions are rebuilt partly (RebuildSplitBoardRegions(False)) after a       }
 { split: the full rebuild threw the new line away. Any rebuild remakes the   }
 { regions from the split lines alone: on a board whose regions were not made }
@@ -27677,8 +27773,9 @@ Var
     SLine : IPCB_SplitBoardRegionWithArcs;
     P, Q : TPoint;
     Idx, Before, After, RegBefore, RegAfter : Integer;
-    Changed, Made : Boolean;
+    Changed, Made, Adv, Unplaced : Boolean;
     NewObj : IPCB_Primitive;
+    Lost : Integer;
 Begin
     Op := LowerCase(ExtractJsonValue(Params, 'action'));
     If Op = '' Then Op := 'read';
@@ -27701,6 +27798,9 @@ Begin
     Made := False;
     Before := -1;
     After := -1;
+    Lost := 0;
+    Adv := FlexAdvanced(Board);
+    Outline := Board.BoardOutline;
     If (Op = 'add_bend') Or (Op = 'split') Then
     Begin
         If (Not IsFloatStr(X1S)) Or (Not IsFloatStr(Y1S)) Or (Not IsFloatStr(X2S)) Or (Not IsFloatStr(Y2S)) Then
@@ -27747,14 +27847,14 @@ Begin
             After := Outline.GetState_SplitLineCount;
             If After > Before Then
             Begin
-                Board.RebuildSplitBoardRegions(False);
+                Lost := FlexRebuildRegions(Board, False);
                 RegAfter := FlexRegionCount(Board);
                 If RegAfter <> RegBefore + 1 Then
                 Begin
                     { The line did not cut one region in two: take it out. }
                     SLine := Outline.GetState_SplitLine(After - 1);
                     Outline.DeleteSplitLine(SLine);
-                    Board.RebuildSplitBoardRegions(False);
+                    FlexRebuildRegions(Board, False);
                     Result := BuildErrorResponse(RequestId, 'SPLIT_DID_NOT_DIVIDE',
                         'The split line did not divide a region in two (' + IntToStr(RegBefore)
                         + ' regions, then ' + IntToStr(RegAfter) + '); it was removed. Draw it '
@@ -27775,7 +27875,7 @@ Begin
             SLine := Outline.GetState_SplitLine(Idx);
             Outline.DeleteSplitLine(SLine);
             After := Outline.GetState_SplitLineCount;
-            Board.RebuildSplitBoardRegions(False);
+            Lost := FlexRebuildRegions(Board, False);
             Changed := After <> Before;
         End
         Else If Op = 'rename' Then
@@ -27797,45 +27897,88 @@ Begin
                 Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'No board region named ' + RegName);
                 Exit;
             End;
-            Before := Reg.BendingLinesCount;
-            NewObj := Reg.CreateBendingLine(P, Q, StrToIntDef(FoldS, 0),
-                MilsToCoordF(StrToFloatDef(RadS, 0)), StrToFloatDef(AngS, 0));
-            Made := NewObj <> Nil;
-            After := Reg.BendingLinesCount;
-            Changed := After <> Before;
-            { Altium stretches a bend line to the region's edges; one that   }
-            { misses the region comes back as a single point (measured on   }
-            { AD 26.11). That one is taken out again and refused.           }
-            If After > Before Then
+            If Adv Then
             Begin
-                BL := Reg.GetBendingLines(After - 1);
-                P := BL.FromPoint;
-                Q := BL.ToPoint;
-                If (P.X = Q.X) And (P.Y = Q.Y) Then
+                { The line goes into the board's own list, as drawn; it is  }
+                { listed under the region its middle lies in.                }
+                Before := Outline.GetState_BendingLinesCount;
+                NewObj := Reg.CreateBendingLine(P, Q, StrToIntDef(FoldS, 0),
+                    MilsToCoordF(StrToFloatDef(RadS, 0)), StrToFloatDef(AngS, 0));
+                Made := NewObj <> Nil;
+                After := Outline.GetState_BendingLinesCount;
+                Changed := After <> Before;
+                If After > Before Then
                 Begin
-                    Reg.DeleteBendingLine(BL);
-                    Result := BuildErrorResponse(RequestId, 'BEND_OUTSIDE_REGION',
-                        'The bend line does not cross region ' + RegName + '; it was removed. '
-                        + 'Draw it across that region.');
-                    Exit;
+                    BL := Outline.GetState_BendingLine(After - 1);
+                    If Not FlexSameRegion(FlexBendRegion(Board, BL), Reg) Then
+                    Begin
+                        Outline.DeleteBendingLine(BL);
+                        Result := BuildErrorResponse(RequestId, 'BEND_OUTSIDE_REGION',
+                            'The middle of the bend line is not in region ' + RegName
+                            + '; it was removed. Draw it across that region, its middle inside it.');
+                        Exit;
+                    End;
+                End;
+            End
+            Else
+            Begin
+                Before := Reg.BendingLinesCount;
+                NewObj := Reg.CreateBendingLine(P, Q, StrToIntDef(FoldS, 0),
+                    MilsToCoordF(StrToFloatDef(RadS, 0)), StrToFloatDef(AngS, 0));
+                Made := NewObj <> Nil;
+                After := Reg.BendingLinesCount;
+                Changed := After <> Before;
+                { Altium stretches a bend line to the region's edges; one that   }
+                { misses the region comes back as a single point (measured on   }
+                { AD 26.11). That one is taken out again and refused.           }
+                If After > Before Then
+                Begin
+                    BL := Reg.GetBendingLines(After - 1);
+                    P := BL.FromPoint;
+                    Q := BL.ToPoint;
+                    If (P.X = Q.X) And (P.Y = Q.Y) Then
+                    Begin
+                        Reg.DeleteBendingLine(BL);
+                        Result := BuildErrorResponse(RequestId, 'BEND_OUTSIDE_REGION',
+                            'The bend line does not cross region ' + RegName + '; it was removed. '
+                            + 'Draw it across that region.');
+                        Exit;
+                    End;
                 End;
             End;
         End
         Else If (Op = 'modify_bend') Or (Op = 'delete_bend') Then
         Begin
-            Reg := FlexFindRegion(Board, RegName);
-            If Reg = Nil Then
+            { In Advanced mode '#unplaced' names the lines whose middle lies }
+            { in no region (unplaced_bend_lines).                            }
+            Unplaced := Adv And (LowerCase(RegName) = '#unplaced');
+            Reg := Nil;
+            If Not Unplaced Then
             Begin
-                Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'No board region named ' + RegName);
-                Exit;
+                Reg := FlexFindRegion(Board, RegName);
+                If Reg = Nil Then
+                Begin
+                    Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'No board region named ' + RegName);
+                    Exit;
+                End;
             End;
-            If (Idx < 0) Or (Idx >= Reg.BendingLinesCount) Then
+            BL := Nil;
+            If Adv Then
+                BL := FlexAdvBendAt(Board, Reg, Idx)
+            Else If (Idx >= 0) And (Idx < Reg.BendingLinesCount) Then
+                BL := Reg.GetBendingLines(Idx);
+            If BL = Nil Then
             Begin
                 Result := BuildErrorResponse(RequestId, 'NOT_FOUND', RegName + ' has no bend line ' + IdxStr);
                 Exit;
             End;
-            BL := Reg.GetBendingLines(Idx);
-            If Op = 'delete_bend' Then
+            If (Op = 'delete_bend') And Adv Then
+            Begin
+                Before := Outline.GetState_BendingLinesCount;
+                Outline.DeleteBendingLine(BL);
+                After := Outline.GetState_BendingLinesCount;
+            End
+            Else If Op = 'delete_bend' Then
                 Reg.DeleteBendingLine(BL)
             Else
             Begin
@@ -27875,6 +28018,7 @@ Begin
         + JsonBool('created', Made) + ','
         + JsonInt('count_before', Before) + ','
         + JsonInt('count_after', After) + ','
+        + JsonInt('bend_lines_not_restored', Lost) + ','
         + FlexStateJson(Board)));
 End;
 

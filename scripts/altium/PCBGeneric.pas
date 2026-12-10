@@ -3611,6 +3611,117 @@ Begin
     T := Round(MaxY);
 End;
 
+{ Whether the board uses Advanced rigid-flex mode. There the board keeps   }
+{ every bend line in one list of its own, and Altium empties the regions'   }
+{ lists whenever it brings them up to date (measured on AD 26.11: Board    }
+{ Planning Mode's bend line command did so, keeping the board's list).     }
+Function FlexAdvanced(Board : IPCB_Board) : Boolean;
+Begin
+    Result := False;
+    Try Result := Board.GetState_RigidFlexAdvanced; Except Result := False; End;
+End;
+
+{ The board's own bend lines, seven entries each in L: from x, from y, to }
+{ x, to y, fold index, radius, angle in thousandths of a degree.          }
+Procedure FlexSaveBends(Board : IPCB_Board; L : TStringList);
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I : Integer;
+    P, Q : TPoint;
+Begin
+    Outline := Board.BoardOutline;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        P := BL.FromPoint;
+        Q := BL.ToPoint;
+        L.Add(IntToStr(P.X));
+        L.Add(IntToStr(P.Y));
+        L.Add(IntToStr(Q.X));
+        L.Add(IntToStr(Q.Y));
+        L.Add(IntToStr(BL.FoldIndex));
+        L.Add(IntToStr(BL.Radius));
+        L.Add(IntToStr(Round(BL.Angle * 1000)));
+    End;
+End;
+
+{ Whether the board's own list holds a bend line from P to Q. }
+Function FlexHasBend(Board : IPCB_Board; P : TPoint; Q : TPoint) : Boolean;
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I : Integer;
+    A, B : TPoint;
+Begin
+    Result := False;
+    Outline := Board.BoardOutline;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        A := BL.FromPoint;
+        B := BL.ToPoint;
+        If (A.X = P.X) And (A.Y = P.Y) And (B.X = Q.X) And (B.Y = Q.Y) Then
+        Begin
+            Result := True;
+            Exit;
+        End;
+    End;
+End;
+
+{ Puts back the saved bend lines a region rebuild took out of the board's }
+{ own list (it empties it, measured on AD 26.11). A region's              }
+{ CreateBendingLine adds to that list in Advanced mode. Answers how many  }
+{ saved lines are still missing.                                          }
+Function FlexRestoreBends(Board : IPCB_Board; L : TStringList) : Integer;
+Var
+    Reg : IPCB_BoardRegion;
+    I : Integer;
+    P, Q : TPoint;
+Begin
+    Result := 0;
+    Reg := Nil;
+    Try Reg := Board.GetState_BoardRegionManager.GetProperty_BoardRegion(0); Except Reg := Nil; End;
+    I := 0;
+    While I + 6 < L.Count Do
+    Begin
+        P := Point(StrToInt(L.Strings[I]), StrToInt(L.Strings[I + 1]));
+        Q := Point(StrToInt(L.Strings[I + 2]), StrToInt(L.Strings[I + 3]));
+        If Not FlexHasBend(Board, P, Q) Then
+        Begin
+            If Reg <> Nil Then
+                Reg.CreateBendingLine(P, Q, StrToInt(L.Strings[I + 4]),
+                    StrToInt(L.Strings[I + 5]), StrToInt(L.Strings[I + 6]) / 1000);
+            If Not FlexHasBend(Board, P, Q) Then Inc(Result);
+        End;
+        I := I + 7;
+    End;
+End;
+
+{ Rebuilds the layer stack regions (Full: from the outline as well as the  }
+{ split lines). In Advanced mode the rebuild empties the board's own bend  }
+{ line list (measured on AD 26.11), so the lines are saved first and put  }
+{ back. Answers how many could not be put back.                           }
+Function FlexRebuildRegions(Board : IPCB_Board; Full : Boolean) : Integer;
+Var
+    L : TStringList;
+Begin
+    Result := 0;
+    If Not FlexAdvanced(Board) Then
+    Begin
+        Board.RebuildSplitBoardRegions(Full);
+        Exit;
+    End;
+    L := TStringList.Create;
+    Try
+        FlexSaveBends(Board, L);
+        Board.RebuildSplitBoardRegions(Full);
+        Result := FlexRestoreBends(Board, L);
+    Finally
+        L.Free;
+    End;
+End;
+
 { After the outline is rewritten: Altium's own refresh of the cached size,   }
 { as the community outline scripts do (PolygonReFitBO.pas). Apart from the  }
 { caller, so these two calls are the only new identifiers in one place.      }
@@ -3622,7 +3733,7 @@ Begin
     Board.BoardOutline.SetState_XSizeYSize;
     Board.BoardOutline.GraphicallyInvalidate;
     Board.UpdateBoardOutline;
-    Board.RebuildSplitBoardRegions(True);
+    FlexRebuildRegions(Board, True);
 End;
 
 { A polygon or board outline holds one segment past PointCount: the closing }
