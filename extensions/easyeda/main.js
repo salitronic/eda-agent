@@ -3724,22 +3724,28 @@ handlers['sch.create_net_label'] = async (params) => {
 };
 
 // Whether a schematic wire passes through a point, in editor units.
-// A wire's `line` is reported both flat ([x1, y1, x2, y2, ...]) and as
-// a list of segments ([[x1, y1, x2, y2], ...]), so both are read.
+// A wire's `line` is reported either as one flat run
+// ([x1, y1, x2, y2, ...]) or as a list of runs ([[x1, y1, x2, y2, ...],
+// ...]), each run a polyline of its own. Runs are walked one at a time:
+// joining them would invent a segment from the end of one run to the
+// start of the next.
 function wireTouchesPoint(wire, x, y) {
   const raw = wire && wire.line;
   if (!Array.isArray(raw)) return false;
-  const flat = Array.isArray(raw[0]) ? raw.flat() : raw;
+  const runs = Array.isArray(raw[0]) ? raw : [raw];
   const eps = 0.5;
-  for (let i = 0; i + 3 < flat.length; i += 2) {
-    const [x1, y1, x2, y2] = flat.slice(i, i + 4);
-    if ([x1, y1, x2, y2].some((v) => typeof v !== 'number')) continue;
-    const within = (a, b, v) => v >= Math.min(a, b) - eps
-      && v <= Math.max(a, b) + eps;
-    if (!within(x1, x2, x) || !within(y1, y2, y)) continue;
-    const cross = (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1);
-    const length = Math.hypot(x2 - x1, y2 - y1) || 1;
-    if (Math.abs(cross) / length <= eps) return true;
+  const within = (a, b, v) => v >= Math.min(a, b) - eps
+    && v <= Math.max(a, b) + eps;
+  for (const run of runs) {
+    if (!Array.isArray(run)) continue;
+    for (let i = 0; i + 3 < run.length; i += 2) {
+      const [x1, y1, x2, y2] = run.slice(i, i + 4);
+      if ([x1, y1, x2, y2].some((v) => typeof v !== 'number')) continue;
+      if (!within(x1, x2, x) || !within(y1, y2, y)) continue;
+      const cross = (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1);
+      const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+      if (Math.abs(cross) / length <= eps) return true;
+    }
   }
   return false;
 }

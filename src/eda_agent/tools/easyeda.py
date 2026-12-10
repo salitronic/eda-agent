@@ -2359,8 +2359,8 @@ def register_easyeda_tools(mcp):
         sheet, which is a symbol-editor thing: a live schematic with 89
         components reported zero.
 
-        The per-component route is NOT dead, contrary to what this said
-        before. Measured on EasyEDA Pro V4.1.128:
+        Pin positions come from the per-component route. Measured on
+        EasyEDA Pro V4.1.128:
         sch_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)
         answers every pin of a placed part with its number, name and
         x/y in schematic units (mils / 10), which is what wiring needs
@@ -3646,19 +3646,19 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Draw a wire on the current schematic.
 
-        WIRES AND PARTS SHARE ONE COORDINATE SPACE. Measured on EasyEDA
-        Pro V4.1.128: pin positions from
+        END A WIRE ON A PIN'S OWN POSITION. Measured on EasyEDA Pro
+        V4.1.128: pin positions from
         ``sch_PrimitiveComponent.getAllPinsByPrimitiveId`` and the wires
-        drawn to them carried the same numbers with the same sign
-        (pin at (180, 305), wire [170, 305, 180, 305]), and the netlist
-        then put each pin on its wire's net. A pin's position, times 10
-        for mils, is where a wire to it should end. Larger y is higher
-        on the sheet.
+        drawn to them carry the same numbers with the same sign (pin at
+        (180, 305), wire [170, 305, 180, 305]), and the netlist puts each
+        pin on its wire's net. A pin's position, times 10 for mils, is
+        where a wire to it should end.
 
-        An earlier note here said the y axis points down and that
-        component and wire coordinates differ in sign. That was read off
-        one sheet whose content happened to sit at negative y, and it
-        does not hold: do not flip signs between the two.
+        A component's own x/y, as the component list reports it, is not
+        a pin position: on a live sheet it read positive y (620) beside
+        wires at negative y (-570). Wire to the pins, not to the part's
+        origin. The editor stores wire geometry exactly as given, so
+        nothing here flips a sign.
 
         The editor's own units are mils / 10, and both the wire reads
         and the component reads report them; this tool takes mils and

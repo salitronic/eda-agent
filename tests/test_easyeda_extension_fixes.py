@@ -104,6 +104,10 @@ def test_a_created_label_is_returned_untouched():
     ([0, 0, 10, 0], (5, 3), False),           # beside it
     ([0, 0, 10, 0], (12, 0), False),          # past the end
     ([0, 0, 10, 10], (5, 5), True),           # diagonal
+    ([[0, 0, 10, 0, 10, 10]], (10, 5), True),  # a run with a bend
+    # Between two separate runs there is no wire: the end of one run and
+    # the start of the next are not joined.
+    ([[0, 0, 10, 0], [20, 10, 30, 10]], (15, 5), False),
 ])
 def test_wire_touches_point(line, point, expected):
     got = _run([_TOUCHES], "", "console.log(JSON.stringify(wireTouchesPoint("
