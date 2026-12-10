@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Layer names must still resolve when EPCB_LayerId is not injected.
 
 Measured on EasyEDA Pro running in Edge: the global ``EPCB_LayerId`` is
