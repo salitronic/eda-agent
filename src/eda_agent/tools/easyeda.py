@@ -49,6 +49,63 @@ def _sch(value: float) -> float:
     return value / MILS_PER_SCHEMATIC_UNIT
 
 
+def _sch_changes(changes: dict[str, Any]) -> dict[str, Any]:
+    """A schematic component edit with x and y converted from mils.
+
+    The move tools passed x and y through untouched while every other
+    schematic tool converts, so a part asked to go to 2200 mils landed at
+    22000: off the sheet, with a successful reply. Only numbers are
+    converted; anything else is left for the editor to refuse.
+    """
+    out = dict(changes)
+    for key in ("x", "y"):
+        if isinstance(out.get(key), (int, float)) and not isinstance(
+                out.get(key), bool):
+            out[key] = _sch(out[key])
+    return out
+
+
+def _netlist_parts(raw: Any) -> dict[str, dict[str, Any]]:
+    """The netlist's parts as {unique_id: {"props", "pins"}}, any version.
+
+    Two shapes come back from sch_Netlist.getNetlist(), and every reader
+    needs the same thing out of both:
+
+    * flat (earlier editors): ``{uid: {"props": {...}, "pins": {num: net}}}``
+    * version 2.0.0, measured on EasyEDA Pro V4.1.128:
+      ``{"version": "2.0.0", "projectId": ..., "components": {uid: {"props":
+      {...}, "pinInfoMap": {num: {"net": ..., "name": ...}}}}, "designRule":
+      {...}, ...}``
+
+    Walking the 2.0.0 shape as if it were flat read its top-level keys as
+    parts: a schematic with 8 parts and 20 pins was reported as 8 parts,
+    6 of them without a designator, and 0 pins, so every pin audit
+    passed having examined nothing. Pins come out as {number: net name}
+    either way, with an unconnected pin as "".
+    """
+    if not isinstance(raw, dict):
+        return {}
+    source = raw.get("components") if isinstance(
+        raw.get("components"), dict) else raw
+    parts: dict[str, dict[str, Any]] = {}
+    for unique_id, entry in source.items():
+        if not isinstance(entry, dict):
+            continue
+        props = entry.get("props")
+        if not isinstance(props, dict):
+            continue
+        pins: dict[str, str] = {}
+        info = entry.get("pinInfoMap")
+        if isinstance(info, dict):
+            for number, pin in info.items():
+                net = pin.get("net") if isinstance(pin, dict) else pin
+                pins[str(number)] = str(net or "")
+        elif isinstance(entry.get("pins"), dict):
+            pins = {str(k): str(v or "") for k, v in entry["pins"].items()}
+        parts[str(unique_id)] = {"props": props, "pins": pins}
+    return parts
+
+
 def _point_to_segment(px: float, py: float,
                       x1: float, y1: float,
                       x2: float, y2: float) -> float:
@@ -164,6 +221,13 @@ def _call(command: str, params: dict | None = None,
     # is a property of the reply envelope, the same as verified_live.
     # Only when the key is PRESENT: a reply that never mentions
     # `created` is a read, and absence must not be read as failure.
+    # A handler that already judged its own result and said why wins:
+    # the generic sentences below would otherwise replace an explanation
+    # the editor side had the facts for (which ids survived a delete,
+    # whether a wire was under a label).
+    if out.get("ok") is False and out.get("reason"):
+        return out
+
     if "created" in out and out["created"] is None:
         return {
             "ok": False,
@@ -503,7 +567,7 @@ def _schematic_parts() -> dict[str, Any]:
                 raw = None
         if isinstance(raw, dict) and raw:
             parts = []
-            for entry in raw.values():
+            for entry in _netlist_parts(raw).values():
                 if not isinstance(entry, dict):
                     continue
                 props = entry.get("props")
@@ -925,7 +989,7 @@ def register_easyeda_tools(mcp):
             return board
 
         members: dict[str, list] = {}
-        for entry in raw.values():
+        for entry in _netlist_parts(raw).values():
             if not isinstance(entry, dict):
                 continue
             props = entry.get("props") if isinstance(entry.get("props"),
@@ -1194,7 +1258,7 @@ def register_easyeda_tools(mcp):
         out["netlist"] = parsed
         out["netlist_raw"] = raw
         if isinstance(parsed, dict):
-            out["part_count"] = len(parsed)
+            out["part_count"] = len(_netlist_parts(parsed))
         return out
 
     def _checker_result(reply: dict, what: str,
@@ -2293,18 +2357,21 @@ def register_easyeda_tools(mcp):
 
         sch_PrimitivePin.getAll() returns only pins placed loose on a
         sheet, which is a symbol-editor thing: a live schematic with 89
-        components reported zero. The per-component route the board
-        side uses does not work here either. Measured:
-        sch_PrimitiveComponent.getAllPinsByPrimitiveId,
-        .getComponentDetail, .get and sch_PrimitivePin.getAllPrimitiveId
-        ALL failed on a live schematic, the last of those taking no
-        argument at all, so it is not a question of passing the wrong
-        id. Only getAll() works on that class.
+        components reported zero.
 
-        The netlist has what those cannot give: each entry carries
-        ``pins`` as pin number to net name, alongside the props that
-        hold the designator. That is the whole of what a connectivity
-        review needs.
+        The per-component route is NOT dead, contrary to what this said
+        before. Measured on EasyEDA Pro V4.1.128:
+        sch_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)
+        answers every pin of a placed part with its number, name and
+        x/y in schematic units (mils / 10), which is what wiring needs
+        and the netlist does not carry. It is reached through
+        easyeda_invoke; this tool stays on the netlist because the
+        netlist gives every part's connectivity in one read.
+
+        The netlist carries each part's pins as pin number to net name,
+        alongside the props that hold the designator: in version 2.0.0
+        under ``components`` / ``pinInfoMap``, in earlier editors at the
+        top level under ``pins``. Both are read.
 
         A pin on no net is reported with an empty net rather than
         dropped, because an unconnected pin is the finding.
@@ -2345,7 +2412,7 @@ def register_easyeda_tools(mcp):
 
         pins: list[dict[str, Any]] = []
         without_designator = 0
-        for unique_id, entry in raw.items():
+        for unique_id, entry in _netlist_parts(raw).items():
             if not isinstance(entry, dict):
                 continue
             props = entry.get("props") if isinstance(entry.get("props"),
@@ -2372,7 +2439,7 @@ def register_easyeda_tools(mcp):
             "source": "netlist",
             "pins": pins,
             "pin_count": len(pins),
-            "parts_in_netlist": len(raw),
+            "parts_in_netlist": len(_netlist_parts(raw)),
             "unconnected_count": len(unconnected),
             "unconnected": unconnected,
         }
@@ -3579,20 +3646,23 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Draw a wire on the current schematic.
 
-        THE SCHEMATIC Y AXIS POINTS DOWN. Measured: every wire already
-        on a live sheet reports geometry like
-        ``[[400, -200, 300, -200]]``, and the editor stores exactly what
-        it is given, applying no transformation of its own. So content
-        above the origin has NEGATIVE y, and a wire meant to sit beside
-        existing content needs coordinates in that same space.
+        WIRES AND PARTS SHARE ONE COORDINATE SPACE. Measured on EasyEDA
+        Pro V4.1.128: pin positions from
+        ``sch_PrimitiveComponent.getAllPinsByPrimitiveId`` and the wires
+        drawn to them carried the same numbers with the same sign
+        (pin at (180, 305), wire [170, 305, 180, 305]), and the netlist
+        then put each pin on its wire's net. A pin's position, times 10
+        for mils, is where a wire to it should end. Larger y is higher
+        on the sheet.
 
-        This is not converted for you, because
-        ``easyeda_get_schematic_wires`` reports the editor's own
-        geometry and silently flipping the sign here would make a
-        read-modify-write land somewhere else. Note that
-        ``sch_PrimitiveComponent`` reports POSITIVE y, so the two spaces
-        differ and component coordinates cannot be used directly as wire
-        coordinates.
+        An earlier note here said the y axis points down and that
+        component and wire coordinates differ in sign. That was read off
+        one sheet whose content happened to sit at negative y, and it
+        does not hold: do not flip signs between the two.
+
+        The editor's own units are mils / 10, and both the wire reads
+        and the component reads report them; this tool takes mils and
+        converts.
 
         Args:
             points: the path, as at least two ``[x, y]`` pairs in MILS.
@@ -3753,12 +3823,14 @@ def register_easyeda_tools(mcp):
             changes: properties to set. Recognised: x, y, rotation,
                 mirror, addIntoBom, addIntoPcb, designator, name,
                 uniqueId, manufacturer, manufacturerId, supplier,
-                supplierId, and otherProperty for anything else.
+                supplierId, and otherProperty for anything else. x and
+                y are in mils, like every other schematic tool here; the
+                reply echoes the editor's own units (mils / 10).
         """
         if not changes:
             return {"ok": False, "reason": "changes must not be empty"}
         return _call("sch.set_component_properties", {
-            "primitive_id": primitive_id, "changes": dict(changes),
+            "primitive_id": primitive_id, "changes": _sch_changes(changes),
         })
 
     @mcp.tool()
@@ -3874,7 +3946,7 @@ def register_easyeda_tools(mcp):
                 except (TypeError, ValueError):
                     raw = None
             if isinstance(raw, dict):
-                for entry in raw.values():
+                for entry in _netlist_parts(raw).values():
                     if not isinstance(entry, dict):
                         continue
                     props = entry.get("props")
@@ -7854,15 +7926,21 @@ def register_easyeda_tools(mcp):
                 The inner keys are the same ones
                 ``easyeda_set_schematic_component_properties`` accepts:
                 x, y, rotation, mirror, designator, name, manufacturer
-                and the rest.
+                and the rest. x and y are in mils.
         """
         if not changes:
             return {"ok": False, "reason": "changes must not be empty"}
         problem = _bulk_changes(changes)
         if problem:
             return {"ok": False, "reason": problem}
+        converted = []
+        for change in changes:
+            item = dict(change)
+            if isinstance(item.get("changes"), dict):
+                item["changes"] = _sch_changes(item["changes"])
+            converted.append(item)
         return _call("sch.modify_components",
-                     {"changes": [dict(c) for c in changes]}, timeout=180.0)
+                     {"changes": converted}, timeout=180.0)
 
     @mcp.tool()
     async def easyeda_increment_designators(
@@ -11197,7 +11275,7 @@ def register_easyeda_tools(mcp):
                 "the netlist is empty, so nothing was checked. That is "
                 "not the same as a schematic with no problems")}
         rows = []
-        for unique_id, entry in raw.items():
+        for unique_id, entry in _netlist_parts(raw).items():
             if not isinstance(entry, dict):
                 continue
             props = entry.get("props") if isinstance(entry.get("props"),
@@ -12320,7 +12398,7 @@ def register_easyeda_tools(mcp):
         examined = 0
         skipped = 0
         pins_seen = 0
-        for entry in raw.values():
+        for entry in _netlist_parts(raw).values():
             if not isinstance(entry, dict):
                 continue
             table = entry.get("pins")

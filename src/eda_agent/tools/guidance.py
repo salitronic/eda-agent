@@ -2965,6 +2965,12 @@ def with_reach(result: dict[str, Any], reach_of) -> dict[str, Any]:
                     named.add(item.get("tool", "") if isinstance(item, dict)
                               else str(item))
     for dead in result.get("not_possible") or []:
+        # A briefing (document_kind with no task) lists dead ends by
+        # TITLE, as plain strings; a task answer lists them as dicts.
+        # Reading every entry as a dict failed every briefing with
+        # "'str' object has no attribute 'get'".
+        if not isinstance(dead, dict):
+            continue
         for item in dead.get("do_instead") or []:
             named.add(str(item))
     reach = {n: reach_of(n) for n in sorted(named) if n and reach_of(n)}

@@ -2,7 +2,7 @@
   "name": "eda-agent-bridge",
   "uuid": "2530edab303a4c3cabf72ffed20d5b9b",
   "displayName": "eda-agent bridge",
-  "version": "0.9.29",
+  "version": "0.9.30",
   "entry": "./dist/index",
   "description": "Serves eda-agent commands to a local MCP server over a WebSocket the editor dials out to.",
   "publisher": "George Saliba",

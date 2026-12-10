@@ -1668,7 +1668,43 @@ handlers['pcb.import_changes'] = async (params) => {
   }
   const uuid = typeof params.schematic_uuid === 'string'
     && params.schematic_uuid ? params.schematic_uuid : undefined;
-  return { imported: await eda.pcb_Document.importChanges(uuid) === true };
+
+  // The editor's answer is not the outcome. Measured: importChanges
+  // answered true twice on a new, empty board and no component arrived;
+  // the parts appeared only after the user applied the import by hand in
+  // the editor. So the board is read before and after, and the reply
+  // says what changed.
+  const designators = async () => new Set(
+    ((await eda.pcb_PrimitiveComponent.getAll()) || [])
+      .map((c) => c && c.designator).filter(Boolean),
+  );
+  const before = await designators();
+  const answer = await eda.pcb_Document.importChanges(uuid);
+  const after = await designators();
+  const added = [...after].filter((d) => !before.has(d)).sort();
+  const removed = [...before].filter((d) => !after.has(d)).sort();
+  const out = {
+    imported: answer === true,
+    editor_answer: answer === undefined ? null : answer,
+    components_before: before.size,
+    components_after: after.size,
+    added,
+    removed,
+    changed: added.length > 0 || removed.length > 0,
+  };
+  if (!after.size) {
+    out.ok = false;
+    out.reason = 'the board has no components after the import, whatever '
+      + 'the editor answered. EasyEDA may be showing a confirmation '
+      + 'dialog for the changes: apply it in the editor, or run Design > '
+      + 'Import Changes from Schematic there, then read the components '
+      + 'again.';
+  } else if (!out.changed) {
+    out.note = 'no component was added or removed. Either the board '
+      + 'already matched the schematic, or the editor is waiting for the '
+      + 'changes to be confirmed in a dialog.';
+  }
+  return out;
 };
 
 handlers['pcb.zoom_to_board'] = async () => ({
@@ -2123,9 +2159,15 @@ handlers['sch.modify_components'] = async (params) => {
   if (!changes.length) {
     throw new Error('changes must not be empty');
   }
-  return modifyEach(
-    (id, properties) => eda.sch_PrimitiveComponent.modify(id, properties),
-    changes);
+  const flags = await netFlagsById();
+  return modifyEach(async (id, properties) => {
+    const flag = flags.get(id);
+    if (flag) {
+      const moved = await moveNetFlag(flag, properties);
+      return moved.modified;
+    }
+    return eda.sch_PrimitiveComponent.modify(id, properties);
+  }, changes);
 };
 
 handlers['pcb.modify_components'] = async (params) => {
@@ -2146,10 +2188,106 @@ handlers['sch.set_component_properties'] = async (params) => {
   if (!property || typeof property !== 'object' || Array.isArray(property)) {
     throw new Error('changes is required and must be an object');
   }
+  const flag = await netFlagNamed(params.primitive_id);
+  if (flag) return moveNetFlag(flag, property);
   const modified = await eda.sch_PrimitiveComponent.modify(
     params.primitive_id, property);
   return { modified: modified || null };
 };
+
+// A POWER OR GROUND GLYPH CANNOT BE MODIFIED, ONLY REPLACED.
+//
+// Measured: sch_PrimitiveComponent.modify on a net flag throws
+// "仅当器件类型为元件时允许使用该函数进行修改" ("this function may only
+// modify a component whose type is part"). Rotating a GND glyph off a
+// crowded pin therefore meant deleting it by hand and placing another.
+//
+// So a geometric change to a net flag is done that way here: the flag's
+// kind and net are read, it is deleted, and a new one is created with the
+// requested x, y, rotation and mirror. If the new one cannot be created
+// the original is put back, so a failed move never loses the connection.
+// The replacement has a new primitive id, which the reply reports.
+const NET_FLAG_GEOMETRY = ['x', 'y', 'rotation', 'mirror'];
+
+// Every net flag on the sheet, by primitive id. Read once per request:
+// a bulk edit asking per item would re-read the whole sheet each time.
+async function netFlagsById() {
+  const out = new Map();
+  let all = [];
+  try {
+    all = (await eda.sch_PrimitiveComponent.getAll()) || [];
+  } catch (e) {
+    return out;
+  }
+  for (const c of all) {
+    if (c && c.componentType === 'netflag' && c.primitiveId) {
+      out.set(c.primitiveId, c);
+    }
+  }
+  return out;
+}
+
+async function netFlagNamed(primitiveId) {
+  return (await netFlagsById()).get(primitiveId) || null;
+}
+
+function netFlagKind(flag) {
+  // The glyph's library name leads with its kind ("Ground-GND",
+  // "Power-VCC"). Longest first, so AnalogGround is not read as Ground.
+  const name = String((flag.component && flag.component.name) || '');
+  const kinds = NET_FLAGS.slice().sort((a, b) => b.length - a.length);
+  return kinds.find((k) => name.toLowerCase().startsWith(k.toLowerCase()))
+    || null;
+}
+
+async function moveNetFlag(flag, property) {
+  const unsupported = Object.keys(property)
+    .filter((k) => !NET_FLAG_GEOMETRY.includes(k));
+  if (unsupported.length) {
+    throw new Error(
+      `${flag.primitiveId} is a net flag, which the editor will not modify; `
+        + `only ${NET_FLAG_GEOMETRY.join(', ')} can be changed here, by `
+        + `replacing it. Not supported: ${unsupported.join(', ')}.`,
+    );
+  }
+  const kind = netFlagKind(flag);
+  const net = flag.net || flag.name;
+  if (!kind || !net) {
+    throw new Error(
+      `${flag.primitiveId} is a net flag whose kind or net could not be `
+        + 'read, so it was left untouched rather than replaced blindly.',
+    );
+  }
+  const pick = (key, fallback) => (key in property ? property[key] : fallback);
+  const x = pick('x', flag.x);
+  const y = pick('y', flag.y);
+  const rotation = pick('rotation', flag.rotation || 0);
+  const mirror = pick('mirror', flag.mirror === true) === true;
+
+  await eda.sch_PrimitiveComponent.delete([flag.primitiveId]);
+  const created = await eda.sch_PrimitiveComponent.createNetFlag(
+    kind, net, x, y, rotation, mirror);
+  if (created) {
+    return {
+      modified: created,
+      replaced: flag.primitiveId,
+      note: 'net flags cannot be modified in place; this one was replaced, '
+        + 'so it has a new primitive id',
+    };
+  }
+  const restored = await eda.sch_PrimitiveComponent.createNetFlag(
+    kind, net, flag.x, flag.y, flag.rotation || 0, flag.mirror === true);
+  return {
+    modified: null,
+    ok: false,
+    restored: restored || null,
+    reason: `the replacement ${kind} flag for ${net} could not be created at `
+      + `(${x}, ${y}); `
+      + (restored ? 'the original was put back (with a new id).'
+        : 'putting the original back ALSO failed, so the flag is gone: '
+          + `place a ${kind} flag for ${net} at (${flag.x}, ${flag.y}).`),
+  };
+}
 
 // ---- writing to the schematic ---------------------------------------
 //
@@ -3556,8 +3694,55 @@ handlers['sch.create_net_label'] = async (params) => {
   requireNumbers(params, ['x', 'y']);
   const label = await eda.sch_PrimitiveAttribute.createNetLabel(
     params.x, params.y, name);
-  return { name, created: label || null };
+  if (label) return { name, created: label };
+
+  // Measured: twenty labels, each placed at the free end of a wire the
+  // same session had just drawn, and the editor returned nothing for
+  // every one. Why is not established. What the caller needs is the
+  // state of the point and a route that is known to work, rather than
+  // a bare "nothing created".
+  let onWire = null;
+  try {
+    const wires = (await eda.sch_PrimitiveWire.getAll()) || [];
+    onWire = wires.some((w) => wireTouchesPoint(w, params.x, params.y));
+  } catch (e) { /* left null: could not be checked */ }
+  return {
+    name,
+    created: null,
+    on_wire: onWire,
+    ok: false,
+    reason: (onWire === false
+      ? `no wire touches (${params.x}, ${params.y}); EasyEDA attaches a `
+        + 'net label to a wire, so draw the wire first or move the label '
+        + 'onto one. '
+      : `the editor declined to create a label at (${params.x}, `
+        + `${params.y}) although ${onWire ? 'a wire is there' : 'whether a '
+          + 'wire is there could not be read'}. `)
+      + 'Naming the wire itself works: easyeda_add_wire with net set '
+      + 'puts the wire on that net and the name shows on the sheet.',
+  };
 };
+
+// Whether a schematic wire passes through a point, in editor units.
+// A wire's `line` is reported both flat ([x1, y1, x2, y2, ...]) and as
+// a list of segments ([[x1, y1, x2, y2], ...]), so both are read.
+function wireTouchesPoint(wire, x, y) {
+  const raw = wire && wire.line;
+  if (!Array.isArray(raw)) return false;
+  const flat = Array.isArray(raw[0]) ? raw.flat() : raw;
+  const eps = 0.5;
+  for (let i = 0; i + 3 < flat.length; i += 2) {
+    const [x1, y1, x2, y2] = flat.slice(i, i + 4);
+    if ([x1, y1, x2, y2].some((v) => typeof v !== 'number')) continue;
+    const within = (a, b, v) => v >= Math.min(a, b) - eps
+      && v <= Math.max(a, b) + eps;
+    if (!within(x1, x2, x) || !within(y1, y2, y)) continue;
+    const cross = (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1);
+    const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+    if (Math.abs(cross) / length <= eps) return true;
+  }
+  return false;
+}
 
 handlers['lib.search_3d_models'] = async (params) => {
   const out = await librarySearch('lib_3DModel', params, true);
