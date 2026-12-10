@@ -1164,14 +1164,63 @@ handlers['pcb.primitives_in_region'] = async (params) => {
 // runtime's enum at call time. A hardcoded table here would be a second
 // copy of their numbering, silently wrong the day they insert a layer.
 
+// The layer enum, rebuilt from the editor's own layer list when the
+// runtime does not inject EPCB_LayerId as a global.
+//
+// Measured on EasyEDA Pro in Edge: EPCB_LayerId is absent while
+// pcb_Layer.getAllLayers() answers with every layer as {id, name}, e.g.
+// {id: 1, name: "Top Layer"}, {id: 11, name: "Board Outline Layer"},
+// {id: 12, name: "Multi-Layer"}. Without this, every command that takes
+// a layer failed, so no track, outline or pour could be drawn at all.
+//
+// The numbers still come from the running editor, never from a table
+// here, so the rule above holds: nothing in this file is a copy of
+// their numbering. Names are normalised to the enum's member style:
+// "Top Silkscreen Layer" -> TOP_SILKSCREEN, "Multi-Layer" -> MULTI,
+// "Inner1" -> INNER1 and INNER_1.
+let layerEnumFromEditor = null;
+
+function layerKeysFor(displayName) {
+  const base = String(displayName)
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_')
+    .replace(/_LAYER$/, '');
+  const keys = [base];
+  const inner = /^INNER_?(\d+)$/.exec(base);
+  if (inner) keys.push(`INNER${inner[1]}`, `INNER_${inner[1]}`);
+  return keys;
+}
+
+async function primeLayerEnum() {
+  const injected = typeof globalThis !== 'undefined'
+    ? globalThis.EPCB_LayerId : undefined;
+  if (injected || layerEnumFromEditor) return;
+  if (!eda.pcb_Layer || typeof eda.pcb_Layer.getAllLayers !== 'function') {
+    return;
+  }
+  const layers = await eda.pcb_Layer.getAllLayers();
+  if (!Array.isArray(layers) || !layers.length) return;
+  const built = {};
+  for (const layer of layers) {
+    if (!layer || typeof layer.id !== 'number' || !layer.name) continue;
+    for (const key of layerKeysFor(layer.name)) {
+      if (!(key in built)) built[key] = layer.id;
+    }
+  }
+  if (Object.keys(built).length) layerEnumFromEditor = built;
+}
+
 // Read an enum EasyEDA injects as a bare global, without assuming it is
 // there. Passing the identifier directly to a function would throw
 // ReferenceError at the call site before any check inside could run, and
 // that error names neither the enum nor the fact that it takes out every
 // placement command at once.
 function injectedEnum(name) {
-  const found = typeof globalThis !== 'undefined'
+  let found = typeof globalThis !== 'undefined'
     ? globalThis[name] : undefined;
+  if ((found === undefined || found === null) && name === 'EPCB_LayerId') {
+    found = layerEnumFromEditor;
+  }
   if (found === undefined || found === null) {
     throw new Error(
       `${name} is not available in this EasyEDA runtime, so no name from `
@@ -3951,6 +4000,17 @@ async function dispatch(raw) {
   if (missing) {
     send({ id: id, error: missing });
     return;
+  }
+
+  // Layer names resolve through injectedEnum, which is synchronous; the
+  // fallback it reads when EPCB_LayerId is absent has to be built from
+  // an async editor call, so it is built here, once, before any board
+  // command can need it. A failure leaves the old, explicit error in
+  // place rather than hiding it.
+  if (command.startsWith('pcb.')) {
+    try {
+      await primeLayerEnum();
+    } catch (e) { /* injectedEnum still reports the missing enum */ }
   }
 
   try {
