@@ -183,6 +183,11 @@ handlers['system.ping'] = async () => ({
   // Reported rather than assumed, so the Python side can tell which
   // document the answers refer to.
   document: await currentDocumentKind(),
+  // WHICH document, not only which kind. Two pages holding the same
+  // PCB look identical by kind, and a save from the one that never
+  // loaded the other's saves overwrites them; the bridge refuses a save
+  // while it cannot tell the pages apart, and this is how it can.
+  document_uuid: await currentDocumentUuid(),
   // Why the extension did or did not reconnect on its own.
   //
   // Auto-reconnect has now been wrong twice, both times because it was
@@ -485,6 +490,18 @@ handlers['system.capabilities'] = async () => {
     })(),
   };
 };
+
+// The uuid of the document in front, or null when the editor will not
+// say. Measured: dmt_SelectControl.getCurrentDocumentInfo() answers
+// {documentType, uuid, tabId, parentProjectUuid} on a PCB tab.
+async function currentDocumentUuid() {
+  try {
+    const info = await eda.dmt_SelectControl.getCurrentDocumentInfo();
+    return info && info.uuid ? String(info.uuid) : null;
+  } catch (e) {
+    return null;
+  }
+}
 
 async function currentDocumentKind() {
   // A command aimed at the PCB is meaningless on a schematic tab, and
@@ -1658,6 +1675,68 @@ handlers['pcb.zoom_to_board'] = async () => ({
   zoomed: await eda.pcb_Document.zoomToBoardOutline() === true,
 });
 
+// Delete primitives by id and report what was ACTUALLY deleted, read
+// back from the document.
+//
+// Measured on a live board: fourteen track ids were passed to delete,
+// the editor answered true, and every one of them was still there.
+// EasyEDA re-ids a track when it splits or merges it, so several of the
+// ids had been retired, and a batch containing an id the document no
+// longer has deleted nothing at all. The handler reported
+// {deleted: true, count: 14} because count was the length of the
+// request and deleted was the editor's answer, neither of which says
+// what happened to the board.
+//
+// So ids are checked against the document first, only the ones present
+// are sent, and the outcome is read back. Anything short of every
+// requested id gone is ok: false with the ids that were not found and
+// the ids that survived, so a caller can re-read and retry precisely.
+async function deleteAndVerify(cls, ids, kind) {
+  if (typeof cls.getAllPrimitiveId !== 'function') {
+    // Nothing to read back with: report the editor's answer, and say
+    // that it is only that.
+    const answer = await cls.delete(ids);
+    return {
+      deleted: answer === true, count: ids.length, kind,
+      verified: false,
+    };
+  }
+  const before = new Set(((await cls.getAllPrimitiveId()) || []).map(String));
+  const present = ids.filter((id) => before.has(String(id)));
+  const notFound = ids.filter((id) => !before.has(String(id)));
+  const answer = present.length ? await cls.delete(present) : null;
+  const after = new Set(((await cls.getAllPrimitiveId()) || []).map(String));
+  const deletedIds = present.filter((id) => !after.has(String(id)));
+  const stillPresent = present.filter((id) => after.has(String(id)));
+  const out = {
+    deleted: deletedIds.length === ids.length,
+    count: deletedIds.length,
+    requested: ids.length,
+    kind,
+    deleted_ids: deletedIds,
+    not_found: notFound,
+    still_present: stillPresent,
+    editor_answer: answer,
+    verified: true,
+  };
+  if (!out.deleted) {
+    const parts = [`${deletedIds.length} of ${ids.length} ${kind} `
+      + 'primitive(s) deleted.'];
+    if (notFound.length) {
+      parts.push(`${notFound.length} id(s) are not on the document; `
+        + 'EasyEDA re-ids a track when it splits or merges it, so read '
+        + 'the ids again before retrying.');
+    }
+    if (stillPresent.length) {
+      parts.push(`${stillPresent.length} id(s) are still present after `
+        + 'the editor\'s delete call.');
+    }
+    out.ok = false;
+    out.reason = parts.join(' ');
+  }
+  return out;
+}
+
 const SCH_DELETERS = {
   wire: () => eda.sch_PrimitiveWire,
   text: () => eda.sch_PrimitiveText,
@@ -1686,8 +1765,7 @@ handlers['sch.delete_primitives'] = async (params) => {
   if (!ids.length) {
     throw new Error('primitive_ids is required and must not be empty');
   }
-  const deleted = await SCH_DELETERS[kind]().delete(ids);
-  return { deleted: deleted === true, count: ids.length, kind };
+  return deleteAndVerify(SCH_DELETERS[kind](), ids, kind);
 };
 
 // ---- layers ---------------------------------------------------------
@@ -2416,8 +2494,7 @@ handlers['pcb.delete_primitives'] = async (params) => {
   if (!ids.length) {
     throw new Error('primitive_ids is required and must not be empty');
   }
-  const deleted = await DELETERS[kind]().delete(ids);
-  return { deleted: deleted === true, count: ids.length, kind };
+  return deleteAndVerify(DELETERS[kind](), ids, kind);
 };
 
 handlers['pcb.navigate'] = async (params) => {
