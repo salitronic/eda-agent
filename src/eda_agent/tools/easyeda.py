@@ -3516,7 +3516,10 @@ def register_easyeda_tools(mcp):
         }, timeout=120.0)
         if not outcome.get("ok"):
             return outcome
-        summary["deleted"] = outcome.get("deleted", len(ids))
+        # The count the extension read back from the board, not the
+        # length of the request: those differed on a live board, where
+        # a delete answered true and removed nothing.
+        summary["deleted"] = outcome.get("count", len(ids))
         summary["delete_result"] = outcome
         return summary
 
