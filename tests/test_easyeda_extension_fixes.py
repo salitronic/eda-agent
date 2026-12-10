@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Extension handlers that reported success for nothing, run for real.
 
 Each test extracts the handler and its helpers from main.js verbatim and
