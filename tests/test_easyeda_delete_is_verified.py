@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """A delete reports what left the document, not what was asked for.
 
 Measured on a live board: fourteen track ids passed to delete, the

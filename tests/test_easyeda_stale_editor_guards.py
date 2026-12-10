@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Stale editor pages must not be counted, routed to, or saved from.
 
 Measured in one live session:
@@ -17,11 +18,13 @@ listens on a port.
 
 from __future__ import annotations
 
+import select
 import socket
 import time
 
 import pytest
 
+from tests.conftest import wait_until
 from eda_agent.bridge.easyeda_bridge import (
     EasyEdaAmbiguousEditorError,
     EasyEdaBridge,
@@ -61,8 +64,8 @@ def bridge():
 def test_a_socket_the_peer_closed_is_evicted(bridge):
     ours, theirs = _connect(bridge)
     theirs.close()
-    time.sleep(0.05)
-    assert bridge.status()["editors_connected"] == 0
+    wait_until(lambda: bridge.status()["editors_connected"] == 0,
+               message="a socket the peer closed was never evicted")
     assert ours.fileno() < 0, "an evicted socket should be closed here too"
 
 
@@ -75,7 +78,8 @@ def test_waiting_data_is_not_consumed_by_the_check(bridge):
     """The check peeks; it must leave a live editor's frame for the reader."""
     ours, theirs = _connect(bridge)
     theirs.sendall(b"frame")
-    time.sleep(0.05)
+    wait_until(lambda: select.select([ours], [], [], 0)[0],
+               message="the sent frame never became readable")
     assert bridge.status()["editors_connected"] == 1
     ours.settimeout(1.0)
     assert ours.recv(5) == b"frame"
@@ -84,7 +88,8 @@ def test_waiting_data_is_not_consumed_by_the_check(bridge):
 def test_a_busy_socket_is_not_peeked(bridge):
     ours, theirs = _connect(bridge)
     theirs.close()
-    time.sleep(0.05)
+    wait_until(lambda: select.select([ours], [], [], 0)[0],
+               message="the peer's close never became visible")
     with bridge._lock:
         bridge._busy.add(ours)
     assert bridge.status()["editors_connected"] == 1
@@ -95,9 +100,8 @@ def test_evicting_the_active_socket_falls_back_to_a_live_one(bridge):
     dead, dead_peer = _connect(bridge)
     assert bridge._client is dead
     dead_peer.close()
-    time.sleep(0.05)
-    bridge.status()
-    assert bridge._client is live
+    wait_until(lambda: (bridge.status(), bridge._client is live)[1],
+               message="the active socket never fell back to the live one")
 
 
 # ---- the save guard ------------------------------------------------------
