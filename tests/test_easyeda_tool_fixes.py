@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Defects found driving a live EasyEDA Pro session, pinned.
 
 * tool_guide with a document kind and no task failed every time with
