@@ -90,6 +90,11 @@ class DrawingDim:
             raise SpecError("a drawing dimension is an object {from, to, mm, "
                             "axis, between} or {pad, mm, axis}")
         d = dict(value)
+        if "not_built" in d:
+            raise SpecError("a number that measures nothing built goes in "
+                            "drawing_numbers as {mm, not_built}, not in "
+                            "drawing_dims: a drawing dimension places a number "
+                            f"on what is built; got {sorted(d)}")
         axis = str(d.get("axis") or "").strip().lower()
         if axis not in ("", "x", "y"):
             raise SpecError(f"drawing dimension axis is x, y or empty, not {axis!r}")
