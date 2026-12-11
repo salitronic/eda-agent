@@ -691,11 +691,46 @@ class EasyEdaBridge:
         if not readable:
             return False
         try:
-            return sock.recv(1, socket.MSG_PEEK) == b""
+            waiting = sock.recv(65536, socket.MSG_PEEK)
         except (BlockingIOError, socket.timeout):
             return False
         except OSError:
             return True
+        if waiting == b"":
+            return True
+        # A BROWSER DOES NOT JUST HANG UP. WebSocket.close() sends a
+        # close frame and then FIN, and nothing reads an idle socket,
+        # so the frame sits in front of the end of stream and a
+        # one-byte peek saw data: "live", forever. Measured: every
+        # extension re-attach left its old socket here in CLOSE_WAIT,
+        # and one editor was reported as twelve. A peer that has sent
+        # close sends nothing more (RFC 6455 5.5.1), so a close frame
+        # among the waiting bytes is as final as the end of stream.
+        return self._announces_close_locked(sock, waiting)
+
+    def _announces_close_locked(self, sock: socket.socket,
+                                waiting: bytes) -> bool:
+        """Whether the bytes not yet read include a whole close frame.
+
+        Parsed after what the reader already pulled off this socket, so
+        a frame split across the two is still found in step.
+        """
+        info = self._conns.get(sock)
+        data = bytes(info["buffer"]) if info is not None else b""
+        data += waiting
+        while data:
+            try:
+                parsed = parse_frame(data)
+            except FrameError:
+                # Not ours to judge: the reader reports it with context.
+                return False
+            if parsed is None:
+                return False
+            opcode, _, consumed = parsed
+            if opcode == OPCODE_CLOSE:
+                return True
+            data = data[consumed:]
+        return False
 
     #: Which document runtime a command namespace needs. Namespaces not
     #: listed here exist in every runtime (lib, proj, sys, system, dmt,

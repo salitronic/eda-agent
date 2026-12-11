@@ -29,6 +29,7 @@ from eda_agent.bridge.easyeda_bridge import (
     EasyEdaAmbiguousEditorError,
     EasyEdaBridge,
 )
+from eda_agent.bridge.websocket import OPCODE_CLOSE, OPCODE_TEXT
 
 
 _PAIRS: list[tuple[socket.socket, socket.socket]] = []
@@ -83,6 +84,46 @@ def test_waiting_data_is_not_consumed_by_the_check(bridge):
     assert bridge.status()["editors_connected"] == 1
     ours.settimeout(1.0)
     assert ours.recv(5) == b"frame"
+
+
+def _client_frame(payload: bytes, opcode: int) -> bytes:
+    """A masked frame as a browser sends it."""
+    mask = b"\x11\x22\x33\x44"
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return bytes([0x80 | opcode, 0x80 | len(payload)]) + mask + masked
+
+
+def test_a_page_that_sent_close_then_hung_up_is_evicted(bridge):
+    """WebSocket.close() sends a close frame before FIN. Nothing reads an
+    idle socket, so the frame sits ahead of the end of stream; a one-byte
+    peek saw it and kept the socket, in CLOSE_WAIT, for good."""
+    ours, theirs = _connect(bridge)
+    theirs.sendall(_client_frame(b"\x03\xe8", OPCODE_CLOSE))
+    theirs.shutdown(socket.SHUT_WR)
+    wait_until(lambda: bridge.status()["editors_connected"] == 0,
+               message="a page that sent close was never evicted")
+    assert ours.fileno() < 0
+
+
+def test_a_close_frame_split_across_the_read_buffer_is_found(bridge):
+    ours, theirs = _connect(bridge)
+    frame = _client_frame(b"\x03\xe8", OPCODE_CLOSE)
+    with bridge._lock:
+        bridge._conns[ours]["buffer"].extend(frame[:3])
+    theirs.sendall(frame[3:])
+    wait_until(lambda: bridge.status()["editors_connected"] == 0,
+               message="a close frame split by the reader was missed")
+
+
+def test_a_text_frame_waiting_keeps_the_page_and_its_bytes(bridge):
+    ours, theirs = _connect(bridge)
+    frame = _client_frame(b'{"id":"x"}', OPCODE_TEXT)
+    theirs.sendall(frame)
+    wait_until(lambda: select.select([ours], [], [], 0)[0],
+               message="the sent frame never became readable")
+    assert bridge.status()["editors_connected"] == 1
+    ours.settimeout(1.0)
+    assert ours.recv(len(frame)) == frame
 
 
 def test_a_busy_socket_is_not_peeked(bridge):
