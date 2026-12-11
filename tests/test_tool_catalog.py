@@ -55,6 +55,34 @@ def test_filter_by_category(mcp):
     assert all(t["reach"].startswith("audit(kind=") for t in members)
 
 
+def test_catalog_pages_keep_filtered_totals_and_order(mcp):
+    kwargs = {"category": "audit", "with_description": True, "with_schema": True}
+    all_matches = _payload(_call(mcp, **kwargs))
+    first = _payload(_call(mcp, **kwargs, limit=20))
+    last = _payload(_call(mcp, **kwargs, limit=20, offset=first["next_offset"]))
+    assert first["next_offset"] == 20
+    assert "next_offset" not in last
+    assert first["count"] == last["count"] == all_matches["count"]
+    assert first["categories"] == last["categories"] == all_matches["categories"]
+    assert first["tools"] + last["tools"] == all_matches["tools"]
+
+
+def test_catalog_counts_and_schema_cap_apply_to_different_scopes(mcp):
+    counts = _payload(_call(mcp, limit=0))
+    assert counts["tools"] == [] and "next_offset" not in counts
+    assert counts["count"] == sum(counts["categories"].values()) > 40
+    page = _payload(_call(mcp, limit=40, with_schema=True))
+    assert page["categories"] == counts["categories"]
+    assert len(page["tools"]) == 40
+    assert all("parameters" in t for t in page["tools"])
+    assert _payload(_call(mcp, offset=counts["count"]))["tools"] == []
+
+
+@pytest.mark.parametrize("kwargs", [{"limit": -1}, {"offset": -1}])
+def test_bad_pages_do_not_return_the_catalog(mcp, kwargs):
+    assert "error" in _payload(_call(mcp, **kwargs))
+
+
 def test_filter_by_interaction_modal(mcp):
     res = _payload(_call(mcp, interaction="modal"))
     names = {t["name"] for t in res["tools"]}

@@ -264,6 +264,19 @@ def register_meta_tools(mcp):
     which also made the minimal toolset impossible there.
     """
 
+    # FastMCP.list_tools builds a protocol object for every schema. Search
+    # the live registrations directly instead. Minimal mode uses ToolRegistry.
+    manager = getattr(mcp, "_tool_manager", None)
+
+    async def known_tool(name: str) -> bool:
+        if name in (getattr(mcp, "hidden", None) or {}):
+            return True
+        if manager is not None:
+            return manager.get_tool(name) is not None
+        if hasattr(mcp, "get"):
+            return mcp.get(name) is not None
+        return any(t.name == name for t in await mcp.list_tools())
+
     @mcp.tool()
     async def tool_catalog(
         category: str = "",
@@ -272,29 +285,22 @@ def register_meta_tools(mcp):
         query: str = "",
         with_description: bool = False,
         with_schema: bool = False,
+        limit: Optional[int] = None,
+        offset: int = 0,
     ) -> dict[str, Any]:
-        """Find tools by category, maturity, interaction or text, without
-        loading every schema.
+        """Find tools. Start with limit=0 for category counts only.
 
-        Filters (all optional, AND-combined):
-            category: core, application, project, library, generic,
-                schematic, pcb, audit, design, simulation, routing, meta,
-                parts, altium365 (and kicad on the KiCad backend). "core" is the
-                EDA-agnostic main flow and the usual start. No filter
-                returns the live ``categories`` map.
-            maturity: ``offline`` (no Altium), ``simulator`` or
-                ``live_only``.
-            interaction: readonly | silent | modal | partial. ``modal``
-                pops a blocking dialog; ``partial`` leaves the job
-                incomplete.
-            query: case-insensitive substring of the name or description.
-            with_description: include the one-line summary per tool.
-            with_schema: include parameters and required list; needed
-                before tool_invoke under the minimal toolset. Capped, so
-                filter first.
+        All filters combine. query matches part of a name or description,
+        ignoring case. Categories include core (cross-editor tools),
+        application, project, library, generic, schematic, pcb, audit, design,
+        simulation, routing, meta, parts, altium365 and kicad.
+        maturity is offline, simulator or live_only. interaction is readonly,
+        silent, modal (blocking dialog) or partial (job left incomplete).
 
-        Returns ``{count, tools:[{name, category, maturity, interaction
-        [, description][, parameters, required]}], categories:{cat: n}}``.
+        count and categories cover all matches. tools lists up to limit
+        matches (default all) by category then name. Pass next_offset as
+        offset to continue. with_description adds summaries. with_schema
+        adds parameters and required names for pages of at most 40 tools.
         """
         from .metadata import tool_metadata
 
@@ -302,84 +308,76 @@ def register_meta_tools(mcp):
 
         from .folds import reach_of
 
-        tools = list(await mcp.list_tools())
+        if offset < 0 or (limit is not None and limit < 0):
+            return {"error": "limit and offset must be non-negative"}
+        tools = list(manager.list_tools() if manager is not None else await mcp.list_tools())
         # Members of a family tool and single-item tools are not
         # advertised; they are listed with how to reach them.
         tools += list((getattr(mcp, "hidden", {}) or {}).values())
         q = query.lower().strip()
-        out = []
+        matches = []
         cat_counts: dict[str, int] = {}
         for t in tools:
+            if q and q not in t.name.lower() and q not in (t.description or "").lower():
+                continue
             md = tool_metadata(t.name)
-            reach = reach_of(t.name)
-            if reach:
-                md = dict(md, reach=reach)
             if category and md["category"] != category:
                 continue
             if maturity and md["maturity"] != maturity:
                 continue
             if interaction and md["interaction"] != interaction:
                 continue
-            desc = (t.description or "").strip()
-            if q and q not in t.name.lower() and q not in desc.lower():
-                continue
             cat_counts[md["category"]] = cat_counts.get(md["category"], 0) + 1
-            rec = dict(md)
+            if limit != 0:
+                matches.append((md, t))
+
+        count = sum(cat_counts.values())
+        matches.sort(key=lambda pair: (pair[0]["category"], pair[0]["name"]))
+        page = matches[offset:None if limit is None else offset + limit]
+        out = []
+        for rec, t in page:
+            reach = reach_of(t.name)
+            if reach:
+                rec["reach"] = reach
             if with_description:
+                desc = (t.description or "").strip()
                 rec["description"] = desc.split("\n", 1)[0][:200]
-            if with_schema:
-                # A FastMCP tool and a captured ToolSpec both expose
-                # inputSchema, so this reads the same in either toolset.
-                schema = getattr(t, "inputSchema", None) or {}
+            if with_schema and len(page) <= _SCHEMA_CAP:
+                # ToolSpec computes inputSchema on access. Only build
+                # schemas the caller will actually receive.
+                schema = getattr(t, "parameters", None)
+                if schema is None:
+                    schema = getattr(t, "inputSchema", None) or {}
                 rec["parameters"] = schema.get("properties", {})
                 rec["required"] = schema.get("required", [])
             out.append(rec)
-        out.sort(key=lambda r: (r["category"], r["name"]))
         result: dict[str, Any] = {
-            "count": len(out),
+            "count": count,
             "categories": dict(sorted(cat_counts.items())),
             "tools": out,
         }
+        if out and offset + len(out) < count:
+            result["next_offset"] = offset + len(out)
         if with_schema and len(out) > _SCHEMA_CAP:
-            # Returning hundreds of schemas would defeat the purpose of
-            # the minimal toolset, so drop them and say so rather than
-            # truncate silently.
-            for entry in out:
-                entry.pop("parameters", None)
-                entry.pop("required", None)
             result["schema_omitted"] = (
-                f"{len(out)} tools matched, over the {_SCHEMA_CAP} cap; "
-                f"narrow with category/query to get parameters")
+                f"{len(out)} tools on this page, over the {_SCHEMA_CAP} cap; "
+                f"narrow with category/query or use limit={_SCHEMA_CAP}")
         return result
 
     @mcp.tool()
     async def tool_invoke(name: str, arguments: Optional[dict] = None) -> dict[str, Any]:
-        """Invoke any registered tool by name: the companion to
-        `tool_catalog`.
+        """Run a registered tool by name, including hidden tools.
 
-        A client with a limited context can expose only the core tools plus
-        this pair: discover a tool with `tool_catalog`, then run it here by
-        name without ever loading its schema. ``arguments`` is the tool's
-        keyword-argument dict.
+        First call tool_catalog(query="<name>", with_schema=True). Use its
+        parameters and required names to build the arguments dict. Names
+        can differ between backends.
 
-        GET THE ARGUMENT NAMES FIRST. Under the minimal toolset no schema
-        is loaded up front, so call
-        ``tool_catalog(query="<name>", with_schema=True)`` and use the
-        ``parameters``/``required`` it returns. Guessing is a real failure
-        mode: several tools take names that look obvious but are not
-        (``current_amps``, not ``current_a``), and the same tool can differ
-        between backends.
-
-        Returns the tool's own result (JSON-decoded), or ``{"error": ...}``
-        for an unknown/disallowed name. Note: bypassing the schema means
-        argument mistakes surface as the target tool's own error, not a
-        pre-validation message.
+        Returns tool and result, or error for an unknown name or failed
+        call. A tool can also report errors inside result.
         """
         import json as _json
 
-        tools = await mcp.list_tools()
-        known = {t.name for t in tools} | set(getattr(mcp, "hidden", {}) or {})
-        if name not in known:
+        if not await known_tool(name):
             return {"error": f"unknown tool: {name}"}
         # Prevent self-recursion; tool_catalog is fine to invoke.
         if name == "tool_invoke":
