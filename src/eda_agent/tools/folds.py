@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Callable, Optional
 
 from .registry import ToolSpec
@@ -221,22 +222,32 @@ def _describe(fold_name: str, fold: Fold, members: dict[str, ToolSpec]) -> str:
     return "\n".join(lines)
 
 
+def _validation_info(fn: Callable):
+    from mcp.server.fastmcp.utilities.func_metadata import func_metadata
+
+    params = inspect.signature(fn).parameters
+    names = (None if any(p.kind is p.VAR_KEYWORD for p in params.values())
+             else frozenset(params))
+    return func_metadata(fn), names
+
+
+# A batch can call the same function hundreds of times. Reuse its model,
+# never its validated arguments. Bound the number of retained tool closures.
+_cached_validation_info = lru_cache(maxsize=256)(_validation_info)
+
+
 async def _call_validated(fn: Callable, args: dict) -> Any:
     """Call a member as the server would: arguments checked and coerced
     against its own signature first ("5" becomes 5.0 for a float)."""
     try:
-        from mcp.server.fastmcp.utilities.func_metadata import func_metadata
-    except ImportError:                      # pragma: no cover - older mcp
-        result = fn(**args)
-        return await result if inspect.isawaitable(result) else result
-    try:
-        meta = func_metadata(fn)
+        # Callable objects can be unhashable or compare equal across instances.
+        meta, params = (_cached_validation_info(fn) if inspect.isfunction(fn)
+                        else _validation_info(fn))
     except Exception:                        # noqa: BLE001 - unusual signature
         result = fn(**args)
         return await result if inspect.isawaitable(result) else result
     from pydantic import ValidationError
-    params = inspect.signature(fn).parameters
-    if not any(p.kind is p.VAR_KEYWORD for p in params.values()):
+    if params is not None:
         unknown = sorted(k for k in args if k not in params)
         if unknown:
             # The model drops them without a word.
