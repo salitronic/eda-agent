@@ -181,6 +181,27 @@ async def test_catalog_exposes_parameters_so_invoke_need_not_guess(
 
 
 @pytest.mark.anyio
+async def test_only_returned_schemas_are_built(minimal_server, monkeypatch):
+    from eda_agent.tools.registry import ToolSpec
+
+    read = []
+    schema = ToolSpec.inputSchema
+
+    def track(spec):
+        read.append(spec.name)
+        return schema.fget(spec)
+
+    monkeypatch.setattr(ToolSpec, "inputSchema", property(track))
+    for opts in ({}, {"limit": 0}, {"limit": 41}):
+        await minimal_server.call_tool("tool_catalog", {"with_schema": True, **opts})
+    assert not read
+    page = _unwrap(await minimal_server.call_tool(
+        "tool_catalog", {"with_schema": True, "limit": 3, "offset": 4}))
+    assert read == [tool["name"] for tool in page["tools"]]
+    assert len(read) == 3
+
+
+@pytest.mark.anyio
 async def test_schema_dump_is_capped(minimal_server):
     """An unfiltered with_schema call must not flood the context.
 
