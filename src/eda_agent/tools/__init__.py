@@ -16,6 +16,7 @@ New tools should match the family they belong to rather than invent a third
 shape.
 """
 
+import inspect
 from typing import Any
 
 from .application import (
@@ -228,7 +229,7 @@ def register_backend(
         name = _register_minimal(mcp, backend)
     else:
         name = _register_full(mcp, backend)
-    _drop_schema_titles(mcp)
+    _compact_listing(mcp)
     # The canned requests go on the real server under either toolset: a
     # minimal server hides tools, not the prompts a user picks from.
     register_request_prompts(mcp, name)
@@ -257,12 +258,20 @@ def _without_titles(schema: Any) -> Any:
     return out
 
 
-def _drop_schema_titles(mcp) -> None:
+def _compact_listing(mcp) -> None:
+    """Remove generated labels and source indentation once at registration."""
     manager = getattr(mcp, "_tool_manager", None)
     if manager is None:
         return
     for tool in manager.list_tools():
+        if tool.description:
+            tool.description = inspect.cleandoc(tool.description)
         tool.parameters = _without_titles(tool.parameters)
+        # FastMCP exposes the output schema through a read-only property.
+        # Keep the validation model and the schema itself in place.
+        output = getattr(tool, "output_schema", None)
+        if isinstance(output, dict):
+            output.pop("title", None)
 
 
 def _register_minimal(mcp, backend: str) -> str:
