@@ -50,6 +50,7 @@ def test_no_description_grows_past_its_limit(backend):
 
 def test_schemas_carry_no_generated_titles():
     for tool in _listing("altium"):
+        assert "title" not in (tool.outputSchema or {}), tool.name
         assert '"title": "' not in json.dumps(
             {k: v for k, v in tool.inputSchema.items() if k != "properties"})
         for prop in tool.inputSchema.get("properties", {}).values():
