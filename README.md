@@ -245,6 +245,13 @@ registers several hundred. Set `EDA_AGENT_TOOLSET=minimal` (or pass
 Every other tool stays registered and reachable through that pair; only the
 advertised list shrinks, from several hundred to two.
 
+For a small first reply, `tool_catalog(limit=0)` returns just the total and
+category counts with an empty tool list. To browse schemas, try
+`tool_catalog(category="pcb", limit=10, with_schema=True)`. Pass the returned
+`next_offset` as `offset` with the same filters and limit for the next page.
+Counts cover all matches. Omitting `limit` returns all remaining matches.
+Pages over 40 tools omit schemas.
+
 ```bash
 claude mcp add -s user altium -e EDA_AGENT_TOOLSET=minimal eda-agent
 ```
