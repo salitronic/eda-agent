@@ -5560,6 +5560,133 @@ Begin
 End;
 
 {..............................................................................}
+{ BaseComponentUniqueId - Comp.DM_UniqueId with any '@<Variant>' suffix        }
+{ stripped. When a project variant is active and a part already has an         }
+{ alternate entry, Altium's flattened document appends '@<VariantName>' to     }
+{ DM_UniqueId; variant lookups and writes must use the base unique id so       }
+{ they update the real entry instead of inserting a duplicate.                 }
+{..............................................................................}
+Function BaseComponentUniqueId(RawId : String) : String;
+Var
+    AtPos : Integer;
+Begin
+    AtPos := Pos('@', RawId);
+    If AtPos > 0 Then Result := Copy(RawId, 1, AtPos - 1)
+    Else Result := RawId;
+End;
+
+{..............................................................................}
+{ ResolveDbLibPath - resolve a .DbLib path or bare filename to its full path   }
+{ using the project's documents and the installed/available libraries.         }
+{..............................................................................}
+Function ResolveDbLibPath(Project : IProject; LibName : String) : String;
+Var
+    Want, Candidate : String;
+    Doc : IDocument;
+    I, Cnt : Integer;
+Begin
+    Result := '';
+    If LibName = '' Then Exit;
+    If FileExists(LibName) Then
+    Begin
+        Result := LibName;
+        Exit;
+    End;
+    Want := UpperCase(ExtractFileName(LibName));
+    If Project <> Nil Then
+    Begin
+        For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+        Begin
+            Doc := Nil;
+            Try Doc := Project.DM_LogicalDocuments(I); Except End;
+            If Doc = Nil Then Continue;
+            Candidate := '';
+            Try Candidate := Doc.DM_FullPath; Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+    End;
+    If IntegratedLibraryManager <> Nil Then
+    Begin
+        Cnt := 0;
+        Try Cnt := IntegratedLibraryManager.AvailableLibraryCount; Except Cnt := 0; End;
+        For I := 0 To Cnt - 1 Do
+        Begin
+            Candidate := '';
+            Try Candidate := IntegratedLibraryManager.AvailableLibraryPath(I); Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+        Cnt := 0;
+        Try Cnt := IntegratedLibraryManager.InstalledLibraryCount; Except Cnt := 0; End;
+        For I := 0 To Cnt - 1 Do
+        Begin
+            Candidate := '';
+            Try Candidate := IntegratedLibraryManager.InstalledLibraryPath(I); Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+    End;
+End;
+
+{..............................................................................}
+{ SplitTildes - split a '~~'-separated list into Items, dropping empties.     }
+{..............................................................................}
+Procedure SplitTildes(Text : String; Items : TStringList);
+Var
+    Remaining, Item : String;
+    SepPos : Integer;
+Begin
+    Remaining := Text;
+    While Length(Remaining) > 0 Do
+    Begin
+        SepPos := Pos('~~', Remaining);
+        If SepPos = 0 Then
+        Begin
+            Item := Remaining;
+            Remaining := '';
+        End
+        Else
+        Begin
+            Item := Copy(Remaining, 1, SepPos - 1);
+            Remaining := Copy(Remaining, SepPos + 2, Length(Remaining));
+        End;
+        If Item <> '' Then Items.Add(Item);
+    End;
+End;
+
+{..............................................................................}
+{ ParamVariationIndex - index of the parameter variation named Name in       }
+{ CompVar, ignoring case; -1 when there is none.                               }
+{..............................................................................}
+Function ParamVariationIndex(CompVar : IComponentVariation; Name : String) : Integer;
+Var
+    K : Integer;
+    PV : IParameterVariation;
+Begin
+    Result := -1;
+    For K := 0 To CompVar.DM_VariationCount - 1 Do
+    Begin
+        PV := CompVar.DM_Variations(K);
+        If PV = Nil Then Continue;
+        If UpperCase(PV.DM_ParameterName) = UpperCase(Name) Then
+        Begin
+            Result := K;
+            Exit;
+        End;
+    End;
+End;
+
+{..............................................................................}
 { Proj_SetComponentVariation - add, change or remove one part's entry in a    }
 { project variant: IProjectVariant.DM_AddComponentVariation,                  }
 { DM_RemoveComponentVariation and the IComponentVariation DM_Set* writers     }
@@ -5568,20 +5695,24 @@ End;
 { not-fitted audit reads them. The entry is read back afterwards.             }
 { Params: variant (name or description, required), designator (required),    }
 { kind (fitted | not_fitted | alternate | remove), alternate_part,            }
-{ project_path.                                                                }
+{ alternate_library, alternate_db_table, alternate_lib_ref,                   }
+{ alternate_footprint, set_parameters, project_path.                          }
 {..............................................................................}
 Function Proj_SetComponentVariation(Params : String; RequestId : String) : String;
 Var
     ProjectPath, VarWanted, Desig, KindStr, AltPart, UniqueId, Before, After : String;
-    AltLib, AltRef, AltFp, LinkJson, CompDesig, WasDesig : String;
+    AltLib, AltDbTable, FullDbLib, AltRef, AltFp, SetParamsStr, LinkJson : String;
+    CompDesig, WasDesig, EmptyStr, Item, PName, PValue : String;
     Link : IComponentLibraryLink;
     Workspace : IWorkspace;
     Project : IProject;
     Variant, V : IProjectVariant;
     CompVar, Other : IComponentVariation;
+    PV : IParameterVariation;
+    SetItems : TStringList;
     FlatDoc : IDocument;
     Comp : IComponent;
-    I, Kind, Found : Integer;
+    I, K, EqPos, Kind, Found : Integer;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
     VarWanted := ExtractJsonValue(Params, 'variant');
@@ -5589,8 +5720,10 @@ Begin
     KindStr := LowerCase(ExtractJsonValue(Params, 'kind'));
     AltPart := ExtractJsonValue(Params, 'alternate_part');
     AltLib := ExtractJsonValue(Params, 'alternate_library');
+    AltDbTable := ExtractJsonValue(Params, 'alternate_db_table');
     AltRef := ExtractJsonValue(Params, 'alternate_lib_ref');
     AltFp := ExtractJsonValue(Params, 'alternate_footprint');
+    SetParamsStr := ExtractJsonValue(Params, 'set_parameters');
     If AltRef = '' Then AltRef := AltPart;
     If (VarWanted = '') Or (Desig = '') Then
     Begin
@@ -5613,6 +5746,24 @@ Begin
     Else Project := Workspace.DM_FocusedProject;
     If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
     SmartCompile(Project);
+
+    FullDbLib := '';
+    If (Kind = 2) And (AltDbTable <> '') Then
+    Begin
+        If AltLib = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+                'alternate_db_table requires alternate_library');
+            Exit;
+        End;
+        FullDbLib := ResolveDbLibPath(Project, AltLib);
+        If FullDbLib = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'DBLIB_NOT_FOUND',
+                'Database library not found in project or installed libraries: ' + AltLib);
+            Exit;
+        End;
+    End;
 
     Variant := Nil;
     For I := 0 To Project.DM_ProjectVariantCount - 1 Do
@@ -5646,7 +5797,7 @@ Begin
             If Comp = Nil Then Continue;
             If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
             Begin
-                UniqueId := Comp.DM_UniqueId;
+                UniqueId := BaseComponentUniqueId(Comp.DM_UniqueId);
                 CompDesig := Comp.DM_PhysicalDesignator;
                 Break;
             End;
@@ -5694,26 +5845,67 @@ Begin
         CompVar.DM_SetVariationKind(Kind);
         If AltPart <> '' Then CompVar.DM_SetAlternatePart(AltPart);
         { The alternate's library link. Without one Altium saves the entry
-          as an alternate but loads it back as fitted. Kind 2 is a library
-          named with its extension, as an IntLib or SchLib is. }
+          as an alternate but loads it back as fitted. Kind 2 is a file
+          library (IntLib/SchLib); kind 3 is a database library (DbLib)
+          whose identifier is '<FullDbLibPath>/<TableName>'. }
         If (Kind = 2) And (AltLib <> '') Then
         Begin
             Link := Nil;
             Try Link := CompVar.DM_AlternateLibraryLink; Except Link := Nil; End;
             If Link <> Nil Then
             Begin
-                Link.DM_SetLibIdentifierKind(2);
-                Link.DM_SetLibraryIdentifier(AltLib);
-                Link.DM_SetSourceLibraryName(AltLib);
-                Link.DM_SetUseLibraryName(True);
-                Link.DM_SetSymbolReference(AltRef);
-                Link.DM_SetDesignItemID(AltRef);
+                If AltDbTable <> '' Then
+                Begin
+                    EmptyStr := '';
+                    Link.DM_SetLibIdentifierKind(3);
+                    Link.DM_SetLibraryIdentifier(FullDbLib + '/' + AltDbTable);
+                    Link.DM_SetSourceLibraryName(ExtractFileName(FullDbLib));
+                    Link.DM_SetDatabaseTableName(AltDbTable);
+                    Link.DM_SetUseLibraryName(False);
+                    Link.DM_SetUseDBTableName(False);
+                    Link.DM_SetSymbolReference(EmptyStr);
+                    Link.DM_SetDesignItemID(AltRef);
+                End
+                Else
+                Begin
+                    Link.DM_SetLibIdentifierKind(2);
+                    Link.DM_SetLibraryIdentifier(AltLib);
+                    Link.DM_SetSourceLibraryName(AltLib);
+                    Link.DM_SetUseLibraryName(True);
+                    Link.DM_SetSymbolReference(AltRef);
+                    Link.DM_SetDesignItemID(AltRef);
+                End;
                 If AltFp <> '' Then
                 Begin
                     Link.DM_SetFootprint(AltFp);
                     Link.DM_SetIsSameFootprint(False);
                 End
                 Else Link.DM_SetIsSameFootprint(True);
+            End;
+        End;
+        If (Kind = 2) And (SetParamsStr <> '') Then
+        Begin
+            SetItems := TStringList.Create;
+            Try
+                SplitTildes(SetParamsStr, SetItems);
+                For I := 0 To SetItems.Count - 1 Do
+                Begin
+                    Item := SetItems[I];
+                    EqPos := Pos('=', Item);
+                    If EqPos < 2 Then Continue;
+                    PName := Copy(Item, 1, EqPos - 1);
+                    PValue := Copy(Item, EqPos + 1, Length(Item));
+                    K := ParamVariationIndex(CompVar, PName);
+                    If K >= 0 Then PV := CompVar.DM_Variations(K)
+                    Else
+                    Begin
+                        PV := CompVar.DM_AddParameterVariation;
+                        PV.DM_SetParameterName(PName);
+                    End;
+                    PV.DM_SetVariedValue(PValue);
+                End;
+            Finally
+                SetItems.Free;
             End;
         End;
     End;
@@ -5771,54 +5963,6 @@ Begin
 End;
 
 {..............................................................................}
-{ SplitTildes - split a '~~'-separated list into Items, dropping empties.     }
-{..............................................................................}
-Procedure SplitTildes(Text : String; Items : TStringList);
-Var
-    Remaining, Item : String;
-    SepPos : Integer;
-Begin
-    Remaining := Text;
-    While Length(Remaining) > 0 Do
-    Begin
-        SepPos := Pos('~~', Remaining);
-        If SepPos = 0 Then
-        Begin
-            Item := Remaining;
-            Remaining := '';
-        End
-        Else
-        Begin
-            Item := Copy(Remaining, 1, SepPos - 1);
-            Remaining := Copy(Remaining, SepPos + 2, Length(Remaining));
-        End;
-        If Item <> '' Then Items.Add(Item);
-    End;
-End;
-
-{..............................................................................}
-{ ParamVariationIndex - index of the parameter variation named Name in       }
-{ CompVar, ignoring case; -1 when there is none.                               }
-{..............................................................................}
-Function ParamVariationIndex(CompVar : IComponentVariation; Name : String) : Integer;
-Var
-    K : Integer;
-    PV : IParameterVariation;
-Begin
-    Result := -1;
-    For K := 0 To CompVar.DM_VariationCount - 1 Do
-    Begin
-        PV := CompVar.DM_Variations(K);
-        If PV = Nil Then Continue;
-        If UpperCase(PV.DM_ParameterName) = UpperCase(Name) Then
-        Begin
-            Result := K;
-            Exit;
-        End;
-    End;
-End;
-
-{..............................................................................}
 { ParamVariationsJson - a variation's parameter variations as a JSON array.  }
 {..............................................................................}
 Function ParamVariationsJson(CompVar : IComponentVariation) : String;
@@ -5850,10 +5994,12 @@ Function FindVariationFor(Variant : IProjectVariant; Comp : IComponent) : ICompo
 Var
     I : Integer;
     CV : IComponentVariation;
+    BaseId : String;
 Begin
     Result := Nil;
     CV := Nil;
-    Try CV := Variant.DM_FindComponentVariationByUniqueId(Comp.DM_UniqueId); Except CV := Nil; End;
+    BaseId := BaseComponentUniqueId(Comp.DM_UniqueId);
+    Try CV := Variant.DM_FindComponentVariationByUniqueId(BaseId); Except CV := Nil; End;
     If CV <> Nil Then
     Begin
         Result := CV;
@@ -6019,7 +6165,7 @@ Begin
     { Only an entry found by the part's own unique id is the part's: one    }
     { found by designator text may be the entry of a part renamed away.    }
     WasDesig := '';
-    If (CompVar <> Nil) And (CompVar.DM_UniqueId = Comp.DM_UniqueId) Then
+    If (CompVar <> Nil) And (CompVar.DM_UniqueId = BaseComponentUniqueId(Comp.DM_UniqueId)) Then
         WasDesig := RefreshVariationDesignator(CompVar, Comp.DM_PhysicalDesignator);
 
     SetItems := TStringList.Create;
@@ -6046,7 +6192,7 @@ Begin
         If (CompVar = Nil) And (SetItems.Count > 0) Then
         Begin
             CompVar := Variant.DM_AddComponentVariation;
-            CompVar.DM_SetUniqueId(Comp.DM_UniqueId);
+            CompVar.DM_SetUniqueId(BaseComponentUniqueId(Comp.DM_UniqueId));
             CompVar.DM_SetPhysicalDesignator(Comp.DM_PhysicalDesignator);
             CompVar.DM_SetVariationKind(0);
             Created := True;

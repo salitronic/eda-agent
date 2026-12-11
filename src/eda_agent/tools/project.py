@@ -17,6 +17,47 @@ from .bulk import bulk_items_by
 from ..prjpcb import removals_together
 
 
+_DBLIB_LINK_COLUMNS = frozenset({
+    "library ref", "library path",
+    "footprint ref", "footprint path",
+    "footprint ref 1", "footprint path 1",
+    "footprint ref 2", "footprint path 2",
+    "footprint ref 3", "footprint path 3",
+    "sim model name", "sim file", "sim kind", "sim subkind",
+    "sim netlist", "sim spice prefix", "sim port map", "sim parameters",
+    "comment",
+})
+
+
+def _dblib_variation_params(
+    row: dict[str, Any],
+    table: str,
+    key: str,
+    footprint: str,
+) -> list[str]:
+    """Build 'Name=Value' parameter pairs for a DbLib alternate variation."""
+    pairs: dict[str, str] = {}
+    fields = row.get("fields")
+    if isinstance(fields, dict):
+        for col, val in fields.items():
+            name = str(col).strip()
+            if not name or name.lower() in _DBLIB_LINK_COLUMNS:
+                continue
+            if "=" in name or "~~" in name:
+                continue
+            text = "" if val is None else str(val)
+            if "~~" in text:
+                continue
+            pairs[name] = text
+    if table and "~~" not in table:
+        pairs["Database Table Name"] = table
+    if key and "~~" not in key:
+        pairs["Library Reference"] = key
+    if footprint and "~~" not in footprint:
+        pairs["Footprint"] = footprint
+    return [f"{k}={v}" for k, v in pairs.items()]
+
+
 def _rows(result: Any, key: str) -> list:
     if isinstance(result, dict):
         inner = result.get("result", result)
@@ -3403,6 +3444,7 @@ def register_project_tools(mcp):
         alternate_library: str = "",
         alternate_lib_ref: str = "",
         alternate_footprint: str = "",
+        alternate_db_table: str = "",
     ) -> dict[str, Any]:
         """Set one part's entry in a project variant: fitted, not fitted,
         an alternate part, or no entry at all.
@@ -3422,13 +3464,18 @@ def register_project_tools(mcp):
                 which Altium keeps as the part's varied Comment.
             project_path: The .PrjPcb. Defaults to the focused project.
             alternate_library: For ``alternate``: the library the
-                alternate comes from, e.g. "Miscellaneous Devices.IntLib".
-                Without it Altium saves the entry but loads it back as
-                fitted when the project is reopened.
-            alternate_lib_ref: The alternate's symbol in that library;
+                alternate comes from, e.g. "Miscellaneous Devices.IntLib"
+                or a .DbLib path/name. Without it Altium saves the entry
+                but loads it back as fitted when the project is reopened.
+            alternate_lib_ref: The alternate's symbol/key in that library;
                 defaults to ``alternate_part``.
             alternate_footprint: The alternate's footprint when it differs
                 from the base part's.
+            alternate_db_table: For a ``.DbLib`` alternate: the database
+                table name (e.g. ``"Resistor$"``). Sets a DbLib link
+                (``library_identifier_kind = 3``); when ``alternate_library``
+                is a full ``.DbLib`` path, also verifies the row and populates
+                its DbLib parameters and footprint.
 
         Save the project (proj_save) to keep the change.
 
@@ -3452,14 +3499,56 @@ def register_project_tools(mcp):
             params["alternate_part"] = alternate_part.strip()
         for key, value in (("alternate_library", alternate_library),
                            ("alternate_lib_ref", alternate_lib_ref),
-                           ("alternate_footprint", alternate_footprint)):
+                           ("alternate_footprint", alternate_footprint),
+                           ("alternate_db_table", alternate_db_table)):
             if value.strip():
                 if kind != "alternate":
                     return {"ok": False, "reason": f"{key} is for kind alternate"}
                 params[key] = value.strip()
+        alt_lib = params.get("alternate_library", "")
+        alt_table = params.get("alternate_db_table", "")
+        if alt_table and not alt_lib:
+            return {"ok": False, "reason": (
+                "alternate_db_table requires alternate_library")}
+        if alt_lib.lower().endswith(".dblib") and not alt_table:
+            return {"ok": False, "reason": (
+                "a .DbLib alternate requires alternate_db_table")}
+        bridge = get_bridge()
+        if (kind == "alternate" and alt_table
+                and (PureWindowsPath(alt_lib).is_absolute()
+                     or alt_lib.startswith("/"))):
+            alt_key = params.get("alternate_lib_ref") or params["alternate_part"]
+            row = await bridge.send_command_async(
+                "library.get_dblib_record",
+                {"library_path": alt_lib, "table": alt_table, "key": alt_key},
+                timeout=120.0)
+            if not (isinstance(row, dict) and row.get("found")):
+                return {"ok": False, "error": "DBLIB_ROW_NOT_FOUND",
+                        "reason": (f"{alt_key!r} is not a row of "
+                                   f"{alt_table!r} in {alt_lib}; "
+                                   "nothing was changed"),
+                        "lookup": row}
+            rows_found = row.get("match_count")
+            read_all = row.get("scan_capped") is not True
+            if rows_found != 1 or not read_all:
+                why = (f"{rows_found} rows have it" if read_all
+                       else "the lookup stopped before the end of the table")
+                return {"ok": False, "error": "DBLIB_KEY_NOT_UNIQUE",
+                        "reason": (f"{alt_key!r} in {alt_table!r}: {why}; "
+                                   "nothing was changed"),
+                        "lookup": row}
+            prints = row.get("footprints") or []
+            if not params.get("alternate_footprint") and prints:
+                fp_ref = str(prints[0].get("ref") or "").strip()
+                if fp_ref:
+                    params["alternate_footprint"] = fp_ref
+            param_pairs = _dblib_variation_params(
+                row, alt_table, alt_key, params.get("alternate_footprint", ""))
+            if param_pairs:
+                params["set_parameters"] = "~~".join(param_pairs)
         if project_path:
             params["project_path"] = project_path
-        return await get_bridge().send_command_async(
+        return await bridge.send_command_async(
             "project.set_component_variation", params, timeout=120.0)
 
     @mcp.tool()

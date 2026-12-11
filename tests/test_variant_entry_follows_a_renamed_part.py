@@ -35,7 +35,8 @@ def test_the_variation_setter_refreshes_an_existing_entry():
 
 def test_the_parameter_setter_refreshes_only_the_parts_own_entry():
     body = _routine("Proj_SetParameterVariation")
-    guard = body.index("If (CompVar <> Nil) And (CompVar.DM_UniqueId = Comp.DM_UniqueId) Then")
+    guard = body.index(
+        "If (CompVar <> Nil) And (CompVar.DM_UniqueId = BaseComponentUniqueId(Comp.DM_UniqueId)) Then")
     assert body.index("'NOT_FITTED'") < guard < body.index(
         "RefreshVariationDesignator(CompVar, Comp.DM_PhysicalDesignator)")
     # Defined before its callers: DelphiScript has no forward declaration.
