@@ -76,10 +76,8 @@ DOCUMENT_ARGS = frozenset({
     "sheet_path", "sheet", "sheet_name", "schlib_path", "pcblib_path",
 })
 
-ITEMS_DESCRIPTION = (
-    "Several at once: a list of this tool's arguments, one dict per item. "
-    "Altium runs up to 200 as one edit (one undo step). Other arguments given "
-    "apply to every item.")
+# The server instructions give the batch size and undo behaviour once.
+ITEMS_DESCRIPTION = "One argument dict per item. Other arguments apply to all."
 
 
 def takes_items(name: str, fn: Callable) -> bool:
