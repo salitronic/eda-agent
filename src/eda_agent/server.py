@@ -339,29 +339,8 @@ if _SERVING:
                     key_parts=(__version__, ACTIVE_BACKEND, ACTIVE_TOOLSET))
 
 
-def compact_text_blocks(blocks):
-    """Re-serialize JSON text blocks without the indentation.
-
-    FastMCP writes a returned dict as JSON with indent=2, which is 40-65%
-    more characters than the same JSON compact. A client that reads the
-    text copy (rather than structuredContent) sends all of that padding to
-    the model on every call. Only text that parses as JSON is rewritten, so
-    the data is unchanged; anything else passes through as it was.
-    """
-    import json
-    out = []
-    for block in blocks:
-        text = getattr(block, "text", None)
-        if isinstance(text, str) and text[:1] in ("{", "["):
-            try:
-                compact = json.dumps(json.loads(text), separators=(",", ":"),
-                                     ensure_ascii=False)
-            except ValueError:
-                compact = None
-            if compact is not None and len(compact) < len(text):
-                block = block.model_copy(update={"text": compact})
-        out.append(block)
-    return out
+def _compact_json(body):
+    return json.dumps(body, separators=(",", ":"), ensure_ascii=False)
 
 
 def add_update_notice(result, news):
@@ -385,11 +364,11 @@ def add_update_notice(result, news):
                 body = None
             if isinstance(body, dict):
                 body.setdefault("update", news)
-                block = block.model_copy(update={"text": json.dumps(body)})
+                block = block.model_copy(update={"text": _compact_json(body)})
                 placed = True
         out.append(block)
     if not placed:
-        out.append(TextContent(type="text", text=json.dumps({"update": news})))
+        out.append(TextContent(type="text", text=_compact_json({"update": news})))
     return (out, structured) if isinstance(result, tuple) else out
 
 
@@ -661,12 +640,11 @@ def _reply_lengths(body, plan):
     return body
 
 
-def _lengths_out(result, plan):
-    """The tool's result with its lengths in the call's unit: the
-    structured copy and the JSON text copy alike."""
-    import json
+def _format_result(result, plan):
+    """Convert lengths and compact FastMCP's indented text in one pass."""
     blocks, structured = (result if isinstance(result, tuple) else (result, None))
-    if isinstance(structured, dict):
+    original = structured
+    if plan is not None and isinstance(structured, dict):
         if set(structured) == {"result"}:
             structured = {"result": _reply_lengths(structured["result"], plan)}
         else:
@@ -676,13 +654,24 @@ def _lengths_out(result, plan):
         for block in blocks:
             text = getattr(block, "text", None)
             if isinstance(text, str) and text[:1] in ("{", "["):
-                try:
-                    body = json.loads(text)
-                except ValueError:
-                    body = None
-                if body is not None:
-                    block = block.model_copy(update={
-                        "text": json.dumps(_reply_lengths(body, plan), ensure_ascii=False)})
+                # A normal dict reply has two identical copies. Compare
+                # against FastMCP's serialization before reusing the unit
+                # conversion: wrapped lists and custom text can differ.
+                if (len(blocks) == 1 and isinstance(original, dict)
+                        and original.keys() != {"result"}
+                        and text == _JSON.dump_json(original, indent=2).decode()):
+                    compact = _JSON.dump_json(structured).decode()
+                else:
+                    try:
+                        body = json.loads(text)
+                    except ValueError:
+                        out.append(block)
+                        continue
+                    if plan is not None:
+                        body = _reply_lengths(body, plan)
+                    compact = _compact_json(body)
+                if plan is not None or len(compact) < len(text):
+                    block = block.model_copy(update={"text": compact})
             out.append(block)
         blocks = out
     return (blocks, structured) if isinstance(result, tuple) else blocks
@@ -726,6 +715,9 @@ class _DropEarlyAnswer:
 
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
+from pydantic import TypeAdapter  # noqa: E402
+
+_JSON = TypeAdapter(Any)
 
 
 class _CompactFastMCP(FastMCP):
@@ -733,9 +725,8 @@ class _CompactFastMCP(FastMCP):
     a newer eda-agent on the first reply after it is found; requests are
     read from a private copy of standard input (stdin_handle.py).
 
-    structuredContent is left as FastMCP builds it apart from that news:
-    Claude Code reads that copy, and only the text copy carried the
-    indentation.
+    Both copies carry the session's length units and update notices.
+    Only the text copy needs whitespace removed.
     """
 
     async def run_stdio_async(self) -> None:
@@ -818,8 +809,7 @@ class _CompactFastMCP(FastMCP):
             raise
         finally:
             lengths.leave(token)
-        if plan is not None:
-            result = _lengths_out(result, plan)
+        result = _format_result(result, plan)
         try:
             from . import updates
             news = updates.notice_once()
@@ -827,10 +817,6 @@ class _CompactFastMCP(FastMCP):
             news = None
         if news:
             result = add_update_notice(result, news)
-        if isinstance(result, tuple):
-            result = (compact_text_blocks(result[0]), result[1])
-        elif isinstance(result, list):
-            result = compact_text_blocks(result)
         if outermost:
             _count_usage(name, given, result, time.monotonic() - started)
         return result

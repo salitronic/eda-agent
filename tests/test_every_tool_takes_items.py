@@ -159,6 +159,27 @@ def test_a_bad_item_does_not_block_the_others(wire):
     assert wire.requests[0][1]["bulk_count"] == 2
 
 
+def test_batch_builds_one_validator_but_checks_each_item(wire, monkeypatch):
+    from mcp.server.fastmcp.utilities import func_metadata
+
+    built = []
+    build = func_metadata.func_metadata
+
+    def record(fn):
+        built.append(fn)
+        return build(fn)
+
+    monkeypatch.setattr(func_metadata, "func_metadata", record)
+    tool = _tool()
+    result = asyncio.run(tool(items=[{"x": "1", "y": 2}, {"x": 3},
+                                     {"x": 4, "y": 5, "extra": True}]))
+    assert built == [tool.single]
+    assert result["succeeded"] == 1
+    assert result["items"][0]["echo"]["x"] == 1.0
+    assert "bad arguments" in result["items"][1]["reason"]
+    assert "extra" in result["items"][2]["reason"]
+
+
 def test_a_single_call_missing_a_required_argument_is_refused(wire):
     with pytest.raises(ValueError, match="needs y"):
         asyncio.run(_tool()(x=1))

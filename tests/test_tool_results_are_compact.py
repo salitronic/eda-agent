@@ -74,3 +74,40 @@ def test_tool_invoke_still_decodes_a_compact_result():
     # tool_invoke json.loads the first text block of the inner call
     unstructured, _ = _call("as_dict")
     assert json.loads(unstructured[0].text)["objects"][1]["Net"] == "+3V3"
+
+
+def test_matching_copies_convert_lengths_once(monkeypatch):
+    convert = server._reply_lengths
+    seen = []
+
+    def track(body, plan):
+        seen.append(body)
+        return convert(body, plan)
+
+    monkeypatch.setattr(server, "_reply_lengths", track)
+    blocks, structured = _call("as_dict")
+    assert seen == [PAYLOAD]
+    assert json.loads(blocks[0].text) == structured
+
+
+def test_distinct_text_and_structured_data_convert_independently():
+    from mcp.types import TextContent
+
+    plan = ("tool", "mm", "pcb_get_tracks", {})
+    block = TextContent(type="text", text='{"x_mils": 100}')
+    blocks, data = server._format_result(([block], {"x_mils": 200}), plan)
+    assert json.loads(blocks[0].text)["x_mm"] == 2.54
+    assert data["x_mm"] == 5.08
+
+
+def test_wrapped_list_keeps_each_block_and_leaves_invalid_json_alone():
+    from mcp.types import TextContent
+
+    plan = ("tool", "mm", "pcb_get_tracks", {})
+    blocks = [TextContent(type="text", text=t)
+              for t in ('{"x_mils": 100}', '[1, 2]', '{unfinished')]
+    out, data = server._format_result(
+        (blocks, {"result": [{"x_mils": 100}, [1, 2], "{unfinished"]}), plan)
+    assert data["result"][0]["x_mm"] == json.loads(out[0].text)["x_mm"] == 2.54
+    assert out[1].text == "[1,2]"
+    assert out[2] is blocks[2]
