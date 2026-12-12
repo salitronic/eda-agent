@@ -23,6 +23,10 @@ pub struct Material {
     /// 0 opaque .. 1 clear: light passes into the surface and refracts,
     /// as through glass or clear resin (index 1.5), tinted by `base`.
     pub transmission: f32,
+    /// Height of the texture's fine relief at full scale (`Texture::fine`
+    /// 255), scene units: microns of orange peel or tin over a relief of
+    /// tenths of a millimetre, which one 8-bit height cannot hold both of.
+    pub fine_bump: f32,
 }
 
 pub struct Texture {
@@ -32,6 +36,11 @@ pub struct Texture {
     pub rgba: Vec<u8>,
     /// Optional RGBA8: R roughness, G metallic, B coat, A height.
     pub params: Option<Vec<u8>>,
+    /// Repeats along u (a tile along a board's edge) instead of stopping at its ends.
+    pub wrap_u: bool,
+    /// Optional fine relief, one byte per texel (128 level), scaled by the
+    /// material's `fine_bump`.
+    pub fine: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,9 +68,13 @@ impl Texture {
         let i = 4 * (y * self.w + x);
         [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
     }
+    /// u as the texture reads it: wrapped round, or held to its ends.
+    fn u_of(&self, u: f32) -> f32 {
+        if self.wrap_u { u.rem_euclid(1.0) } else { u.clamp(0.0, 1.0) }
+    }
     /// Colour (linear) and alpha at uv, bilinear.
     pub fn sample(&self, u: f32, v: f32) -> (V3, f32) {
-        let fx = (u.clamp(0.0, 1.0) * self.w as f32 - 0.5).max(0.0);
+        let fx = (self.u_of(u) * self.w as f32 - 0.5).max(0.0);
         let fy = (v.clamp(0.0, 1.0) * self.h as f32 - 0.5).max(0.0);
         let x0 = (fx as usize).min(self.w - 1);
         let y0 = (fy as usize).min(self.h - 1);
@@ -86,18 +99,37 @@ impl Texture {
     /// Roughness, metallic and coat at uv, nearest texel.
     pub fn params_at(&self, u: f32, v: f32) -> Option<(f32, f32, f32)> {
         let p = self.params.as_ref()?;
-        let x = ((u.clamp(0.0, 1.0) * self.w as f32) as usize).min(self.w - 1);
+        let x = ((self.u_of(u) * self.w as f32) as usize).min(self.w - 1);
         let y = ((v.clamp(0.0, 1.0) * self.h as f32) as usize).min(self.h - 1);
         let i = 4 * (y * self.w + x);
         Some((p[i] as f32 / 255.0, p[i + 1] as f32 / 255.0, p[i + 2] as f32 / 255.0))
     }
+    /// Fine relief at uv, 0..1, bilinear; 0 without a fine plane.
+    pub fn fine_at(&self, u: f32, v: f32) -> f32 {
+        let p = match self.fine.as_ref() {
+            Some(p) => p,
+            None => return 0.0,
+        };
+        let fx = (self.u_of(u) * self.w as f32 - 0.5).max(0.0);
+        let fy = (v.clamp(0.0, 1.0) * self.h as f32 - 0.5).max(0.0);
+        let x0 = (fx as usize).min(self.w - 1);
+        let y0 = (fy as usize).min(self.h - 1);
+        let x1 = (x0 + 1).min(self.w - 1);
+        let y1 = (y0 + 1).min(self.h - 1);
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+        let at = |x: usize, y: usize| p.get(y * self.w + x).copied().unwrap_or(128) as f32 / 255.0;
+        (at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx) * (1.0 - ty)
+            + (at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx) * ty
+    }
+
     /// Relief height at uv, 0..1, bilinear.
     pub fn height_at(&self, u: f32, v: f32) -> f32 {
         let p = match self.params.as_ref() {
             Some(p) => p,
             None => return 0.0,
         };
-        let fx = (u.clamp(0.0, 1.0) * self.w as f32 - 0.5).max(0.0);
+        let fx = (self.u_of(u) * self.w as f32 - 0.5).max(0.0);
         let fy = (v.clamp(0.0, 1.0) * self.h as f32 - 0.5).max(0.0);
         let x0 = (fx as usize).min(self.w - 1);
         let y0 = (fy as usize).min(self.h - 1);
@@ -179,6 +211,15 @@ impl Scene {
             .map(|&m| materials.get(m as usize).map_or(false, |mm| mm.transmission > 0.5))
             .collect();
         Scene { pos, nrm, uv, idx: idx2, mat: mat2, materials, textures, tris, bvh, cutout, clear }
+    }
+
+    /// Where a hit is, from its place on the triangle: on the triangle's plane even when
+    /// the distance along the ray is not exact (a sliver triangle, nearly edge-on to the
+    /// ray's numbers, gives a distance that lands the point off its surface, and a ray
+    /// from there would hit the same triangle: a black line across a pour).
+    pub fn point(&self, h: &Hit) -> V3 {
+        let tr = &self.tris[h.tri as usize];
+        tr.v0 + tr.e1 * h.u + tr.e2 * h.v
     }
 
     pub fn triangle_count(&self) -> usize {
@@ -330,7 +371,7 @@ impl Scene {
             }
         }
         let ns = match (self.textures.get(m.texture as usize), &self.uv) {
-            (Some(tex), Some(uvs)) if m.bump > 0.0 => {
+            (Some(tex), Some(uvs)) if m.bump > 0.0 || m.fine_bump > 0.0 => {
                 let (ua, ub, uc) = (uvs[a as usize], uvs[b as usize], uvs[c as usize]);
                 let tu = ua[0] * w + ub[0] * h.u + uc[0] * h.v;
                 let tv = ua[1] * w + ub[1] * h.u + uc[1] * h.v;
@@ -346,10 +387,11 @@ impl Scene {
                     let t = (dp1 * dv2 - dp2 * dv1) * r;
                     let bt = (dp2 * du1 - dp1 * du2) * r;
                     let (eu, ev) = (1.0 / tex.w as f32, 1.0 / tex.h as f32);
-                    let dhu = (tex.height_at(tu + eu, tv) - tex.height_at(tu - eu, tv)) / (2.0 * eu);
-                    let dhv = (tex.height_at(tu, tv + ev) - tex.height_at(tu, tv - ev)) / (2.0 * ev);
-                    let grad = t * (dhu * m.bump / t.dot(t).max(1e-12))
-                        + bt * (dhv * m.bump / bt.dot(bt).max(1e-12));
+                    let z = |u: f32, v: f32| tex.height_at(u, v) * m.bump + tex.fine_at(u, v) * m.fine_bump;
+                    let dhu = (z(tu + eu, tv) - z(tu - eu, tv)) / (2.0 * eu);
+                    let dhv = (z(tu, tv + ev) - z(tu, tv - ev)) / (2.0 * ev);
+                    let grad = t * (dhu / t.dot(t).max(1e-12))
+                        + bt * (dhv / bt.dot(bt).max(1e-12));
                     (ns - grad).norm()
                 }
             }

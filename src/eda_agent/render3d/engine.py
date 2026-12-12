@@ -65,7 +65,7 @@ def view_for(name: str, azimuth: Optional[float], elevation: Optional[float],
 
 #: The empty band kept on each side of the frame at zoom 1, as a fraction
 #: of the frame's width or height.
-MARGIN = 0.06
+MARGIN = 0.07
 
 
 def camera(scene: BoardScene, view: View, width: int, height: int,
@@ -134,7 +134,7 @@ def camera(scene: BoardScene, view: View, width: int, height: int,
     # as a macro shot's does.
     aperture = 0.0
     if view.depth_of_field > 0:
-        aperture = view.depth_of_field * 0.004 * radius * min(4.0, view.zoom) ** 1.5
+        aperture = view.depth_of_field * 0.004 * radius * view.zoom ** 1.5
     return {"position": pos, "target": centre, "up": up, "fov_deg": fov,
             "aperture": aperture, "focus": dist}
 
@@ -144,11 +144,49 @@ def camera(scene: BoardScene, view: View, width: int, height: int,
 #: on the left, a broad overhead scrim whose reflection the gloss of the
 #: mask shows, a fill on the right and a rim light from behind.
 STUDIO = [
-    ((-0.55, 0.35, 1.0), (1.9, 1.88, 1.82), 13.0),
-    ((0.0, 0.1, 1.0), (0.55, 0.55, 0.56), 32.0),
-    ((0.75, 0.45, 0.45), (0.32, 0.33, 0.35), 22.0),
-    ((0.7, -1.0, 1.0), (0.4, 0.4, 0.42), 9.0),
+    ((-0.55, 0.35, 1.0), (1.88, 1.88, 1.88), 13.0),
+    ((0.0, 0.1, 1.0), (0.55, 0.55, 0.55), 32.0),
+    ((0.75, 0.45, 0.45), (0.33, 0.33, 0.33), 22.0),
+    ((0.7, -1.0, 1.0), (0.4, 0.4, 0.4), 9.0),
 ]
+#: Exposure of the traced picture: the studio set is bright, and a board
+#: photographed under it at 1.0 burns its highlights.
+EXPOSURE = 0.8
+#: The first tracer that reads a texture's wrap_u and fine relief.
+FINE_TRACER = (0, 2)
+
+
+def _tracer_version(core) -> tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in str(getattr(core, "__version__", "0")).split(".")[:2])
+    except ValueError:
+        return (0,)
+
+
+def _for_tracer(core, materials: list, textures: list) -> tuple[list, list]:
+    """Textures and materials an older tracer can take: (w, h, rgba,
+    params) only. A tiled texture it would stretch instead of repeating
+    is dropped, so its surfaces take their plain colour."""
+    if _tracer_version(core) >= FINE_TRACER:
+        return materials, textures
+    keep, index, out = [], {}, []
+    for i, t in enumerate(textures):
+        if len(t) >= 5 and t[4]:
+            continue
+        index[i] = len(keep)
+        keep.append(tuple(t[:4]))
+    for m in materials:
+        m = dict(m)
+        m.pop("fine_bump", None)
+        tex = m.get("texture", -1)
+        if tex is not None and tex >= 0:
+            if tex in index:
+                m["texture"] = index[tex]
+            else:
+                m["texture"] = -1
+                m["bump"] = 0.0
+        out.append(m)
+    return out, keep
 
 
 def lights(view: View) -> list:
@@ -283,9 +321,10 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
         arrays = _floor(scene, materials, textures, arrays, floor)
     settings = {
         "width": int(width), "height": int(height), "spp": spp, "max_bounces": bounces,
-        "exposure": 1.0, "seed": int(seed), "lights": lights(view), "denoise": bool(denoise),
+        "exposure": EXPOSURE, "seed": int(seed), "lights": lights(view), "denoise": bool(denoise),
         **bg,
     }
+    materials, textures = _for_tracer(core, materials, textures)
     img, w, h = core.render(
         arrays["positions"].tobytes(), arrays["indices"].tobytes(),
         arrays["material_ids"].tobytes(), materials, textures,
@@ -303,7 +342,7 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
 def _flat(scene: BoardScene, view: View, width: int, height: int, background: str) -> Image.Image:
     """A top or bottom view straight from the side picture, lit flat."""
     side = 0 if view.elevation > 0 else 1
-    tw, th, rgba, _ = scene.textures[side]
+    tw, th, rgba = scene.textures[side][:3]
     pic = np.frombuffer(rgba, np.uint8).reshape(th, tw, 4)[::-1]
     if side == 1:
         pic = pic[:, ::-1]

@@ -57,7 +57,7 @@ pub struct Settings {
     pub denoise: bool,
 }
 
-const COAT_ROUGHNESS: f32 = 0.11;
+const COAT_ROUGHNESS: f32 = 0.12;
 const GLASS_IOR: f32 = 1.5;
 
 /// Fresnel reflectance of a smooth dielectric; 1 past the critical angle.
@@ -257,7 +257,7 @@ fn radiance(scene: &Scene, st: &Settings, mut o: V3, mut d: V3, eps: f32, rng: &
                 break;
             }
         };
-        let p = o + d * hit.t;
+        let p = scene.point(&hit);
         let (ng, ns, s) = scene.shade(&hit);
         if s.transmission > 0.0 && rng.f() < s.transmission {
             // Clear: reflect or refract by Fresnel, smooth. The mesh's

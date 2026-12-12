@@ -17,6 +17,7 @@ is not converted twice.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,16 +66,24 @@ def _srgb_to_linear(c: float) -> float:
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def material_for(role: str, colour: Optional[tuple[float, float, float]]) -> dict[str, Any]:
+def material_for(role: str, colour: Optional[tuple[float, ...]]) -> dict[str, Any]:
     """A physical material from a solid's role, else from its colour.
 
     STEP colours are written in sRGB terms by nearly every tool; they
-    are made linear here.
+    are made linear here. A colour may carry a fourth value, its opacity:
+    a see-through solid (an LED's clear lens, a light pipe) is glass
+    tinted by its colour, as clear as it is transparent.
     """
     role = (role or "").lower()
+    opacity = float(colour[3]) if colour and len(colour) > 3 else 1.0
+    colour = tuple(colour[:3]) if colour else None
     lin = tuple(_srgb_to_linear(c) for c in colour) if colour else None
     if role in MATERIALS and MATERIALS[role] is not None:
         return dict(MATERIALS[role])
+    if lin and opacity < 0.99:
+        o = max(0.0, opacity)
+        return {"base": tuple((1 - o) + c * o for c in lin), "roughness": 0.08,
+                "transmission": 1 - o}
     if role in ("ceramic", "pin1") and lin:
         return {"base": lin, "roughness": 0.6 if role == "ceramic" else 0.5}
     if colour is None:
@@ -91,17 +100,27 @@ def material_for(role: str, colour: Optional[tuple[float, float, float]]) -> dic
     return {"base": lin, "roughness": 0.5}
 
 
-def cache_path(step: Path, deflection: float = 0.01) -> Path:
+#: How finely a model's curved faces are meshed: at most this far from
+#: the true surface (mm), and at most ANGLE between neighbouring facets,
+#: so a small part's fillets and lead bends stay round up close.
+DEFLECTION_MM = 0.006
+ANGLE = math.radians(5.0)
+#: Neighbouring facets that bend less than this are shaded as one smooth
+#: surface; sharper bends stay edges.
+SMOOTH_BELOW = math.radians(30.0)
+
+
+def cache_path(step: Path, deflection: float = DEFLECTION_MM) -> Path:
     """Where the triangles of this STEP are kept, by its content."""
     h = hashlib.sha1()
     with open(step, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(f"{deflection}:v3".encode())
+    h.update(f"{deflection}:{ANGLE:.4f}:v4".encode())
     return step.with_name(step.stem + f".{h.hexdigest()[:16]}.mesh.npz")
 
 
-def load(step_path: str, deflection_mm: float = 0.01, skip: tuple[str, ...] = ("Board",),
+def load(step_path: str, deflection_mm: float = DEFLECTION_MM, skip: tuple[str, ...] = ("Board",),
          cache: bool = True) -> PartsMesh:
     """Every part in the STEP as triangles, in Altium's frame (mm)."""
     step = Path(step_path)
@@ -175,7 +194,7 @@ def _convert(step: Path, deflection: float, skip: tuple[str, ...]) -> PartsMesh:
         else:
             return None
         rgb = c.GetRGB()
-        return (rgb.Red(), rgb.Green(), rgb.Blue())
+        return (rgb.Red(), rgb.Green(), rgb.Blue(), float(c.Alpha()))
 
     pos: list[np.ndarray] = []
     nrm: list[np.ndarray] = []
@@ -189,7 +208,7 @@ def _convert(step: Path, deflection: float, skip: tuple[str, ...]) -> PartsMesh:
     def key_for(role: str, col) -> str:
         m = material_for(role, col)
         k = f"{role or '?'}:{','.join(f'{v:.3f}' for v in m['base'])}:{m.get('roughness')}:" \
-            f"{m.get('metallic', 0)}:{m.get('coat', 0)}"
+            f"{m.get('metallic', 0)}:{m.get('coat', 0)}:{m.get('transmission', 0)}"
         if k not in mats:
             mats[k] = m
             keys.append(k)
@@ -206,7 +225,7 @@ def _convert(step: Path, deflection: float, skip: tuple[str, ...]) -> PartsMesh:
         if cache_key in meshed:
             return meshed[cache_key]
         shape = st.GetShape_s(lab)
-        BRepMesh_IncrementalMesh(shape, deflection, False, 0.35, True)
+        BRepMesh_IncrementalMesh(shape, deflection, False, ANGLE, True)
         out = []
         ex = TopExp_Explorer(shape, TopAbs_FACE)
         while ex.More():
@@ -237,6 +256,7 @@ def _convert(step: Path, deflection: float, skip: tuple[str, ...]) -> PartsMesh:
                 q = -q
             k = keys.index(key_for(role, colour(shape=face) or col))
             out.append((p, q, t, k))
+        out = _smooth(out)
         meshed[cache_key] = out
         return out
 
@@ -302,6 +322,49 @@ def _convert(step: Path, deflection: float, skip: tuple[str, ...]) -> PartsMesh:
     normals = (normals / np.where(lengths > 0, lengths, 1)).astype("<f4")
     return PartsMesh(positions, normals, np.vstack(idx).astype("<u4"), keys,
                      np.concatenate(grp), mats, designators, stats)
+
+
+def _smooth(faces: list) -> list:
+    """Shade a model's faces smoothly across the seams between them: each
+    corner takes the mean of the normals at that point that bend less
+    than SMOOTH_BELOW from its own, so a lead's bend or a body faceted
+    into many flat faces reads as one surface while its real edges stay
+    sharp."""
+    if len(faces) < 2:
+        return faces
+    p = np.vstack([f[0] for f in faces])
+    q = np.vstack([f[1] for f in faces])
+    q = q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-12)
+    key = np.round(p / 1e-4).astype(np.int64)
+    _, group = np.unique(key, axis=0, return_inverse=True)
+    group = group.ravel()
+    order = np.argsort(group, kind="stable")
+    g = group[order]
+    starts = np.flatnonzero(np.r_[True, g[1:] != g[:-1]])
+    sizes = np.diff(np.r_[starts, len(g)])
+    shared = sizes > 1
+    out = q.copy()
+    if shared.any():
+        s0, sz = starts[shared], sizes[shared]
+        # Every ordered pair of corners at the same point.
+        rep_ = np.repeat(sz, sz)
+        first = np.repeat(s0, sz)
+        a = first + (np.arange(len(first)) - np.repeat(np.cumsum(sz) - sz, sz))
+        ai = np.repeat(a, rep_)
+        offs = np.arange(rep_.sum()) - np.repeat(np.cumsum(rep_) - rep_, rep_)
+        bi = np.repeat(first, rep_) + offs
+        ia, ib = order[ai], order[bi]
+        near = np.einsum("ij,ij->i", q[ia], q[ib]) >= math.cos(SMOOTH_BELOW)
+        acc = np.zeros_like(q)
+        np.add.at(acc, ia[near], q[ib[near]])
+        touched = np.unique(ia)
+        out[touched] = acc[touched] / np.maximum(
+            np.linalg.norm(acc[touched], axis=1, keepdims=True), 1e-12)
+    res, at = [], 0
+    for pp, _, tt, k in faces:
+        res.append((pp, out[at:at + len(pp)], tt, k))
+        at += len(pp)
+    return res
 
 
 def model_findings(mesh: Optional[PartsMesh], fitted: list[str]) -> dict[str, Any]:

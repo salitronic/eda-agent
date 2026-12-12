@@ -341,7 +341,7 @@ def register_render_tools(mcp):
                 parts = render3d.parts.load(str(step_path))
                 _prune_part_caches(step_path)
             scene = render3d.build(geometry, stackup, pours, look,
-                                   soldered=parts.designators if parts else ())
+                                   soldered=parts.designators if parts else (), parts=parts)
             scene.parts = parts
             img, info = render3d.render(
                 scene, render3d.view_for(view, azimuth, elevation, zoom, depth_of_field),

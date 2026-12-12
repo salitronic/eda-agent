@@ -18,6 +18,7 @@ import pytest
 from eda_agent import render3d
 from eda_agent.render3d import board as B
 from eda_agent.render3d import engine as E
+from eda_agent.render3d.look import edge_texture
 
 # A 1000 x 1000 mil square board with a semicircular tab on top: the tab's
 # arc starts where its straight side ends.
@@ -92,7 +93,7 @@ def test_a_pad_is_exposed_finish_and_silk_over_it_is_clipped():
     rgba, params = _at(pic, 500, 300)
     assert tuple(rgba[:3]) == B.SILKS["white"]
     rgba, params = _at(pic, 700, 700)
-    assert tuple(rgba[:3]) == B.MASKS["green"] and params[2] == 255
+    assert tuple(rgba[:3]) == B.MASKS["green"] and params[2] == round(B.MASK_COAT * 255)
 
 
 def test_a_hole_and_the_outside_are_cut_out():
@@ -102,12 +103,14 @@ def test_a_hole_and_the_outside_are_cut_out():
     assert _at(pic, 100, 1080)[0][3] == 0                # beside the tab
 
 
-def test_a_tented_via_is_mask_sagging_into_the_drill():
+def test_a_tented_via_is_mask_sunk_into_the_drill():
     via = {"x": 500, "y": 500, "size": 40, "hole_size": 20}
     pic = _picture(_geom(vias=[via]))
-    centre, ring = _at(pic, 500, 500), _at(pic, 517, 500)
-    assert centre[0][3] == 255 and tuple(centre[0][:3]) == B.MASKS["green"]
+    centre, ring, away = _at(pic, 500, 500), _at(pic, 517, 500), _at(pic, 700, 700)
+    shaded = tuple(round(c * B.TENT_SHADE) for c in B.MASKS["green"])
+    assert centre[0][3] == 255 and tuple(centre[0][:3]) == shaded    # a dark dot
     assert ring[1][3] > centre[1][3]                     # copper stands under the ring
+    assert away[1][3] > centre[1][3]                     # the mask sinks into the hole
 
 
 def test_pads_of_a_fitted_part_show_solder_and_get_joints():
@@ -320,7 +323,9 @@ def test_the_edge_shows_the_stack_layer_by_layer():
     assert [k for k, _, _ in bands] == ["copper", "prepreg", "copper", "core",
                                         "copper", "prepreg", "copper"]
     assert bands[0][1] == pytest.approx(0) and bands[-1][2] == pytest.approx(1.6)
-    w, h, rgba, params = B._edge_texture(50.0, 1.6, stack, B.Look())
+    copper = tuple((z0, z1) for kind, z0, z1 in bands if kind == "copper")
+    w, h, rgba, params, wrap = edge_texture(1.6, B.MASKS["green"], copper)
+    assert wrap                                          # a tile repeated along the edge
     pic = np.frombuffer(rgba, np.uint8).reshape(h, w, 4).astype(int)
     rows = pic[..., :3].mean(axis=(1, 2))
     # Rows run bottom up: the mask's lip at both faces is green, not laminate.
@@ -328,6 +333,7 @@ def test_the_edge_shows_the_stack_layer_by_layer():
         g = pic[r, :, :3].mean(axis=0)
         assert g[1] > g[0] + 20
     # A plane's seam of resin is darker than the core's glass around it.
+    rows = pic[..., :3].mean(axis=(1, 2))
     plane = bands[4]
     seam = int((plane[1] + plane[2]) / 2 / 1.6 * h)
     core = int((bands[3][1] + bands[3][2]) / 2 / 1.6 * h)
@@ -414,3 +420,22 @@ def test_the_review_names_parts_without_a_model_and_placeholder_models():
     out = P.model_findings(mesh, ["U1", "R1", "J1"])
     assert out == {"parts_without_a_model": ["J1"], "placeholder_models": ["R1"]}
     assert P.model_findings(None, ["U1"])["parts_without_a_model"] == ["U1"]
+
+
+@pytest.mark.parametrize("px_per_mm", [8.0, 20.0, 60.0])
+def test_mask_over_a_track_rises_in_a_soft_shoulder_not_a_cliff(px_per_mm):
+    # A cliff in the height map shades one side of every track as a dark
+    # line: the mask levels the copper, keeping a low, rounded step.
+    track = {"x1": 200, "y1": 500, "x2": 800, "y2": 500, "width": 20, "layer": "TopLayer"}
+    geom = _geom(tracks=[track])
+    pts = B.outline_points(geom["outline"])
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    frame = (min(xs) - 2, min(ys) - 2, max(xs) - min(xs) + 4, max(ys) - min(ys) + 4)
+    k = 2
+    px_per_mil = px_per_mm * 0.0254
+    pic = B.side_picture(geom, [], "top", frame, px_per_mil * k, pts, B.Look())
+    params = B._downsample_params(pic.params, k, px_per_mm)
+    col = params[:, params.shape[1] // 2, 3].astype(float) * B.RELIEF_MM / 255.0
+    slope = np.abs(np.diff(col)).max() * px_per_mm
+    assert col.max() - col.min() > 0.005                 # the track still shows
+    assert math.degrees(math.atan(slope)) < 15

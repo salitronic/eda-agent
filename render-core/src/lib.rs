@@ -112,7 +112,11 @@ mod py {
     ///
     /// materials: list of dicts (base, roughness, metallic, emission,
     /// texture, coat). textures: list of (width, height, rgba bytes,
-    /// params bytes or None). camera and settings: dicts. Returns
+    /// params bytes or None), with an optional fifth element wrap_u
+    /// (True repeats the texture along u, as a tile along a board's
+    /// edge) and an optional sixth, fine relief bytes (one per texel,
+    /// scaled by the material's fine_bump). camera and settings: dicts.
+    /// Returns
     /// (rgba bytes, width, height), rows top to bottom.
     #[pyfunction]
     #[pyo3(signature = (positions, indices, material_ids, materials, textures, camera, settings, normals=None, uvs=None))]
@@ -123,7 +127,7 @@ mod py {
         indices: &[u8],
         material_ids: &[u8],
         materials: Vec<Bound<'py, PyDict>>,
-        textures: Vec<(usize, usize, Vec<u8>, Option<Vec<u8>>)>,
+        textures: Vec<Bound<'py, PyAny>>,
         camera: Bound<'py, PyDict>,
         settings: Bound<'py, PyDict>,
         normals: Option<&[u8]>,
@@ -141,13 +145,28 @@ mod py {
                     coat: get(m, "coat", 0.0f32)?,
                     bump: get(m, "bump", 0.0f32)?,
                     transmission: get(m, "transmission", 0.0f32)?,
+                    fine_bump: get(m, "fine_bump", 0.0f32)?,
                 })
             })
             .collect::<PyResult<Vec<_>>>()?;
         let texs = textures
-            .into_iter()
-            .map(|(w, h, rgba, params)| Texture { w, h, rgba, params })
-            .collect();
+            .iter()
+            .map(|t| {
+                if let Ok((w, h, rgba, params, wrap_u, fine)) =
+                    t.extract::<(usize, usize, Vec<u8>, Option<Vec<u8>>, bool, Option<Vec<u8>>)>()
+                {
+                    return Ok(Texture { w, h, rgba, params, wrap_u, fine });
+                }
+                if let Ok((w, h, rgba, params, wrap_u)) =
+                    t.extract::<(usize, usize, Vec<u8>, Option<Vec<u8>>, bool)>()
+                {
+                    return Ok(Texture { w, h, rgba, params, wrap_u, fine: None });
+                }
+                let (w, h, rgba, params) =
+                    t.extract::<(usize, usize, Vec<u8>, Option<Vec<u8>>)>()?;
+                Ok(Texture { w, h, rgba, params, wrap_u: false, fine: None })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
         let cam = Camera {
             pos: v3(get(&camera, "position", (0.0, 0.0, 10.0))?),
             target: v3(get(&camera, "target", (0.0, 0.0, 0.0))?),
