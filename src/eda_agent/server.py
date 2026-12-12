@@ -714,6 +714,30 @@ class _DropEarlyAnswer:
         pass
 
 
+def _drop_answers_to_cancelled_requests() -> None:
+    """A call the client cancels just as it finishes is answered twice:
+    the cancel sends its error reply, then the finished call its own,
+    which the MCP library refuses with an AssertionError that stops the
+    whole server. The second answer is dropped instead; any other
+    request answered twice still raises."""
+    from mcp.shared.session import RequestResponder
+
+    respond = RequestResponder.respond
+    if getattr(respond, "_drops_after_cancel", False):
+        return
+
+    async def respond_unless_cancelled(self, response):
+        if self._completed and self.cancelled:
+            logging.getLogger("eda_agent").info(
+                "request %s was cancelled; its late answer is dropped",
+                self.request_id)
+            return
+        await respond(self, response)
+
+    respond_unless_cancelled._drops_after_cancel = True
+    RequestResponder.respond = respond_unless_cancelled
+
+
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 from pydantic import TypeAdapter  # noqa: E402
 
@@ -738,6 +762,7 @@ class _CompactFastMCP(FastMCP):
         from . import early
         from .stdin_handle import private_stdin
 
+        _drop_answers_to_cancelled_requests()
         raw = early.state.stdin or private_stdin()
         stdin = anyio.wrap_file(TextIOWrapper(raw, encoding="utf-8", errors="replace"))
         stdout = None
