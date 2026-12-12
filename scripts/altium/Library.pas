@@ -23264,7 +23264,7 @@ Function DbLibPlaceOne(SchDoc : ISch_Document; LibPath, Declared, KeyValue,
     DesigStr : String; X, Y : Double; Rotation, PartId : Integer; Var Msg : String) : String;
 Var
     Comp : ISch_Component;
-    LibRef, DbTable : String;
+    LibRef, DbTable, BBoxJson : String;
     OrientationVal, PartBack, PartCount : Integer;
 Begin
     Result := '';
@@ -23336,6 +23336,8 @@ Begin
         Try DesigStr := Comp.Designator.Text; Except End;
     End;
 
+    BBoxJson := SchComponentBBoxFieldsJson(Comp);
+
     Result := '"placed":true'
         + ',"library_path":"' + EscapeJsonString(LibPath) + '"'
         + ',"table":"' + EscapeJsonString(Declared) + '"'
@@ -23349,6 +23351,8 @@ Begin
         + ',"part_count":' + IntToStr(PartCount)
         + ',"part_id_applied":' + BoolToJsonStr(PartBack = PartId)
         + ',"designator":"' + EscapeJsonString(DesigStr) + '"';
+    If BBoxJson <> '' Then
+        Result := Result + ',' + BBoxJson;
     { On the sheet, but not as the part asked for: said, never silent. }
     If PartBack <> PartId Then
         Result := Result + ',"reason":"PART_REFUSED","part_id_asked":' + IntToStr(PartId);

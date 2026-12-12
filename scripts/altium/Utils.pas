@@ -3668,6 +3668,244 @@ Begin
     Else If N = 'jumper' Then Result := eComponentKind_Jumper;
 End;
 
+{ Normalize a schematic TCoordRect into ordered mil bounds. Returns False when  }
+{ the box is degenerate (zero width and zero height, e.g. an unmeasured label). }
+Function SchNormalizeRectMils(BR : TCoordRect; Var X1, Y1, X2, Y2 : Double) : Boolean;
+Var
+    Tmp : Double;
+Begin
+    X1 := CoordToMilsF(BR.X1);
+    Y1 := CoordToMilsF(BR.Y1);
+    X2 := CoordToMilsF(BR.X2);
+    Y2 := CoordToMilsF(BR.Y2);
+    If X2 < X1 Then
+    Begin
+        Tmp := X1;
+        X1 := X2;
+        X2 := Tmp;
+    End;
+    If Y2 < Y1 Then
+    Begin
+        Tmp := Y1;
+        Y1 := Y2;
+        Y2 := Tmp;
+    End;
+    Result := (X2 > X1) Or (Y2 > Y1);
+End;
+
+{ Strip delimiters used by VisibleLabels so parameter text cannot break parsing. }
+Function SchSanitizeLabelToken(S : String; StripColon : Boolean) : String;
+Var
+    I : Integer;
+    Ch : String;
+Begin
+    Result := '';
+    For I := 1 To Length(S) Do
+    Begin
+        Ch := Copy(S, I, 1);
+        If (Ch = '|') Or (Ch = '@') Or (Ch = Chr(13)) Or (Ch = Chr(10))
+            Or (StripColon And (Ch = ':')) Then
+            Result := Result + ' '
+        Else
+            Result := Result + Ch;
+    End;
+    Result := Trim(Result);
+End;
+
+{ Record one visible schematic label box into the union bbox, JSON array, and  }
+{ compact VisibleLabels pipe-separated string.                                 }
+Procedure SchAppendVisibleLabelBox(KindName, LabelText : String; BR : TCoordRect;
+    Var HasVis : Boolean; Var VX1, VY1, VX2, VY2 : Double;
+    Var LabelsJson, LabelsStr : String);
+Var
+    LX1, LY1, LX2, LY2 : Double;
+    Entry, CleanName, CleanText : String;
+Begin
+    If Trim(LabelText) = '' Then Exit;
+    If Not SchNormalizeRectMils(BR, LX1, LY1, LX2, LY2) Then Exit;
+    If Not HasVis Then
+    Begin
+        VX1 := LX1;
+        VY1 := LY1;
+        VX2 := LX2;
+        VY2 := LY2;
+        HasVis := True;
+    End
+    Else
+    Begin
+        If LX1 < VX1 Then VX1 := LX1;
+        If LY1 < VY1 Then VY1 := LY1;
+        If LX2 > VX2 Then VX2 := LX2;
+        If LY2 > VY2 Then VY2 := LY2;
+    End;
+    Entry := '{"name":"' + EscapeJsonString(KindName)
+        + '","text":"' + EscapeJsonString(LabelText)
+        + '","x1":' + FloatToJsonStr(LX1)
+        + ',"y1":' + FloatToJsonStr(LY1)
+        + ',"x2":' + FloatToJsonStr(LX2)
+        + ',"y2":' + FloatToJsonStr(LY2) + '}';
+    If LabelsJson <> '' Then LabelsJson := LabelsJson + ',';
+    LabelsJson := LabelsJson + Entry;
+
+    CleanName := SchSanitizeLabelToken(KindName, True);
+    CleanText := SchSanitizeLabelToken(LabelText, False);
+    If CleanName = '' Then CleanName := 'Parameter';
+    If CleanText <> '' Then
+    Begin
+        If LabelsStr <> '' Then LabelsStr := LabelsStr + '|';
+        LabelsStr := LabelsStr + CleanName + ':' + CleanText + '@'
+            + FloatToJsonStr(LX1) + ',' + FloatToJsonStr(LY1) + ','
+            + FloatToJsonStr(LX2) + ',' + FloatToJsonStr(LY2);
+    End;
+End;
+
+{ Walk a schematic component's body bounding box plus its visible Designator,  }
+{ Comment and Parameter bounding boxes. ISch_Component.BoundingRectangle only  }
+{ covers symbol graphics and pins, excluding Designator, Comment and visible   }
+{ child parameters.                                                            }
+Procedure SchCollectComponentVisuals(Comp : ISch_Component;
+    Var HasBody : Boolean; Var BX1, BY1, BX2, BY2 : Double;
+    Var HasVis : Boolean; Var VX1, VY1, VX2, VY2 : Double;
+    Var LabelsJson, LabelsStr : String);
+Var
+    BR : TCoordRect;
+    Desig, Comm, Param : ISch_Parameter;
+    ParamIter : ISch_Iterator;
+    IsHid, SeenComment : Boolean;
+    PName, PText : String;
+Begin
+    HasBody := False;
+    HasVis := False;
+    BX1 := 0; BY1 := 0; BX2 := 0; BY2 := 0;
+    VX1 := 0; VY1 := 0; VX2 := 0; VY2 := 0;
+    LabelsJson := '';
+    LabelsStr := '';
+    If Comp = Nil Then Exit;
+
+    Try
+        BR := Comp.BoundingRectangle;
+        If SchNormalizeRectMils(BR, BX1, BY1, BX2, BY2) Then
+        Begin
+            HasBody := True;
+            VX1 := BX1; VY1 := BY1; VX2 := BX2; VY2 := BY2;
+            HasVis := True;
+        End;
+    Except End;
+
+    { Designator }
+    Desig := Nil;
+    Try Desig := Comp.Designator; Except Desig := Nil; End;
+    If Desig <> Nil Then
+    Begin
+        IsHid := False;
+        PText := '';
+        Try IsHid := Desig.IsHidden; Except IsHid := False; End;
+        Try PText := Desig.Text; Except PText := ''; End;
+        If (Not IsHid) And (Trim(PText) <> '') Then
+        Begin
+            Try
+                BR := Desig.BoundingRectangle;
+                SchAppendVisibleLabelBox('Designator', PText, BR,
+                    HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+            Except End;
+        End;
+    End;
+
+    { Comment }
+    SeenComment := False;
+    Comm := Nil;
+    Try Comm := Comp.Comment; Except Comm := Nil; End;
+    If Comm <> Nil Then
+    Begin
+        SeenComment := True;
+        IsHid := False;
+        PText := '';
+        Try IsHid := Comm.IsHidden; Except IsHid := False; End;
+        Try PText := Comm.Text; Except PText := ''; End;
+        If (Not IsHid) And (Trim(PText) <> '') Then
+        Begin
+            Try
+                BR := Comm.BoundingRectangle;
+                SchAppendVisibleLabelBox('Comment', PText, BR,
+                    HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+            Except End;
+        End;
+    End;
+
+    { Other visible child parameters (skip Comment if already inspected above) }
+    ParamIter := Nil;
+    Try ParamIter := Comp.SchIterator_Create; Except ParamIter := Nil; End;
+    If ParamIter <> Nil Then
+    Begin
+        Try
+            ParamIter.AddFilter_ObjectSet(MkSet(eParameter));
+            ParamIter.SetState_IterationDepth(eIterateFirstLevel);
+            Param := ParamIter.FirstSchObject;
+            While Param <> Nil Do
+            Begin
+                IsHid := False;
+                PName := '';
+                PText := '';
+                Try IsHid := Param.IsHidden; Except IsHid := False; End;
+                Try PName := Param.Name; Except PName := ''; End;
+                Try PText := Param.Text; Except PText := ''; End;
+                If (Not IsHid) And (Trim(PText) <> '')
+                    And (Not (SeenComment And SameText(PName, 'Comment'))) Then
+                Begin
+                    If Trim(PName) = '' Then PName := 'Parameter';
+                    Try
+                        BR := Param.BoundingRectangle;
+                        SchAppendVisibleLabelBox(PName, PText, BR,
+                            HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+                    Except End;
+                End;
+                Param := ParamIter.NextSchObject;
+            End;
+        Finally
+            Comp.SchIterator_Destroy(ParamIter);
+        End;
+    End;
+End;
+
+{ Return JSON fields (without outer braces) describing a placed component's    }
+{ full visual bbox (body + visible labels), symbol-only body_bbox, and         }
+{ per-label visible_labels array. Empty string when no bounds could be read.   }
+Function SchComponentBBoxFieldsJson(Comp : ISch_Component) : String;
+Var
+    HasBody, HasVis : Boolean;
+    BX1, BY1, BX2, BY2, VX1, VY1, VX2, VY2 : Double;
+    LabelsJson, LabelsStr : String;
+Begin
+    Result := '';
+    SchCollectComponentVisuals(Comp, HasBody, BX1, BY1, BX2, BY2,
+        HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+    If (Not HasBody) And (Not HasVis) Then Exit;
+    Result := '"bbox":{"x1":' + FloatToJsonStr(VX1)
+        + ',"y1":' + FloatToJsonStr(VY1)
+        + ',"x2":' + FloatToJsonStr(VX2)
+        + ',"y2":' + FloatToJsonStr(VY2)
+        + ',"width":' + FloatToJsonStr(VX2 - VX1)
+        + ',"height":' + FloatToJsonStr(VY2 - VY1) + '}';
+    If HasBody Then
+        Result := Result + ',"body_bbox":{"x1":' + FloatToJsonStr(BX1)
+            + ',"y1":' + FloatToJsonStr(BY1)
+            + ',"x2":' + FloatToJsonStr(BX2)
+            + ',"y2":' + FloatToJsonStr(BY2) + '}';
+    Result := Result + ',"visible_labels":[' + LabelsJson + ']';
+End;
+
+{ Compact pipe-separated visible label rectangles for obj_query VisibleLabels. }
+Function SchComponentVisibleLabelsStr(Comp : ISch_Component) : String;
+Var
+    HasBody, HasVis : Boolean;
+    BX1, BY1, BX2, BY2, VX1, VY1, VX2, VY2 : Double;
+    LabelsJson, LabelsStr : String;
+Begin
+    SchCollectComponentVisuals(Comp, HasBody, BX1, BY1, BX2, BY2,
+        HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+    Result := LabelsStr;
+End;
+
 { install-scripts writes the hash of this file into the deployed copy. }
 Function UnitStamp_Utils(Dummy : Integer) : String;
 Begin

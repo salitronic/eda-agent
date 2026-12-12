@@ -5909,7 +5909,8 @@ def register_library_tools(mcp):
             "placed", "library_path", "table", "key", "lib_reference",
             "database_table", "database_linked", "x", "y", "rotation",
             "part_id" (read back), "part_count", "part_id_applied",
-            "designator"; "reason" PART_REFUSED when the part did not take.
+            "designator", "bbox" (body + visible labels), "body_bbox",
+            "visible_labels"; "reason" PART_REFUSED when part_id did not take.
         """
         refusal = dblib_path_refusal(library_path)
         if refusal:
