@@ -12,6 +12,11 @@ parts, wires, and power ports off each SchDoc via the generic
                                     endpoints, which are legal).
   3. Stacked-port clusters        , 3+ power/ground ports of the same
                                     net huddled inside a small circle.
+  4. Label / text overlaps        , visible component labels (Designator,
+                                    Comment, visible parameters), power
+                                    ports, or net labels overlapping
+                                    another component body or another
+                                    label beyond a small tolerance.
 
 The report is LLM-readable: each violation carries enough geometry for
 the planner to revise the layout (target refdes / segment / centre /
@@ -55,6 +60,13 @@ DEFAULT_CLUSTER_RADIUS_MILS = 600
 # pattern this check exists to surface.
 STACKED_PORT_MIN_MEMBERS = 3
 
+# Minimum overlap (strictly greater than this, in mils) for a visible
+# label, power port, or net label to be flagged as colliding with
+# another component body or another label. A 10-mil tolerance prevents
+# edge-touching power ports (attached right at a pin tip) and hairline
+# font-padding kisses from generating false positives.
+LABEL_OVERLAP_MIN_MILS = 10
+
 
 # --------------------------------------------------------------------
 # Pydantic models for the structured report
@@ -97,6 +109,24 @@ class StackedPorts(BaseModel):
     members: list[tuple[int, int]]
 
 
+class LabelOverlap(BaseModel):
+    """A visible label, power port, or net label overlapping another object."""
+
+    kind_a: str
+    label_a: str
+    kind_b: str
+    label_b: str
+    sheet: str
+    overlap_mils: int = Field(
+        description=(
+            "Minimum of the two bbox-axis overlap distances in mils "
+            "(strictly greater than LABEL_OVERLAP_MIN_MILS)."
+        )
+    )
+    bbox_a: tuple[int, int, int, int]
+    bbox_b: tuple[int, int, int, int]
+
+
 class SchematicAuditReport(BaseModel):
     """Top-level audit result."""
 
@@ -105,6 +135,7 @@ class SchematicAuditReport(BaseModel):
     overlaps: list[OverlapViolation] = Field(default_factory=list)
     wire_crossings: list[WireCrossing] = Field(default_factory=list)
     stacked_ports: list[StackedPorts] = Field(default_factory=list)
+    label_overlaps: list[LabelOverlap] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     # Reads that failed, so what they cover was not checked; any entry
     # keeps ok False.
@@ -117,6 +148,7 @@ class SchematicAuditReport(BaseModel):
             "overlaps": [v.model_dump() for v in self.overlaps],
             "wire_crossings": [v.model_dump() for v in self.wire_crossings],
             "stacked_ports": [v.model_dump() for v in self.stacked_ports],
+            "label_overlaps": [v.model_dump() for v in self.label_overlaps],
             "notes": list(self.notes),
             "unread": list(self.unread),
         }
@@ -163,6 +195,18 @@ class _Port:
     y: int
 
 
+@dataclass(frozen=True)
+class _LabelBox:
+    kind: str    # "component_label" | "power_port" | "net_label"
+    label: str
+    owner: str   # owning component refdes, or "" for standalone ports/labels
+    sheet: str
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+
+
 def _coerce_int(value: Any, default: int = 0) -> int:
     """Best-effort int coercion. Bridge returns strings; tolerate junk."""
     if value is None:
@@ -176,6 +220,20 @@ def _coerce_int(value: Any, default: int = 0) -> int:
             return default
 
 
+def _rect_overlap(
+    sheet_a: str, ax1: int, ay1: int, ax2: int, ay2: int,
+    sheet_b: str, bx1: int, by1: int, bx2: int, by2: int,
+) -> int:
+    """Return minimum-axis AABB overlap in mils, or -1 if disjoint/cross-sheet."""
+    if sheet_a != sheet_b:
+        return -1
+    x_overlap = min(ax2, bx2) - max(ax1, bx1)
+    y_overlap = min(ay2, by2) - max(ay1, by1)
+    if x_overlap < 0 or y_overlap < 0:
+        return -1
+    return min(x_overlap, y_overlap)
+
+
 def _bbox_intersect(a: _CompBox, b: _CompBox) -> int:
     """Return the minimum-axis overlap in mils, or -1 if no overlap.
 
@@ -183,13 +241,10 @@ def _bbox_intersect(a: _CompBox, b: _CompBox) -> int:
     y-spans overlap. Returns 0 when they touch on an edge (treated as
     a violation per spec: "touching only at corners still counts").
     """
-    if a.sheet != b.sheet:
-        return -1
-    x_overlap = min(a.x2, b.x2) - max(a.x1, b.x1)
-    y_overlap = min(a.y2, b.y2) - max(a.y1, b.y1)
-    if x_overlap < 0 or y_overlap < 0:
-        return -1
-    return min(x_overlap, y_overlap)
+    return _rect_overlap(
+        a.sheet, a.x1, a.y1, a.x2, a.y2,
+        b.sheet, b.x1, b.y1, b.x2, b.y2,
+    )
 
 
 def _segment_intersects_rect(
@@ -253,7 +308,7 @@ _COMPONENT_PROPS = (
     "Designator.Text,"
     "BoundingRectangle.X1,BoundingRectangle.Y1,"
     "BoundingRectangle.X2,BoundingRectangle.Y2,"
-    "Location.X,Location.Y"
+    "Location.X,Location.Y,VisibleLabels"
 )
 
 _WIRE_PROPS = (
@@ -261,7 +316,17 @@ _WIRE_PROPS = (
     "Location.X,Location.Y"
 )
 
-_PORT_PROPS = "Text,Location.X,Location.Y"
+_PORT_PROPS = (
+    "Text,Location.X,Location.Y,"
+    "BoundingRectangle.X1,BoundingRectangle.Y1,"
+    "BoundingRectangle.X2,BoundingRectangle.Y2"
+)
+
+_NETLABEL_PROPS = (
+    "Text,Location.X,Location.Y,"
+    "BoundingRectangle.X1,BoundingRectangle.Y1,"
+    "BoundingRectangle.X2,BoundingRectangle.Y2"
+)
 
 
 def _doc_scope(sheet_path: str) -> str:
@@ -442,6 +507,85 @@ def _row_to_port(row: dict[str, Any], sheet: str) -> Optional[_Port]:
     )
 
 
+def _row_to_label_box(
+    row: dict[str, Any],
+    kind: str,
+    sheet: str,
+) -> Optional[_LabelBox]:
+    """Extract a standalone label box (power port / net label) when bbox is present."""
+    text = str(row.get("Text") or "").strip()
+    if not text:
+        return None
+    bx1 = row.get("BoundingRectangle.X1")
+    by1 = row.get("BoundingRectangle.Y1")
+    bx2 = row.get("BoundingRectangle.X2")
+    by2 = row.get("BoundingRectangle.Y2")
+    if any(v in (None, "") for v in (bx1, by1, bx2, by2)):
+        return None
+    x1, y1, x2, y2 = (
+        _coerce_int(bx1), _coerce_int(by1), _coerce_int(bx2), _coerce_int(by2),
+    )
+    xmin, xmax = (x1, x2) if x1 <= x2 else (x2, x1)
+    ymin, ymax = (y1, y2) if y1 <= y2 else (y2, y1)
+    if xmax <= xmin and ymax <= ymin:
+        return None
+    return _LabelBox(
+        kind=kind, label=text, owner="", sheet=sheet,
+        x1=xmin, y1=ymin, x2=xmax, y2=ymax,
+    )
+
+
+def _parse_visible_labels(
+    row: dict[str, Any],
+    refdes: str,
+    sheet: str,
+) -> list[_LabelBox]:
+    """Parse pipe-separated `Name:Text@x1,y1,x2,y2` component VisibleLabels."""
+    raw = str(row.get("VisibleLabels") or "").strip()
+    if not raw:
+        return []
+    out: list[_LabelBox] = []
+    for entry in raw.split("|"):
+        entry = entry.strip()
+        if not entry or "@" not in entry:
+            continue
+        head, coords = entry.rsplit("@", 1)
+        parts = coords.split(",")
+        if len(parts) != 4:
+            continue
+        try:
+            x1 = int(float(parts[0]))
+            y1 = int(float(parts[1]))
+            x2 = int(float(parts[2]))
+            y2 = int(float(parts[3]))
+        except ValueError:
+            continue
+        xmin, xmax = (x1, x2) if x1 <= x2 else (x2, x1)
+        ymin, ymax = (y1, y2) if y1 <= y2 else (y2, y1)
+        if xmax <= xmin and ymax <= ymin:
+            continue
+        if ":" in head:
+            name, text = head.split(":", 1)
+        else:
+            name, text = "Parameter", head
+        name = name.strip() or "Parameter"
+        text = text.strip()
+        label = f"{refdes}.{name}({text})" if text else f"{refdes}.{name}"
+        out.append(
+            _LabelBox(
+                kind="component_label",
+                label=label,
+                owner=refdes,
+                sheet=sheet,
+                x1=xmin,
+                y1=ymin,
+                x2=xmax,
+                y2=ymax,
+            )
+        )
+    return out
+
+
 # --------------------------------------------------------------------
 # Violation detectors.
 # --------------------------------------------------------------------
@@ -585,6 +729,71 @@ def _detect_stacked_ports(
     return out
 
 
+def _detect_label_overlaps(
+    comp_boxes: list[_CompBox],
+    label_boxes: list[_LabelBox],
+    min_overlap_mils: int = LABEL_OVERLAP_MIN_MILS,
+) -> list[LabelOverlap]:
+    """Detect visible labels, power ports, and net labels colliding with
+    other component bodies or with each other.
+
+    Own-component labels are skipped against their own body and against
+    sibling labels on the same component so standard symbol text stacking
+    does not false-positive. Overlaps must strictly exceed
+    ``min_overlap_mils`` so pin-tip touches (0 mil) never false-positive.
+    """
+    out: list[LabelOverlap] = []
+
+    for lb in label_boxes:
+        for cb in comp_boxes:
+            if lb.owner and lb.owner == cb.refdes:
+                continue
+            ovl = _rect_overlap(
+                lb.sheet, lb.x1, lb.y1, lb.x2, lb.y2,
+                cb.sheet, cb.x1, cb.y1, cb.x2, cb.y2,
+            )
+            if ovl > min_overlap_mils:
+                out.append(
+                    LabelOverlap(
+                        kind_a=lb.kind,
+                        label_a=lb.label,
+                        kind_b="component",
+                        label_b=cb.refdes,
+                        sheet=lb.sheet,
+                        overlap_mils=int(ovl),
+                        bbox_a=(lb.x1, lb.y1, lb.x2, lb.y2),
+                        bbox_b=(cb.x1, cb.y1, cb.x2, cb.y2),
+                    )
+                )
+
+    n = len(label_boxes)
+    for i in range(n):
+        a = label_boxes[i]
+        for j in range(i + 1, n):
+            b = label_boxes[j]
+            if a.owner and a.owner == b.owner:
+                continue
+            ovl = _rect_overlap(
+                a.sheet, a.x1, a.y1, a.x2, a.y2,
+                b.sheet, b.x1, b.y1, b.x2, b.y2,
+            )
+            if ovl > min_overlap_mils:
+                out.append(
+                    LabelOverlap(
+                        kind_a=a.kind,
+                        label_a=a.label,
+                        kind_b=b.kind,
+                        label_b=b.label,
+                        sheet=a.sheet,
+                        overlap_mils=int(ovl),
+                        bbox_a=(a.x1, a.y1, a.x2, a.y2),
+                        bbox_b=(b.x1, b.y1, b.x2, b.y2),
+                    )
+                )
+
+    return out
+
+
 # --------------------------------------------------------------------
 # Public entry point.
 # --------------------------------------------------------------------
@@ -620,6 +829,7 @@ def audit_schematic(
     all_boxes: list[_CompBox] = []
     all_wires: list[_WireSeg] = []
     all_ports: list[_Port] = []
+    all_label_boxes: list[_LabelBox] = []
     wire_counter = 0
 
     for sheet in sheets:
@@ -643,6 +853,7 @@ def audit_schematic(
             ):
                 had_bbox = True
             all_boxes.append(box)
+            all_label_boxes.extend(_parse_visible_labels(row, box.refdes, sheet))
         if comp_rows and not had_bbox:
             report.notes.append(
                 f"sheet {sheet or '<active>'}: BoundingRectangle.* not "
@@ -672,18 +883,30 @@ def audit_schematic(
                            report.unread)
         for row in port_rows:
             port = _row_to_port(row, sheet)
-            if port is None:
-                continue
-            all_ports.append(port)
+            if port is not None:
+                all_ports.append(port)
+            pbox = _row_to_label_box(row, "power_port", sheet)
+            if pbox is not None:
+                all_label_boxes.append(pbox)
+
+        # Net labels.
+        netlabel_rows = _query(bridge, "eNetLabel", _NETLABEL_PROPS, scope,
+                               report.unread)
+        for row in netlabel_rows:
+            nlbox = _row_to_label_box(row, "net_label", sheet)
+            if nlbox is not None:
+                all_label_boxes.append(nlbox)
 
     report.overlaps = _detect_overlaps(all_boxes)
     report.wire_crossings = _detect_wire_crossings(all_wires, all_boxes)
     report.stacked_ports = _detect_stacked_ports(all_ports, cluster_radius_mils)
+    report.label_overlaps = _detect_label_overlaps(all_boxes, all_label_boxes)
 
     report.ok = (
         not report.overlaps
         and not report.wire_crossings
         and not report.stacked_ports
+        and not report.label_overlaps
         and not report.unread
     )
     return report

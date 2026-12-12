@@ -9,6 +9,7 @@ from typing import Any
 from eda_agent.design.audit import (
     DEFAULT_BBOX_HALF_MILS,
     DEFAULT_CLUSTER_RADIUS_MILS,
+    LABEL_OVERLAP_MIN_MILS,
     SchematicAuditReport,
     _segment_intersects_rect,
     audit_schematic,
@@ -34,11 +35,13 @@ class _FakeBridge:
         components_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
         wires_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
         ports_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
+        netlabels_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
         sheets: list[str] | None = None,
     ) -> None:
         self.components_by_sheet = components_by_sheet or {}
         self.wires_by_sheet = wires_by_sheet or {}
         self.ports_by_sheet = ports_by_sheet or {}
+        self.netlabels_by_sheet = netlabels_by_sheet or {}
         self.sheets = sheets if sheets is not None else [SHEET]
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
@@ -66,14 +69,23 @@ class _FakeBridge:
                 return {"objects": self.wires_by_sheet.get(sheet, [])}
             if obj_type == "ePowerObject":
                 return {"objects": self.ports_by_sheet.get(sheet, [])}
+            if obj_type == "eNetLabel":
+                return {"objects": self.netlabels_by_sheet.get(sheet, [])}
             return {"objects": []}
         return {}
 
 
-def _comp_row(refdes: str, x1: int, y1: int, x2: int, y2: int) -> dict[str, Any]:
+def _comp_row(
+    refdes: str,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    visible_labels: str = "",
+) -> dict[str, Any]:
     cx = (x1 + x2) // 2
     cy = (y1 + y2) // 2
-    return {
+    row = {
         "Designator.Text": refdes,
         "BoundingRectangle.X1": str(x1),
         "BoundingRectangle.Y1": str(y1),
@@ -82,6 +94,9 @@ def _comp_row(refdes: str, x1: int, y1: int, x2: int, y2: int) -> dict[str, Any]
         "Location.X": str(cx),
         "Location.Y": str(cy),
     }
+    if visible_labels:
+        row["VisibleLabels"] = visible_labels
+    return row
 
 
 def _comp_location_only(refdes: str, x: int, y: int) -> dict[str, Any]:
@@ -108,11 +123,39 @@ def _wire_row(x1: int, y1: int, x2: int, y2: int) -> dict[str, Any]:
     }
 
 
-def _port_row(net: str, x: int, y: int) -> dict[str, Any]:
+def _port_row(
+    net: str,
+    x: int,
+    y: int,
+    bbox: tuple[int, int, int, int] | None = None,
+) -> dict[str, Any]:
+    row = {
+        "Text": net,
+        "Location.X": str(x),
+        "Location.Y": str(y),
+    }
+    if bbox is not None:
+        row["BoundingRectangle.X1"] = str(bbox[0])
+        row["BoundingRectangle.Y1"] = str(bbox[1])
+        row["BoundingRectangle.X2"] = str(bbox[2])
+        row["BoundingRectangle.Y2"] = str(bbox[3])
+    return row
+
+
+def _netlabel_row(
+    net: str,
+    x: int,
+    y: int,
+    bbox: tuple[int, int, int, int],
+) -> dict[str, Any]:
     return {
         "Text": net,
         "Location.X": str(x),
         "Location.Y": str(y),
+        "BoundingRectangle.X1": str(bbox[0]),
+        "BoundingRectangle.Y1": str(bbox[1]),
+        "BoundingRectangle.X2": str(bbox[2]),
+        "BoundingRectangle.Y2": str(bbox[3]),
     }
 
 
@@ -467,7 +510,7 @@ def test_audit_handles_query_objects_failure_gracefully() -> None:
     # Nothing was read, so nothing was checked: no crash, and no clean bill.
     assert report.ok is False
     assert report.overlaps == []
-    assert len(report.unread) == 3
+    assert len(report.unread) == 4
     assert all("forced" in u for u in report.unread)
     assert report.to_dict()["unread"] == report.unread
 
@@ -522,8 +565,152 @@ def test_audit_report_to_dict_round_trip_keys() -> None:
         "overlaps",
         "wire_crossings",
         "stacked_ports",
+        "label_overlaps",
         "notes",
         "unread",
     }
     assert blob["ok"] is True
     assert blob["project_path"] == "C:\\proj\\x.PrjPcb"
+
+
+# --------------------------------------------------------------------
+# 11. Visual label / power-port / net-label overlap detection.
+# --------------------------------------------------------------------
+
+
+def test_audit_detects_long_comment_overlapping_neighbor_body() -> None:
+    # Two MOSFETs whose symbol bodies do not touch, but Q6's wide Comment
+    # text extends right into Q7's symbol body.
+    bridge = _FakeBridge(
+        components_by_sheet={
+            SHEET: [
+                _comp_row(
+                    "Q6", 10700, 3200, 11043, 3584,
+                    visible_labels=(
+                        "Designator:Q6@10700,3660,10840,3750|"
+                        "Comment:PMOS_LONG_PART_NAME@10700,3100,11592,3200"
+                    ),
+                ),
+                _comp_row(
+                    "Q7", 11300, 3150, 11643, 3534,
+                    visible_labels="Designator:Q7@11300,3600,11440,3690",
+                ),
+            ]
+        },
+    )
+    report = audit_schematic(bridge=bridge)
+    assert report.overlaps == []
+    assert report.ok is False
+    assert len(report.label_overlaps) == 1
+    lo = report.label_overlaps[0]
+    assert lo.kind_a == "component_label"
+    assert lo.label_a == "Q6.Comment(PMOS_LONG_PART_NAME)"
+    assert lo.kind_b == "component"
+    assert lo.label_b == "Q7"
+    assert lo.overlap_mils == 50
+
+
+def test_audit_detects_power_port_overlapping_component_comment() -> None:
+    bridge = _FakeBridge(
+        components_by_sheet={
+            SHEET: [
+                _comp_row(
+                    "Q6", 10700, 3200, 11043, 3584,
+                    visible_labels="Comment:PMOS_LONG_PART_NAME@10700,3100,11592,3200",
+                ),
+            ]
+        },
+        ports_by_sheet={
+            SHEET: [
+                _port_row("GND", 11300, 3150, bbox=(11200, 3050, 11400, 3180)),
+            ]
+        },
+    )
+    report = audit_schematic(bridge=bridge)
+    assert report.ok is False
+    assert len(report.label_overlaps) == 1
+    lo = report.label_overlaps[0]
+    assert {lo.kind_a, lo.kind_b} == {"component_label", "power_port"}
+    assert lo.overlap_mils == 80
+
+
+def test_audit_detects_net_label_overlapping_component_and_other_label() -> None:
+    bridge = _FakeBridge(
+        components_by_sheet={
+            SHEET: [
+                _comp_row("R1", 11000, 3500, 11200, 3800),
+            ]
+        },
+        netlabels_by_sheet={
+            SHEET: [
+                _netlabel_row("PG_5V", 11100, 3600, bbox=(11100, 3600, 11450, 3700)),
+                _netlabel_row("EN_5V", 11300, 3620, bbox=(11300, 3620, 11650, 3720)),
+            ]
+        },
+    )
+    report = audit_schematic(bridge=bridge)
+    assert report.ok is False
+    assert len(report.label_overlaps) == 2
+    kinds = {(lo.kind_a, lo.kind_b) for lo in report.label_overlaps}
+    assert ("net_label", "component") in kinds
+    assert ("net_label", "net_label") in kinds
+
+
+def test_audit_no_false_positive_for_clean_corner_port_or_own_labels() -> None:
+    # Q6 has Designator on top-left and a wide Comment on bottom, leaving an
+    # open upper-right quadrant where a VCC_5V power port sits right on
+    # pin S (touching Q6's body edge at 0 mil). Must NOT false-positive.
+    bridge = _FakeBridge(
+        components_by_sheet={
+            SHEET: [
+                _comp_row(
+                    "Q6", 10700, 3200, 11043, 3584,
+                    visible_labels=(
+                        "Designator:Q6@10700,3600,10840,3690|"
+                        "Comment:PMOS_LONG_PART_NAME@10700,3100,11592,3200"
+                    ),
+                ),
+            ]
+        },
+        ports_by_sheet={
+            SHEET: [
+                # Touches top edge of Q6 at y=3584 (0 mil overlap) and sits
+                # above Q6's wide Comment (y=3200) in the open upper-right.
+                _port_row("VCC_5V", 11000, 3584, bbox=(10950, 3584, 11500, 3700)),
+            ]
+        },
+    )
+    report = audit_schematic(bridge=bridge)
+    assert report.label_overlaps == []
+    assert report.ok is True
+
+
+def test_audit_label_overlap_respects_min_threshold() -> None:
+    # Overlap of exactly LABEL_OVERLAP_MIN_MILS is tolerated; +1 mil flags.
+    bridge_edge = _FakeBridge(
+        components_by_sheet={SHEET: [_comp_row("R1", 1000, 1000, 1200, 1200)]},
+        netlabels_by_sheet={
+            SHEET: [
+                _netlabel_row(
+                    "SIG", 1190, 1100,
+                    bbox=(1200 - LABEL_OVERLAP_MIN_MILS, 1050, 1500, 1150),
+                )
+            ]
+        },
+    )
+    assert audit_schematic(bridge=bridge_edge).label_overlaps == []
+
+    bridge_over = _FakeBridge(
+        components_by_sheet={SHEET: [_comp_row("R1", 1000, 1000, 1200, 1200)]},
+        netlabels_by_sheet={
+            SHEET: [
+                _netlabel_row(
+                    "SIG", 1189, 1100,
+                    bbox=(1200 - LABEL_OVERLAP_MIN_MILS - 1, 1050, 1500, 1150),
+                )
+            ]
+        },
+    )
+    rep = audit_schematic(bridge=bridge_over)
+    assert len(rep.label_overlaps) == 1
+    assert rep.label_overlaps[0].overlap_mils == LABEL_OVERLAP_MIN_MILS + 1

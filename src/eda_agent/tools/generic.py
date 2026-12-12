@@ -5469,7 +5469,8 @@ def register_generic_tools(mcp):
                 per part in ``tidied``.
 
         Returns:
-            Dict with placed, failed, total counts and footprints_chosen;
+            Dict with placed, failed, total counts, footprints_chosen, and
+            placed_bboxes (per-part visual bbox, body_bbox, visible_labels);
             footprint_issues lists a part whose symbol has no model of
             that name (with the models it has) or whose choice did not
             take. Such a part is placed on its library's model.

@@ -3281,6 +3281,16 @@ Begin
         Else If PropName = 'BoundingRectangle.Y1' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.Y1))
         Else If PropName = 'BoundingRectangle.X2' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.X2))
         Else If PropName = 'BoundingRectangle.Y2' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.Y2))
+        Else If PropName = 'VisibleLabels' Then
+        Begin
+            If Obj.ObjectId <> eSchComponent Then
+                NotePropertyDiag('unreadable', PropName)
+            Else
+            Begin
+                Comp := Obj;
+                Result := SchComponentVisibleLabelsStr(Comp);
+            End;
+        End
 
         // A line has two ends, not vertices (see SchLineEndProperty).
         Else If (Obj.ObjectId = eLine) And (Pos('VERT', UpperCase(PropName)) = 1) Then
@@ -18513,7 +18523,7 @@ Var
     LibPath, LibRef, Desig, Footprint, AvailHint : String;
     ResolvedLib, LibReason, FpBefore, FpAfter, FpIssues : String;
     FpChosen, FpChoice, SheetDesFont : Integer;
-    LibFileName, MatchedRows : String;
+    LibFileName, MatchedRows, PlacedBoxes, BBoxJson, DesigBack : String;
     MatchSheet : Boolean;
     X, Y : Double;
     SchDoc : ISch_Document;
@@ -18541,6 +18551,7 @@ Begin
     FpIssues := '';
     FpChosen := 0;
     MatchedRows := '';
+    PlacedBoxes := '';
     { Taken before the new parts exist, so they do not count towards it. }
     MatchSheet := Not SameText(ExtractJsonValue(Params, 'tidy'), 'false');
     SheetDesFont := 0;
@@ -18713,6 +18724,16 @@ Begin
             If MatchSheet Then
                 MatchedRows := MatchedRows + ',' + JsonObj(JsonStr('designator', Desig) + ','
                     + TidyLoadedComponent(Comp, LibFileName, LibRef, SheetDesFont));
+            DesigBack := Desig;
+            If DesigBack = '' Then
+                Try DesigBack := Comp.Designator.Text; Except End;
+            BBoxJson := SchComponentBBoxFieldsJson(Comp);
+            If BBoxJson <> '' Then
+            Begin
+                If PlacedBoxes <> '' Then PlacedBoxes := PlacedBoxes + ',';
+                PlacedBoxes := PlacedBoxes + '{"designator":"'
+                    + EscapeJsonString(DesigBack) + '",' + BBoxJson + '}';
+            End;
             Inc(Placed);
         End;
     Finally
@@ -18729,6 +18750,8 @@ Begin
     If MatchedRows <> '' Then
         ResponseBody := ResponseBody + ',' + JsonRaw('tidied', '['
             + Copy(MatchedRows, 2, Length(MatchedRows)) + ']');
+    If PlacedBoxes <> '' Then
+        ResponseBody := ResponseBody + ',"placed_bboxes":[' + PlacedBoxes + ']';
     If FailedRefdes <> '' Then
         ResponseBody := ResponseBody + ',"failed_refdes":"'
             + EscapeJsonString(FailedRefdes) + '"';
