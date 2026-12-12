@@ -220,6 +220,7 @@ COVERED: dict[str, str] = {
     "sch_place_text_frame": "kicad_sch_place_graphics",
     "sch_place_line": "kicad_sch_place_graphics",
     "sch_place_rectangle": "kicad_sch_place_graphics",
+    "sch_place_group_box": "kicad_sch_place_graphics",
     "sch_place_sheet_symbol": "kicad_sch_place_sheet",
     "sch_place_sheet_entry": "kicad_sch_place_sheet",
     "sch_set_components_parameters": "kicad_sch_modify_symbols",

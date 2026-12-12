@@ -2575,6 +2575,241 @@ def register_generic_tools(mcp):
         return result
 
     @mcp.tool()
+    async def sch_place_group_box(
+        title: str = "",
+        designators: Optional[list[str]] = None,
+        x1: Optional[float] = None,
+        y1: Optional[float] = None,
+        x2: Optional[float] = None,
+        y2: Optional[float] = None,
+        padding_mils: float = 250.0,
+        title_headroom_mils: float = 250.0,
+        line_style: str = "",
+        line_width: Optional[int] = None,
+        color: Optional[int] = None,
+        title_font_id: Optional[int] = None,
+        match_sheet: bool = True,
+        document_path: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Place a labeled outline box around a schematic circuit group.
+
+        Supply either ``designators`` (auto-sizes around those parts, their
+        visible labels, and attached wire stubs / power ports / net labels)
+        or explicit ``x1, y1, x2, y2`` corners in mils. When ``match_sheet``
+        is True, inherits ``LineStyle``, ``LineWidth``, ``Color``, and the
+        top-left title ``FontId`` from existing group boxes on the sheet
+        (defaulting to a black dashed outline).
+
+        Args:
+            title: Optional heading placed in the top-left corner inside the box.
+            designators: Component designators to enclose (e.g. ``["R1", "C1"]``).
+            x1, y1, x2, y2: Explicit opposite corners in mils (alternative to
+                ``designators``).
+            padding_mils: Margin around enclosed objects on all sides (mils).
+            title_headroom_mils: Extra top margin when ``title`` is non-empty.
+            line_style: ``""`` (match sheet or ``"dashed"``), ``"solid"``,
+                ``"dashed"``, ``"dotted"``, or ``"dash_dot"``.
+            line_width: Size code 1 (small), 2 (medium), or 3 (large); None
+                matches the sheet or defaults to 1.
+            color: BGR color int; None matches the sheet or defaults to 0 (black).
+            title_font_id: Font ID for ``title``; None matches existing group
+                headers or defaults to 1.
+            match_sheet: Reuse existing sheet group-box style when True.
+            document_path: Optional .SchDoc path to focus before placing.
+
+        Returns:
+            ``success``, ``bbox`` (``x1, y1, x2, y2, width, height``), ``title``,
+            ``style``, ``designators_found``, ``not_found``,
+            ``overlaps_existing_boxes``, and ``create_result``.
+        """
+        from eda_agent.design.group_box import (
+            LINE_STYLE_MAP,
+            LINE_STYLE_NAMES,
+            build_group_box_create_ops,
+            compute_group_bounds,
+            extract_group_boxes,
+            find_box_overlaps,
+            infer_sheet_box_style,
+        )
+
+        style_key = line_style.strip().lower()
+        if style_key and style_key not in LINE_STYLE_MAP:
+            return {
+                "success": False,
+                "error": (
+                    f"line_style must be one of {sorted(LINE_STYLE_MAP)} or empty, "
+                    f"got {line_style!r}"
+                ),
+            }
+        if line_width is not None and int(line_width) not in (1, 2, 3):
+            return {
+                "success": False,
+                "error": "line_width must be 1 (small), 2 (medium), or 3 (large)",
+            }
+
+        has_explicit = any(v is not None for v in (x1, y1, x2, y2))
+        if has_explicit and any(v is None for v in (x1, y1, x2, y2)):
+            return {
+                "success": False,
+                "error": "Provide all four of x1, y1, x2, y2 when sizing explicitly",
+            }
+        if not has_explicit and not designators:
+            return {
+                "success": False,
+                "error": "Provide either designators or explicit x1, y1, x2, y2",
+            }
+
+        bridge = get_bridge()
+        focus_err = await _focus_sheet(bridge, document_path)
+        if focus_err is not None:
+            return focus_err
+
+        async def _q(obj_type: str, props: str) -> list[dict[str, Any]]:
+            res = await bridge.send_command_async(
+                "generic.query_objects",
+                {
+                    "object_type": obj_type,
+                    "properties": props,
+                    "scope": "active_doc",
+                    "filter": "",
+                },
+            )
+            if isinstance(res, list):
+                return [r for r in res if isinstance(r, dict)]
+            if isinstance(res, dict):
+                objs = res.get("objects", [])
+                if isinstance(objs, list):
+                    return [r for r in objs if isinstance(r, dict)]
+            return []
+
+        rect_rows = await _q(
+            "eRectangle",
+            "Location.X,Location.Y,Corner.X,Corner.Y,LineStyle,LineWidth,Color,IsSolid",
+        )
+        label_rows = await _q("eLabel", "Text,Location.X,Location.Y,FontId,Color")
+        existing_boxes = extract_group_boxes(rect_rows, label_rows)
+
+        found_designators: list[str] = []
+        not_found: list[str] = []
+        if has_explicit:
+            assert x1 is not None and y1 is not None and x2 is not None and y2 is not None
+            bx1, bx2 = (min(float(x1), float(x2)), max(float(x1), float(x2)))
+            by1, by2 = (min(float(y1), float(y2)), max(float(y1), float(y2)))
+            if bx2 <= bx1 or by2 <= by1:
+                return {
+                    "success": False,
+                    "error": "x1/x2 and y1/y2 must define a non-degenerate rectangle",
+                }
+        else:
+            comp_rows = await _q(
+                "eSchComponent",
+                "Designator.Text,BoundingRectangle.X1,BoundingRectangle.Y1,"
+                "BoundingRectangle.X2,BoundingRectangle.Y2,Location.X,Location.Y,"
+                "VisibleLabels",
+            )
+            desig_rows = await _q(
+                "eDesignator",
+                "Text,BoundingRectangle.X1,BoundingRectangle.Y1,"
+                "BoundingRectangle.X2,BoundingRectangle.Y2,IsHidden",
+            )
+            wire_rows = await _q(
+                "eWire",
+                "Vertex.1.X,Vertex.1.Y,Vertex.2.X,Vertex.2.Y",
+            )
+            port_rows = await _q(
+                "ePowerObject",
+                "Text,Location.X,Location.Y,BoundingRectangle.X1,"
+                "BoundingRectangle.Y1,BoundingRectangle.X2,BoundingRectangle.Y2",
+            )
+            netlabel_rows = await _q(
+                "eNetLabel",
+                "Text,Location.X,Location.Y,BoundingRectangle.X1,"
+                "BoundingRectangle.Y1,BoundingRectangle.X2,BoundingRectangle.Y2",
+            )
+            bounds, found_designators, not_found = compute_group_bounds(
+                designators or [],
+                comp_rows,
+                desig_rows,
+                wire_rows,
+                port_rows,
+                netlabel_rows,
+                padding_mils=padding_mils,
+                title_headroom_mils=title_headroom_mils,
+                has_title=bool(title.strip()),
+            )
+            if bounds is None:
+                return {
+                    "success": False,
+                    "error": "None of the requested designators were found on the sheet",
+                    "not_found": not_found,
+                }
+            bx1, by1, bx2, by2 = bounds
+
+        inferred = (
+            infer_sheet_box_style(existing_boxes)
+            if match_sheet
+            else {
+                "line_style": 1,
+                "line_width": 1,
+                "color": 0,
+                "title_font_id": 1,
+                "title_color": 0,
+                "matched_sheet": False,
+            }
+        )
+        final_style = LINE_STYLE_MAP[style_key] if style_key else inferred["line_style"]
+        final_width = int(line_width) if line_width is not None else inferred["line_width"]
+        final_color = int(color) if color is not None else inferred["color"]
+        final_font = (
+            int(title_font_id)
+            if title_font_id is not None
+            else inferred["title_font_id"]
+        )
+        final_title_color = (
+            int(color) if color is not None else inferred["title_color"]
+        )
+
+        overlaps = find_box_overlaps((bx1, by1, bx2, by2), existing_boxes)
+        ops = build_group_box_create_ops(
+            bx1, by1, bx2, by2,
+            line_style=final_style,
+            line_width=final_width,
+            color=final_color,
+            title=title,
+            title_font_id=final_font,
+            title_color=final_title_color,
+        )
+        create_result = await obj_batch_create(ops)
+        ok = bool(
+            isinstance(create_result, dict)
+            and create_result.get("failed", 0) == 0
+            and create_result.get("created", 0) == len(ops)
+        )
+        return {
+            "success": ok,
+            "bbox": {
+                "x1": bx1,
+                "y1": by1,
+                "x2": bx2,
+                "y2": by2,
+                "width": round(bx2 - bx1, 2),
+                "height": round(by2 - by1, 2),
+            },
+            "title": title.strip(),
+            "style": {
+                "line_style": LINE_STYLE_NAMES.get(final_style, str(final_style)),
+                "line_width": final_width,
+                "color": final_color,
+                "title_font_id": final_font,
+                "matched_sheet": inferred["matched_sheet"],
+            },
+            "designators_found": found_designators,
+            "not_found": not_found,
+            "overlaps_existing_boxes": overlaps,
+            "create_result": create_result,
+        }
+
+    @mcp.tool()
     async def sch_place_line(
         x1: float,
         y1: float,
