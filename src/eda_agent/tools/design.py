@@ -2324,16 +2324,18 @@ def register_design_tools(mcp) -> None:
 
         Call AFTER ``sch_draw_template`` and BEFORE ``design_validate``
         so layout problems are fixed first; ERC violations downstream are
-        less noisy. Detects four classes of issue, each with enough
+        less noisy. Detects five classes of issue, each with enough
         geometry for the planner to compute a corrective move:
 
-          * overlaps        - pairs of components whose bboxes intersect
-          * wire_crossings  - wire segments that cross a component body
-                              (excluding pin-to-pin connections)
-          * stacked_ports   - 3+ power/ground glyphs of the same net
-                              huddled inside ``cluster_radius_mils``
-          * label_overlaps  - visible component labels, power ports, or
-                              net labels overlapping another body or label
+          * overlaps             - pairs of components whose bboxes intersect
+          * wire_crossings       - wire segments that cross a component body
+                                   (excluding pin-to-pin connections)
+          * stacked_ports        - 3+ power/ground glyphs of the same net
+                                   huddled inside ``cluster_radius_mils``
+          * label_overlaps       - visible component labels, power ports, or
+                                   net labels overlapping another body or label
+          * group_box_violations - components straddling a dashed group-box
+                                   border, or overlapping dashed group boxes
 
         Args:
             project_path: Optional .PrjPcb path. None uses the focused
@@ -2343,8 +2345,9 @@ def register_design_tools(mcp) -> None:
 
         Returns:
             SchematicAuditReport dict: ``{ok, project_path, overlaps[],
-            wire_crossings[], stacked_ports[], label_overlaps[], notes[]}``.
-            ``ok=True`` iff every list is empty.
+            wire_crossings[], stacked_ports[], label_overlaps[],
+            group_box_violations[], notes[]}``. ``ok=True`` iff every list
+            is empty.
         """
         report = run_audit_schematic(
             project_path,

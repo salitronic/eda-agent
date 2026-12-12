@@ -36,12 +36,16 @@ class _FakeBridge:
         wires_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
         ports_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
         netlabels_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
+        rects_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
+        labels_by_sheet: dict[str, list[dict[str, Any]]] | None = None,
         sheets: list[str] | None = None,
     ) -> None:
         self.components_by_sheet = components_by_sheet or {}
         self.wires_by_sheet = wires_by_sheet or {}
         self.ports_by_sheet = ports_by_sheet or {}
         self.netlabels_by_sheet = netlabels_by_sheet or {}
+        self.rects_by_sheet = rects_by_sheet or {}
+        self.labels_by_sheet = labels_by_sheet or {}
         self.sheets = sheets if sheets is not None else [SHEET]
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
@@ -71,6 +75,10 @@ class _FakeBridge:
                 return {"objects": self.ports_by_sheet.get(sheet, [])}
             if obj_type == "eNetLabel":
                 return {"objects": self.netlabels_by_sheet.get(sheet, [])}
+            if obj_type == "eRectangle":
+                return {"objects": self.rects_by_sheet.get(sheet, [])}
+            if obj_type == "eLabel":
+                return {"objects": self.labels_by_sheet.get(sheet, [])}
             return {"objects": []}
         return {}
 
@@ -510,7 +518,7 @@ def test_audit_handles_query_objects_failure_gracefully() -> None:
     # Nothing was read, so nothing was checked: no crash, and no clean bill.
     assert report.ok is False
     assert report.overlaps == []
-    assert len(report.unread) == 4
+    assert len(report.unread) == 6
     assert all("forced" in u for u in report.unread)
     assert report.to_dict()["unread"] == report.unread
 
@@ -566,6 +574,7 @@ def test_audit_report_to_dict_round_trip_keys() -> None:
         "wire_crossings",
         "stacked_ports",
         "label_overlaps",
+        "group_box_violations",
         "notes",
         "unread",
     }
@@ -714,3 +723,81 @@ def test_audit_label_overlap_respects_min_threshold() -> None:
     rep = audit_schematic(bridge=bridge_over)
     assert len(rep.label_overlaps) == 1
     assert rep.label_overlaps[0].overlap_mils == LABEL_OVERLAP_MIN_MILS + 1
+
+
+# --------------------------------------------------------------------
+# 12. Dashed group-box border & overlap checks.
+# --------------------------------------------------------------------
+
+
+def _rect_row(
+    x1: int, y1: int, x2: int, y2: int,
+    *, line_style: int = 1, is_solid: bool = False,
+) -> dict[str, Any]:
+    return {
+        "Location.X": str(x1),
+        "Location.Y": str(y1),
+        "Corner.X": str(x2),
+        "Corner.Y": str(y2),
+        "LineStyle": str(line_style),
+        "LineWidth": "1",
+        "Color": "0",
+        "IsSolid": "true" if is_solid else "false",
+    }
+
+
+def test_audit_detects_component_straddling_dashed_group_box_border() -> None:
+    bridge = _FakeBridge(
+        components_by_sheet={
+            SHEET: [
+                # Cleanly inside the group box.
+                _comp_row("U1", 2000, 3000, 3000, 4000),
+                # Cleanly outside the group box.
+                _comp_row("TP1", 2000, 1200, 2200, 1400),
+                # Straddles the bottom dashed border at y=2362.
+                _comp_row("TP2", 2400, 2145, 2480, 2362),
+            ]
+        },
+        rects_by_sheet={
+            SHEET: [
+                _rect_row(800, 2362, 6000, 5118, line_style=1, is_solid=False),
+                # Solid filled IC body rectangle must NOT be treated as a group box.
+                _rect_row(2100, 3100, 3100, 4100, line_style=0, is_solid=True),
+            ]
+        },
+        labels_by_sheet={
+            SHEET: [
+                {"Text": "12V LDO", "Location.X": "880", "Location.Y": "4920", "FontId": "25", "Color": "0"},
+            ]
+        },
+    )
+    report = audit_schematic(bridge=bridge)
+    assert report.ok is False
+    assert len(report.group_box_violations) == 1
+    v = report.group_box_violations[0]
+    assert v.kind == "straddles_border"
+    assert v.subject == "TP2"
+    assert v.box_title == "12V LDO"
+
+
+def test_audit_detects_overlapping_dashed_group_boxes() -> None:
+    bridge = _FakeBridge(
+        rects_by_sheet={
+            SHEET: [
+                _rect_row(1000, 1000, 4000, 3000, line_style=1),
+                _rect_row(3500, 2000, 6500, 4000, line_style=1),
+            ]
+        },
+        labels_by_sheet={
+            SHEET: [
+                {"Text": "POWER INPUT", "Location.X": "1080", "Location.Y": "2820", "FontId": "25", "Color": "0"},
+                {"Text": "TEST POINTS", "Location.X": "3580", "Location.Y": "3820", "FontId": "25", "Color": "0"},
+            ]
+        },
+    )
+    report = audit_schematic(bridge=bridge)
+    assert report.ok is False
+    assert len(report.group_box_violations) == 1
+    v = report.group_box_violations[0]
+    assert v.kind == "overlapping_boxes"
+    assert {v.subject, v.box_title} == {"POWER INPUT", "TEST POINTS"}

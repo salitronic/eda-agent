@@ -17,6 +17,9 @@ parts, wires, and power ports off each SchDoc via the generic
                                     ports, or net labels overlapping
                                     another component body or another
                                     label beyond a small tolerance.
+  5. Group-box border violations  , a component straddles a dashed
+                                    circuit group-box border, or two
+                                    dashed group boxes overlap.
 
 The report is LLM-readable: each violation carries enough geometry for
 the planner to revise the layout (target refdes / segment / centre /
@@ -38,6 +41,8 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
+
+from eda_agent.design.group_box import GroupBox, extract_group_boxes
 
 
 # Default half-extent for a component body in mils when no
@@ -125,6 +130,17 @@ class LabelOverlap(BaseModel):
     )
     bbox_a: tuple[int, int, int, int]
     bbox_b: tuple[int, int, int, int]
+class GroupBoxViolation(BaseModel):
+    """A component straddling a dashed group-box border, or overlapping boxes."""
+
+    kind: str = Field(
+        description="'straddles_border' or 'overlapping_boxes'."
+    )
+    subject: str
+    box_title: str
+    sheet: str
+    subject_bbox: tuple[int, int, int, int]
+    box_bbox: tuple[int, int, int, int]
 
 
 class SchematicAuditReport(BaseModel):
@@ -136,6 +152,7 @@ class SchematicAuditReport(BaseModel):
     wire_crossings: list[WireCrossing] = Field(default_factory=list)
     stacked_ports: list[StackedPorts] = Field(default_factory=list)
     label_overlaps: list[LabelOverlap] = Field(default_factory=list)
+    group_box_violations: list[GroupBoxViolation] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     # Reads that failed, so what they cover was not checked; any entry
     # keeps ok False.
@@ -149,6 +166,9 @@ class SchematicAuditReport(BaseModel):
             "wire_crossings": [v.model_dump() for v in self.wire_crossings],
             "stacked_ports": [v.model_dump() for v in self.stacked_ports],
             "label_overlaps": [v.model_dump() for v in self.label_overlaps],
+            "group_box_violations": [
+                v.model_dump() for v in self.group_box_violations
+            ],
             "notes": list(self.notes),
             "unread": list(self.unread),
         }
@@ -327,6 +347,13 @@ _NETLABEL_PROPS = (
     "BoundingRectangle.X1,BoundingRectangle.Y1,"
     "BoundingRectangle.X2,BoundingRectangle.Y2"
 )
+
+_RECT_PROPS = (
+    "Location.X,Location.Y,Corner.X,Corner.Y,"
+    "LineStyle,LineWidth,Color,IsSolid"
+)
+
+_LABEL_PROPS = "Text,Location.X,Location.Y,FontId,Color"
 
 
 def _doc_scope(sheet_path: str) -> str:
@@ -794,6 +821,63 @@ def _detect_label_overlaps(
     return out
 
 
+def _detect_group_box_violations(
+    comp_boxes: list[_CompBox],
+    group_boxes: list[GroupBox],
+) -> list[GroupBoxViolation]:
+    """Detect components straddling a dashed group-box border or boxes overlapping."""
+    out: list[GroupBoxViolation] = []
+
+    for cb in comp_boxes:
+        for gb in group_boxes:
+            if cb.sheet != gb.sheet:
+                continue
+            x_ovl = min(cb.x2, gb.x2) - max(cb.x1, gb.x1)
+            y_ovl = min(cb.y2, gb.y2) - max(cb.y1, gb.y1)
+            if x_ovl < 0 or y_ovl < 0:
+                continue
+            fully_inside = (
+                cb.x1 >= gb.x1
+                and cb.y1 >= gb.y1
+                and cb.x2 <= gb.x2
+                and cb.y2 <= gb.y2
+            )
+            if not fully_inside:
+                out.append(
+                    GroupBoxViolation(
+                        kind="straddles_border",
+                        subject=cb.refdes,
+                        box_title=gb.label,
+                        sheet=cb.sheet,
+                        subject_bbox=(cb.x1, cb.y1, cb.x2, cb.y2),
+                        box_bbox=(gb.x1, gb.y1, gb.x2, gb.y2),
+                    )
+                )
+
+    n = len(group_boxes)
+    for i in range(n):
+        a = group_boxes[i]
+        for j in range(i + 1, n):
+            b = group_boxes[j]
+            if a.sheet != b.sheet:
+                continue
+            x_ovl = min(a.x2, b.x2) - max(a.x1, b.x1)
+            y_ovl = min(a.y2, b.y2) - max(a.y1, b.y1)
+            if min(x_ovl, y_ovl) > 0:
+                out.append(
+                    GroupBoxViolation(
+                        kind="overlapping_boxes",
+                        subject=a.label,
+                        box_title=b.label,
+                        sheet=a.sheet,
+                        subject_bbox=(a.x1, a.y1, a.x2, a.y2),
+                        box_bbox=(b.x1, b.y1, b.x2, b.y2),
+                    )
+                )
+
+    return out
+
+
 # --------------------------------------------------------------------
 # Public entry point.
 # --------------------------------------------------------------------
@@ -830,6 +914,7 @@ def audit_schematic(
     all_wires: list[_WireSeg] = []
     all_ports: list[_Port] = []
     all_label_boxes: list[_LabelBox] = []
+    all_group_boxes: list[GroupBox] = []
     wire_counter = 0
 
     for sheet in sheets:
@@ -897,16 +982,31 @@ def audit_schematic(
             if nlbox is not None:
                 all_label_boxes.append(nlbox)
 
+        # Decorative dashed group boxes + header labels.
+        rect_rows = _query(bridge, "eRectangle", _RECT_PROPS, scope,
+                           report.unread)
+        label_rows = _query(bridge, "eLabel", _LABEL_PROPS, scope,
+                            report.unread)
+        all_group_boxes.extend(
+            extract_group_boxes(
+                rect_rows, label_rows, sheet, require_non_solid_style=True,
+            )
+        )
+
     report.overlaps = _detect_overlaps(all_boxes)
     report.wire_crossings = _detect_wire_crossings(all_wires, all_boxes)
     report.stacked_ports = _detect_stacked_ports(all_ports, cluster_radius_mils)
     report.label_overlaps = _detect_label_overlaps(all_boxes, all_label_boxes)
+    report.group_box_violations = _detect_group_box_violations(
+        all_boxes, all_group_boxes,
+    )
 
     report.ok = (
         not report.overlaps
         and not report.wire_crossings
         and not report.stacked_ports
         and not report.label_overlaps
+        and not report.group_box_violations
         and not report.unread
     )
     return report

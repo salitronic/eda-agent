@@ -298,7 +298,8 @@ _KNOWN_NOT_LENGTH = {
     "margin": {"pcb_calc_trace_width_for_current"},      # a fraction
     "corner_radius": {"lib_create_standard_footprint"},  # percent
     "line_width": {"lib_add_symbol_polygon", "lib_add_symbol_rectangle",
-                   "sch_place_line", "sch_place_rectangle"},  # size code
+                   "sch_place_line", "sch_place_rectangle",
+                   "sch_place_group_box"},  # size code
     "font_size": {"easyeda_add_schematic_text"},
 }
 
