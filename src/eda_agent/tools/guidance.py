@@ -2795,7 +2795,7 @@ def derived_recipes(task: str, docs: dict[str, str],
                     limit: int = 6) -> list[dict[str, Any]]:
     """Recipes read off the tool docstrings, for what the table misses.
 
-    THE HAND-WRITTEN TABLE IS TEN ENTRIES AGAINST SEVEN HUNDRED TOOLS,
+    The hand-written table is ten entries against seven hundred tools,
     and an empty answer from it reads as "no such capability" however
     carefully the note says otherwise. That reading has been made and
     reported more than once.
@@ -2987,7 +2987,7 @@ def register_guidance_tools(mcp):
                          backend: str = "") -> dict[str, Any]:
         """How to do something correctly, and what is genuinely impossible.
 
-        USE THIS BEFORE CONCLUDING A CAPABILITY IS MISSING. The costly
+        Use this before concluding a capability is missing. The costly
         mistakes are aiming a board tool at a library and reporting a
         capability absent when it exists; both give a confident wrong
         answer, not an error.

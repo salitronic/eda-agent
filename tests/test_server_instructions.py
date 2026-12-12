@@ -118,7 +118,7 @@ def test_a_backend_says_how_it_draws_a_schematic(backend):
     text = briefing("schematic", backend)
     has_template = bool({"sch_draw_template", "easyeda_emit_template"}
                         & set(_SURFACES[backend]))
-    assert ("A SCHEMATIC IS DRAWN FROM A HAND TEMPLATE" in text) is has_template, (
+    assert ("A schematic is drawn from a hand template" in text) is has_template, (
         f"{backend}: the schematic briefing does not match "
         f"its tools")
     assert "DO NOT DRAW A SCHEMATIC BY HAND" not in text
@@ -219,7 +219,7 @@ def test_altium_is_told_api_first_then_the_interface_without_asking():
     place every agent reads before choosing a tool.
     """
     text = build_server_instructions("full", "altium")
-    assert "API FIRST" in text
+    assert "API tools first" in text
     assert "drive the interface yourself" in text
     assert "never ask the user to click" in " ".join(text.split())
     assert "ask the user before driving" not in text
@@ -232,13 +232,13 @@ def test_backends_without_ui_tools_are_not_told_about_them(backend):
     """KiCad and EasyEDA register no app_ interface tools."""
     text = build_server_instructions("full", backend)
     assert "app_menu" not in text
-    assert "API FIRST" not in text
+    assert "API tools first" not in text
 
 
 def test_the_ui_paragraph_reaches_tool_guide_the_same_way_minimal_can():
     """Under minimal, 'call tool_guide' names a tool the client cannot see."""
     text = build_server_instructions("minimal", "altium")
-    assert "API FIRST" in text
+    assert "API tools first" in text
     assert "call tool_guide" not in text
 
 

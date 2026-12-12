@@ -21,19 +21,18 @@ _VERSION_RE = re.compile(r"SCRIPT_VERSION\s*=\s*'([^']+)'")
 
 _SESSION_REMINDER = {
     "__DATASHEET_FIRST__": (
-        "MANDATORY for this whole session: every device-related "
-        "claim (pin function, pin number, rating, package, "
-        "polarity, register, timing, threshold, behaviour, "
-        "footprint pad map) requires the manufacturer datasheet, "
-        "fetched and cited, BEFORE the answer. No exceptions. No "
-        "'I'll assume'. No leaning on Comment / Description / "
-        "Value, distributor copy, or prior-turn memory. WebSearch "
-        "+ WebFetch the manufacturer PDF first, then answer with "
-        "a section/page citation."
+        "For this session: a device-related claim (pin function, "
+        "pin number, rating, package, polarity, register, timing, "
+        "threshold, behaviour, footprint pad map) rests on the "
+        "manufacturer datasheet, fetched and cited before the "
+        "answer, rather than on Comment / Description / Value, "
+        "distributor copy or earlier-turn memory. WebSearch and "
+        "WebFetch the manufacturer PDF, then answer with a "
+        "section or page citation."
     ),
-    "title": "Datasheet discipline, mandatory before every device-related claim",
+    "title": "Datasheet discipline before device-related claims",
     "rule": (
-        "For ANY question that touches a real device (IC, sensor, "
+        "For a question that touches a real device (IC, sensor, "
         "regulator, MOSFET, connector, passive, anything), the "
         "manufacturer datasheet is the only authoritative source. "
         "Symbol metadata can be wrong, distributor pages can be "
@@ -563,14 +562,14 @@ def register_application_tools(mcp):
         - Executable path
         - Whether the MCP bridge is attached
 
-        MORE THAN ONE ALTIUM. ``candidate_count`` and ``candidate_pids``
+        More than one Altium. ``candidate_count`` and ``candidate_pids``
         list every instance, and ``selected_by`` says how ``pid`` was
         chosen: the instance owning the bridge's status window, or the
         only one with a visible window. When neither decides it, ``pid``
         is None, ``ambiguous`` is True and ``reason`` explains, and every
         UI tool refuses rather than read the wrong process's dialogs.
 
-        MORE THAN ONE eda-agent SERVER. ``other_servers`` lists the other
+        More than one eda-agent server. ``other_servers`` lists the other
         servers recorded on this workspace (pid and start time), and
         ``warnings`` says so when there are any. A warning only: several
         sessions at once are allowed, and nothing is stopped.
@@ -788,7 +787,7 @@ def register_application_tools(mcp):
     async def app_exit_active_command() -> dict[str, Any]:
         """Close a transaction a crashed handler left open in Altium.
 
-        THE TOOL FOR "A command is currently active and save cannot be
+        The tool for "A command is currently active and save cannot be
         completed at this time", when every save is refused. The state
         lives in Altium, so it survives restarting the polling loop and
         Escape does not clear it; it is left by a handler that died
@@ -1082,7 +1081,7 @@ def register_application_tools(mcp):
 
     @mcp.tool()
     async def app_detach() -> dict[str, Any]:
-        """Stop the Altium MCP polling loop. CALL THIS WHEN YOU'RE FINISHED.
+        """Stop the Altium MCP polling loop. Call this when you're finished.
 
         While the loop runs it holds Altium's scripting engine, so some of
         Altium's own script-backed commands may not respond. This saves
@@ -1710,8 +1709,8 @@ def register_application_tools(mcp):
         kind: Optional[str] = None,
         decimal: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Read, write or clean up a component value. HOW IT IS WRITTEN IS
-        THE USER'S CHOICE on the Config tab of the bridge panel in Altium,
+        """Read, write or clean up a component value. How it is written is
+        the user's choice on the Config tab of the bridge panel in Altium,
         read on every call: RKM (IEC 60062, a letter where the decimal
         point would be: 4K7, 0R005, 2u2, 10uF, 3V3), SI (4.7k, 0.005, 2.2u,
         3.3V), SI with the unit (2.2uF, 100nF, 10uH; never on resistors), or
@@ -1820,7 +1819,7 @@ def register_application_tools(mcp):
 
     @mcp.tool()
     async def app_run_menu(menu_path: str, expect_dialog: str = "") -> dict[str, Any]:
-        """Dispatch a menu command by path. DISPATCH IS NOT EXECUTION:
+        """Dispatch a menu command by path. Dispatch is not execution:
         Altium accepts an unknown or unavailable process in silence, so
         the reply says ``dispatched`` with ``outcome_verified: false``.
         Use ``app_click_menu`` when the command must actually run; it

@@ -158,7 +158,7 @@ async def _refuse_manual_sheet_layout(
     worked out and the wiring checked, so the refusal names it. Returns
     the refusal payload, or None to let the placement proceed.
 
-    DOES NOT BLOCK THE TEMPLATE TOOL. ``sch_draw_template`` sends
+    Does not block the template tool. ``sch_draw_template`` sends
     ``generic.place_sch_components_from_library`` directly, not through
     this tool, so the gate cannot cut off the path it is pointing at.
 
@@ -823,7 +823,7 @@ def register_generic_tools(mcp):
                 "LibraryIdentifier,DesignItemId,ItemGUID,RevisionGUID"
                 and the other Vault/Symbol GUIDs.
 
-                PCB PRIMITIVES ARE FLAT, NOT DOTTED: a track's net is
+                PCB primitives are flat, not dotted: a track's net is
                 "Net", never "Net.Name". "Net,Layer,Width" for tracks;
                 "Net,Layer,HoleSize,Size" for vias;
                 "Designator,Comment,Pattern,Rotation,X,Y,NameOn,CommentOn"
@@ -1268,7 +1268,7 @@ def register_generic_tools(mcp):
                 A PCB type takes only "active_doc"; any other is refused
                 (SCOPE_NOT_SUPPORTED) and nothing is deleted.
             filter: Pipe-separated property=value conditions (AND logic).
-                    WARNING: empty filter deletes ALL objects of the type.
+                    An empty filter deletes all objects of the type.
             confirm_delete_all: Must be True to delete all objects when filter is empty.
             items: Several deletes at once (see above). Reply:
                 operations_processed, total, total_deleted and per-item
@@ -1640,7 +1640,7 @@ def register_generic_tools(mcp):
     ) -> dict[str, Any]:
         """Mirror a placed schematic component horizontally.
 
-        USE THIS RATHER THAN WRITING `IsMirrored` with obj_modify, which
+        Use this rather than writing `IsMirrored` with obj_modify, which
         sets the flag and leaves the drawing unchanged. This reflects the
         primitives as Altium's own mirror does.
 
@@ -2797,7 +2797,7 @@ def register_generic_tools(mcp):
         (A-E, A0-A4, Letter, Legal, Tabloid) or "Custom" with explicit
         width and height in mils. Give ``style``, ``orientation`` or both.
 
-        SAVES THE SHEET, closes it and opens it again: ERC keeps judging
+        Saves the sheet, closes it and opens it again: ERC keeps judging
         a sheet by its old frame until then. ``reopen=False`` changes the
         size and writes nothing. With the dashboard's Saving switch off
         the save is refused and the sheet stays open as it is;
@@ -5410,7 +5410,7 @@ def register_generic_tools(mcp):
     ) -> dict[str, Any]:
         """Place MANY wire segments on the active schematic in ONE call.
 
-        NOT THE WAY TO WIRE A SHEET: sch_draw_template draws a whole
+        Not the way to wire a sheet: sch_draw_template draws a whole
         block from a template, with the pin ends worked out and the
         wiring checked. Use this for a few segments on an existing sheet.
 
@@ -5446,7 +5446,7 @@ def register_generic_tools(mcp):
     ) -> dict[str, Any]:
         """Place MANY schematic components from libraries in ONE call.
 
-        NOT THE WAY TO DRAW A SCHEMATIC: four or more parts onto a sheet
+        Not the way to draw a schematic: four or more parts onto a sheet
         with two or fewer is refused. sch_draw_template draws a whole
         block from a template. Use this to add parts to an existing sheet.
         Parts land on the ACTIVE sheet unless ``document_path`` is given;

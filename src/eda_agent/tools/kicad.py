@@ -371,7 +371,7 @@ def register_kicad_tools(mcp) -> None:
         as "pcbnew.Control.zoomFitScreen"). Escape hatch equivalent to Altium's
         run-process/run-menu.
 
-        NOTE: this is KiCad's unstable, non-guaranteed action API -- it may have
+        This is KiCad's unstable, non-guaranteed action API -- it may have
         side effects on the open design. Use deliberately."""
         return _write(lambda b: b.run_action(action))
 

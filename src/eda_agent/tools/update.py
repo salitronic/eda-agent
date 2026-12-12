@@ -14,7 +14,7 @@ def register_update_tools(mcp) -> None:
     async def server_update(apply: bool = False, relaunch: bool = True) -> dict[str, Any]:
         """Check the eda-agent repository for a newer version, or install it.
 
-        ASK THE USER FIRST. Call with apply=True only after the user has
+        Ask the user first. Call with apply=True only after the user has
         agreed in this conversation to update; describe what is new
         (``new_commits``) when you ask. app_ping and app_context report
         ``update`` when the daily check found one.

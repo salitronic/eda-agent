@@ -124,8 +124,8 @@ def register_design_tools(mcp) -> None:
     async def design_get_discipline(include_schema: bool = False) -> dict[str, Any]:
         """Read the design discipline, and on request the DesignPlan schema.
 
-        ALWAYS call this first when starting a design task. The result
-        contains the hard rules the planner must follow (datasheet-first
+        Call this first when starting a design task: the result holds
+        the rules the planner works to (datasheet-first
         part choice, NDA isolation, the template method for schematics,
         placement and routing discipline).
 
@@ -1728,7 +1728,7 @@ def register_design_tools(mcp) -> None:
         output loop and bootstrap cap, a MOSFET gate drive, a decoupling cap
         with the IC pins it serves, a crystal with its load caps, a
         regulator FB divider or op-amp feedback network, and a current-sense
-        Kelvin connection. Each loop lists its parts and pins IN PATH ORDER
+        Kelvin connection. Each loop lists its parts and pins in path order
         and says what found it: ``role`` (plan tags), ``pin_name`` (SW,
         BOOT, FB, G/S/D, IN-/OUT, SENSE+) or ``structure`` (netlist shape).
 
@@ -2424,7 +2424,8 @@ def register_design_tools(mcp) -> None:
         reference/autonomy-roadmap.md): before synthesizing design rules,
         the fab's published limits are captured as a ``FabProfile`` dict --
         transcribed from the fab's capability page (cite it in ``source``),
-        NEVER recalled from memory. This tool is the schema gate: it
+        not recalled from memory, since fab limits change and differ
+        between services. This tool is the schema gate: it
         validates the dict (all dimensions MILS, copper weight oz/ft^2,
         stackups with copper outer layers and no adjacent copper plies) and
         returns the normalized profile for ``design_synthesize_rules``.

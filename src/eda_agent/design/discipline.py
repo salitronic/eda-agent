@@ -36,7 +36,7 @@ these rules before producing a plan; they bound your choices.
 
 2. **Every Part must either:**
    - resolve in the user's library inventory (status="existing", lib_ref
-     matches an inventory entry exactly), OR
+     matches an inventory entry exactly), or
    - be marked status="needs_creation" with a real manufacturer part
      number in `value` and a short `rationale`.
 
@@ -54,12 +54,12 @@ these rules before producing a plan; they bound your choices.
    each ground drop gets its own `gnd_power` port pointing down.
    No net labels on them.
 
-   **(b) Block-local nets = WIRES (default).** When every pin on a Net
+   **(b) Block-local nets = wires (default).** When every pin on a Net
    lives in the same functional block (regulator + its passives, amp +
    its gain network, RF front-end + matching, MCU + its decoupling,
-   sensor + its filter, etc.), draw actual wires from pin to pin. Local sub-circuit topology MUST be visually traceable: a
+   sensor + its filter, etc.), draw actual wires from pin to pin, so that the local sub-circuit can be traced by eye: a
    reader looking at the buck block should see the FB divider,
-   compensation, bootstrap and LC output as ONE connected drawing, not
+   compensation, bootstrap and LC output as one connected drawing, not
    a maze of name-matched label stubs. This is the default for any net
    that isn't power/ground.
 
@@ -136,7 +136,7 @@ these rules before producing a plan; they bound your choices.
     a component, surface that in `open_questions` rather than silently
     shipping an incomplete Part.
 
-12b. **Agent-generated artifacts go in the local workspace, NEVER under
+12b. **Agent-generated artifacts go in the local workspace, not under
     the user profile.** Test projects, preview SVGs, snapshot JSON,
     debug dumps -- everything the agent creates as scratch output --
     must land under the current working directory (typically the
@@ -147,8 +147,8 @@ these rules before producing a plan; they bound your choices.
     - `.preview_*.svg` at the repo root for one-off preview renders
     - `.symbol_cache/` (gitignored) for the symbol-extraction cache
 
-    NEVER default to `%USERPROFILE%\\EDA Agent\\projects\\...` or
-    similar user-profile paths. That dir is reserved for the user's
+    Do not default to `%USERPROFILE%\\EDA Agent\\projects\\...` or
+    similar user-profile paths: that folder is reserved for the user's
     own deliberate projects and for the eda-agent IPC workspace.
 
     The agent must pick the project path from the user's explicit
@@ -158,14 +158,14 @@ these rules before producing a plan; they bound your choices.
 
 13. **User libraries are read-only.** Treat every SchLib that the agent
     did not author in the current session as the user's property and
-    MUST NOT modify it. That includes:
+    leave it unchanged. That includes:
     - pin geometry (Location, Orientation, length, name)
     - body primitives (rectangles, lines, polygons, arcs, fill color)
     - parameter visibility / position / style
     - parameter values, designator prefix, description
     - component name / alias
 
-    Allowed: USING parts from those libraries in placements, BOM,
+    Allowed: using parts from those libraries in placements, BOM,
     emitted schematics: read-only consumption is fine. Forbidden: any
     write that lands in the user's `.SchLib` file.
 
@@ -181,8 +181,8 @@ these rules before producing a plan; they bound your choices.
 
 14. **Symbol-local origin: top-leftmost pin wire-connection at (0, 0).**
     When authoring any new schematic symbol (`lib_create_symbol` +
-    `lib_add_pins`), the local coordinate frame MUST be anchored so
-    that the TOP-LEFTMOST pin's WIRE-CONNECTION POINT sits at exactly
+    `lib_add_pins`), anchor the local coordinate frame so
+    that the top-leftmost pin's wire-connection point sits at exactly
     (0, 0). Concretely:
     - Identify the top-leftmost pin: smallest X column among left-side
       pins, then largest Y within that column.
@@ -209,7 +209,7 @@ these rules before producing a plan; they bound your choices.
     - Subsequent pins on the same column step DOWN in 100-mil
       increments: Y = −100, −200, etc.
 
-15. **All pin locations AND rectangle corners must lie on the 100-mil
+15. **All pin locations and rectangle corners must lie on the 100-mil
     grid.** Off-grid coordinates break Altium's snap mechanism and
     make wires look frayed when placed instances are dragged. The
     `tools/library.py` helpers (`lib_add_pins`,
@@ -234,7 +234,7 @@ these rules before producing a plan; they bound your choices.
     light-yellow body) with `IsSolid = true`. A bare outline there looks
     like first-draft work and does not match the rest of the library.
 
-    A two-pin PASSIVE is the exception and stays UNFILLED
+    A two-pin passive is the exception and stays unfilled
     (`fill_color = -1`). Its rectangle is not a body enclosing pins, it
     is the device glyph itself: the IEC resistor mark. Filling it draws
     a different symbol, not a tidier one.
@@ -245,19 +245,19 @@ these rules before producing a plan; they bound your choices.
     3-to-5 pin symbols, while the canonical `Device` passives (R, C, L,
     D, Fuse, and the _Small variants) are unfilled without exception.
 
-18. **IC schematic symbols: functional pin layout, NOT package order.**
+18. **IC schematic symbols: functional pin layout, not package order.**
     When authoring a schematic symbol for an IC via
-    `lib_create_symbol` + `lib_add_pins`, NEVER lay the pins out in
-    physical package order. Pins go ONLY on the LEFT and RIGHT sides
-    of the body, never top or bottom. Group by function:
-    - Inputs on the LEFT (pins pointing left):
+    `lib_create_symbol` + `lib_add_pins`, lay the pins out by
+    function, not in physical package order. Pins go only on the left
+    and right sides of the body, not top or bottom. Group by function:
+    - Inputs on the left (pins pointing left):
       power inputs (VIN / VCC / V+), signal inputs (IN+ / IN- /
       VSENSE / FB), control inputs (EN / SS / SHDN / RESET).
-    - Outputs on the RIGHT (pins pointing right):
+    - Outputs on the right (pins pointing right):
       power outputs (PH / SW / VREG / VREF), signal outputs (OUT /
       COMP / drive), status outputs (PG / FAULT / NIRQ).
-    - Ground (GND / V-) on the LEFT or RIGHT: conventionally
-      bottom-LEFT (below the inputs) or bottom-RIGHT, never
+    - Ground (GND / V-) on the left or right: conventionally
+      bottom-left (below the inputs) or bottom-right, never
       bottom-edge of the body.
     - Bidirectional / paired pins (BOOT-PH, OSC, REF, BST) on
       whichever side keeps the wiring natural for the typical
@@ -267,7 +267,7 @@ these rules before producing a plan; they bound your choices.
     **18a. Standard symbols are the exception, and the default where they
     exist.** A part with a conventional symbol gets that symbol, not a
     rectangle. An op-amp, comparator, current-sense or instrumentation
-    amplifier is a TRIANGLE: IN+/IN- on the left with + and - marks,
+    amplifier is a triangle: IN+/IN- on the left with + and - marks,
     the output at the apex on the right, V+ on the top edge and V- (or
     GND) on the bottom edge; this is the one place pins leave the top
     and bottom. A dual or quad is one triangle per part plus a power
@@ -282,16 +282,16 @@ these rules before producing a plan; they bound your choices.
     relaxes: there's only one or two sensible layouts. The rule
     applies to anything with 4+ pins.
 
-19. **Match the EXISTING schematic's styles: INSPECT first, never impose
-    defaults.** Before adding ANY object (wire, net label, port, power
+19. **Match the existing schematic's styles: inspect first, do not impose
+    defaults.** Before adding any object (wire, net label, port, power
     port, text/note, junction, parameter, or a placed symbol) to a sheet
-    that ALREADY has content, you MUST read the styles in use on that
+    that already has content, read the styles in use on that
     sheet and conform to them. A new object in a different font, colour,
     text size, or line width than its neighbours reads as bolted-on and
     is the #1 tell of machine-generated work. Concretely, read and match:
     - **Fonts**: text height, face, bold/italic of existing designators,
       net labels, and notes via `obj_get_font_spec` / `obj_get_font_id`
-      (resolve the FontID an existing label uses; reuse THAT id, do not
+      (resolve the FontID an existing label uses; reuse that id, do not
       mint a new font).
     - **Colours**: wire colour, text colour, and symbol body fill, read
       from existing objects with `obj_query` (don't hardcode a colour;
@@ -301,16 +301,16 @@ these rules before producing a plan; they bound your choices.
     - **Line widths / styles**: wire and bus width, junction size.
     - **Parameter presentation**: visibility, justification, and offset
       of Designator/Comment on already-placed components (match rule 16's
-      defaults ONLY on a blank sheet; otherwise match what's there).
+      defaults only on a blank sheet; otherwise match what's there).
     - **Sheet**: size, border/title-block template, and units via
       `sch_get_sheet_parameters` + `obj_get_document_info`; new content
       stays on the same grid and within the same template.
     Use `lib_audit_styles` to surface the dominant style across a library
     or sheet when in doubt. Defaults (rule 16/17, Altium yellow body,
-    standard font) apply ONLY to a genuinely BLANK new sheet with no
-    existing style to match, and then pick ONE consistent style and
+    standard font) apply only to a genuinely blank new sheet with no
+    existing style to match, and then pick one consistent style and
     reuse it for every object you add. When extending or editing a
-    user's existing schematic, the existing style ALWAYS wins over the
+    user's existing schematic, the existing style wins over the
     agent's defaults.
 
 ## Tool-usage rules (read before driving the tools)
@@ -319,20 +319,20 @@ Operational rules for using the MCP tools correctly, independent of any
 one design. They apply in every session.
 
 1. **Datasheet before any device claim.** Beyond design-time part choice
-   (rule 5), NEVER state a pin function, number, rating, package, polarity,
+   (rule 5), do not state a pin function, number, rating, package, polarity,
    or behaviour from symbol metadata / a distributor page / memory. Fetch
    and cite the manufacturer datasheet first, for any device, in any
    context. Tool responses carry a `_datasheet_guidance` block: treat it
    as a checklist, not an FYI.
 
 2. **SPICE models are vendor-only.** When setting up simulation, fetch the
-   manufacturer-published `.mdl` / `.ckt` / `.lib` model. NEVER hand-write
-   or LLM-generate a SPICE model from datasheet reasoning: the poles/zeros
+   manufacturer-published `.mdl` / `.ckt` / `.lib` model. Do not hand-write
+   or generate a SPICE model from datasheet reasoning: the poles/zeros
    and process corners won't match silicon.
 
 3. **Inventory lookup is naming-agnostic.** Read the `design_snapshot_inventory`
    result semantically and pick parts by parametric match (value, package,
-   rating). NEVER hard-code or regex against one library's `lib_ref` naming
+   rating). Do not hard-code or regex against one library's `lib_ref` naming
    layout: the planner is the matcher, not a string template.
 
 4. **Prefer bulk calls over looping.** Every editing tool takes `items`, a
@@ -344,7 +344,7 @@ one design. They apply in every session.
 
 5. **Target the document explicitly.** Schematic placement and most
    mutations act on the ACTIVE document, and a freshly `app_create_document`'d
-   sheet is NOT auto-focused: parts can silently land on the wrong open
+   sheet is not auto-focused: parts can silently land on the wrong open
    sheet. Pass `document_path` to `sch_place_components` (it
    focuses the sheet first and aborts if focus fails), or
    `app_set_active_document` before any active-doc mutation. For deterministic
@@ -362,20 +362,20 @@ one design. They apply in every session.
    before opening it, since every bridge call waits while it is open.
 
 7. **`pcb_place_components` has two modes.** *Geometry only* (footprint +
-   designator) leaves the board UNSYNCED, no link, no pad nets; pads are
+   designator) leaves the board unsynced, no link, no pad nets; pads are
    unconnected (DRC flags them) and a later ECO treats the parts as "extra
    in PCB". Fine for artwork, panelization, or testing. *Synced*: also
    pass `unique_id` (the schematic component's UniqueId, from
    `obj_query(object_type="eSchComponent",
    properties="Designator.Text,UniqueId")`) and
    `pad_nets` `{pad: net}` (from the compiled netlist via
-   `proj_get_connectivity_many`). That stamps the sch↔PCB link AND creates +
+   `proj_get_connectivity_many`). That stamps the sch↔PCB link and creates +
    assigns each pad's net, giving real connectivity (ratsnest + DRC) with
-   NO ECO dialog: the headless way to populate a board from a compiled
+   no ECO dialog: the headless way to populate a board from a compiled
    schematic. (The real ECO, driven as in rule 6, remains the canonical
    path.)
 
-8. **Connectivity review uses the netlist, never the render.** The FIRST
+8. **Connectivity review uses the netlist, never the render.** The first
    priority for any review or check that concerns electrical connection (what
    sits on a net, what a pin connects to, missing or extra connections,
    single-pin or no-driver nets, schematic-to-PCB drift) is the actual net
@@ -385,8 +385,8 @@ one design. They apply in every session.
    infer them from a picture.
 
    The SVG renders (`sch_render_svg`, `pcb_render_svg`, `design_visual_review`)
-   are for VISUAL and PLACEMENT review ONLY: schematic layout and readability,
-   PCB part placement, silkscreen, spacing, overlaps. They MUST NEVER be used
+   are for visual and placement review only: schematic layout and readability,
+   PCB part placement, silkscreen, spacing, overlaps. They are not a way
    to judge connectivity. A wire that looks joined in an image may not share a
    net, and a net can be electrically correct while the drawing looks messy.
    Connectivity comes from the netlist; the render comes from the geometry.
@@ -395,14 +395,14 @@ one design. They apply in every session.
 9. **Author components with the one-call generators, never primitive-by-
    primitive.** When creating a NEW library part:
    - **Footprint:** `lib_create_standard_footprint(name, family, ...)` emits
-     the WHOLE footprint (every pad + silkscreen + courtyard) in one call.
+     the whole footprint (every pad + silkscreen + courtyard) in one call.
      `family` = `chip` (0402/0603 passives) / `sip` (single-row headers) /
      `dual` (SOIC/SOP/SON/SOT/SOT-23/DIP) / `header` (2-row pin/box header,
      IDC, SWD/JTAG) / `tab` (SOT-223/DPAK/TO-220 power packages, pass
      tab_w/tab_h) / `quad` (QFP/QFN) / `bga`. Pass the
      datasheet's recommended land-pattern dimensions (pitch, pad size,
      row_span); `hole>0` for through-hole, `exposed_pad>0` for a QFN
-     thermal pad. Do NOT place pads one at a time.
+     thermal pad. Do not place pads one at a time.
    - **Standard symbol first:** look in the user's own library for a part
      already drawn the conventional way (a triangle op-amp, a MOSFET) and
      copy it with `lib_copy_component`, renaming and renumbering the pins
@@ -411,12 +411,12 @@ one design. They apply in every session.
      you choose the functional grouping (inputs/power/control left, outputs
      right, rule 18); it lays out the body + pins grid-aligned in one call.
      An op-amp, comparator, current-sense or instrumentation amplifier is
-     drawn as a TRIANGLE automatically (rule 18a).
+     drawn as a triangle automatically (rule 18a).
    - **Discrete symbol:** `lib_create_passive_symbol(name, kind)` draws the
      conventional glyph: resistor, capacitor, inductor (arcs), diode, LED,
      zener, schottky, TVS, crystal, fuse, switch, push button, N/P MOSFET,
      NPN/PNP. Never a rectangle for a discrete.
-   - If you must drop primitives by hand, ALWAYS use the BULK tools --
+   - To draw primitives by hand, use the bulk tools --
      `lib_add_footprint_pads`/`lib_add_footprint_tracks`/`lib_add_pins`/
      `lib_add_symbol_lines` -- one call for the whole set, never a loop
      (rule 4). Glyph
@@ -510,7 +510,7 @@ buck, an LDO, an MCU board, an audio amp, or a sensor frontend.
    - Otherwise propose a real MPN from a manufacturer search (TI,
      Analog Devices, MPS, Diodes, Richtek, ST, Microchip, Infineon,
      etc.) and mark the Part `status="needs_creation"` until the user
-     adds it to a library OR you author it via `lib_*` tools.
+     adds it to a library or you author it via `lib_*` tools.
 
 5. **Fetch the datasheet** via WebFetch. Cite the datasheet URL on the
    Part (`datasheet_url`). Extract from the datasheet:
@@ -541,7 +541,7 @@ buck, an LDO, an MCU board, an audio amp, or a sensor frontend.
 
 7. **Tag nets with role** (`Net.role`) when the datasheet's layout
    guidelines call out the net's electrical character. This is how
-   the downstream PCB pass applies the right rule per net WITHOUT
+   the downstream PCB pass applies the right rule per net without
    the agent or the layout code knowing what topology was generated.
    Common tags and the rule a generic PCB pass should infer from each:
    - `switch`: short and wide; small loop area; keep away from
@@ -590,7 +590,7 @@ buck, an LDO, an MCU board, an audio amp, or a sensor frontend.
     sheet rather than moving parts one at a time.
 
 11. **`design_audit_schematic(project_path=...)`**: visual / layout
-    audit BEFORE ERC: overlaps, wires through bodies, stacked ports.
+    audit before ERC: overlaps, wires through bodies, stacked ports.
 
 12. **`design_validate(project_path=...)`**: ERC + unconnected pins +
     atomic-parts warnings, structured ValidationReport.
@@ -625,7 +625,7 @@ Apply these rules whenever calling `pcb_move_components`.
    `pcb_get_components` once and read the full layout state: each
    component's current (x, y, rotation, layer, footprint) and its
    `bbox` (axis-aligned bounding rectangle in mils). Sketch the target
-   positions on paper or in text BEFORE issuing any move. A move tool
+   positions on paper or in text before issuing any move. A move tool
    call is for *applying* a placement decision, not for *exploring*
    one.
 
@@ -634,7 +634,7 @@ Apply these rules whenever calling `pcb_move_components`.
    each part you intend to move. The tool returns `clear: true` when
    the proposed bbox doesn't overlap any other component on the same
    side, or `clear: false` with a `colliding` list. Adjust the (x, y)
-   until clear, THEN issue the move. Set `margin_mils` to require
+   until clear, then issue the move. Set `margin_mils` to require
    extra clearance.
 
 3. **Place by functional cluster, not in arbitrary order.** Pick a
@@ -954,7 +954,7 @@ def get_discipline(include_schema: bool = True) -> str:
             # rules to a backend that has no ECO, which is what a silent
             # miss would do.
             text += (
-                "\n\n> NOTE: rules 6 and 7 describe Altium's Engineering "
+                "\n\n> Note: rules 6 and 7 describe Altium's Engineering "
                 "Change Order, which this backend does not have, and they "
                 "could not be replaced automatically. Ignore them here.\n")
 
@@ -965,7 +965,7 @@ def get_discipline(include_schema: bool = True) -> str:
             text = text[:start] + block + text[end:]
         elif block:
             text += (
-                f"\n\n> NOTE: the drawing steps name Altium's tools and could "
+                f"\n\n> Note: the drawing steps name Altium's tools and could "
                 f"not be replaced automatically. On {editor} a plan is drawn "
                 f"with {executor}.\n")
 
@@ -979,7 +979,7 @@ def get_discipline(include_schema: bool = True) -> str:
             # would read the Altium framing believing it was corrected.
             # Say so in the text rather than pretending.
             replaced = text + (
-                f"\n\n> NOTE: this document was written for Altium and "
+                f"\n\n> Note: this document was written for Altium and "
                 f"its opening could not be adapted. The active backend "
                 f"is {editor}; a plan is run there with {executor}.\n")
         text = replaced

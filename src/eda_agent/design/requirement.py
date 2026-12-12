@@ -307,7 +307,7 @@ class DesignRequirement(BaseModel):
         default_factory=list,
         description="Questions for the user covering every fact this "
         "requirement does NOT state but the design depends on. An unstated "
-        "assumption goes here as a question: it is never guessed. MUST be "
+        "assumption goes here as a question: it is never guessed. It is "
         "empty before planning proceeds; validate_requirement fails while "
         "any remain.",
     )

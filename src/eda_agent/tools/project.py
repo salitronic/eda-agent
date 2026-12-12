@@ -805,7 +805,7 @@ def register_project_tools(mcp):
         Altium saves the project back onto no file, which writes only its
         documents. No dialog. A list of items rewrites the file once.
 
-        AN ENTRY WHOSE FILE IS MISSING CLOSES THE PROJECT. Altium holds
+        An entry whose file is missing closes the project. Altium holds
         no document for it that a call can remove and writes it back on
         every save. With project_path given and nothing unsaved in the
         project, an empty file is put at the path, the project closed
@@ -1937,7 +1937,7 @@ def register_project_tools(mcp):
         when Altium does not save, the project gets none. Run it afterwards
         with proj_run_outjob or proj_generate_fab_package.
 
-        ASK THE USER FIRST. With no ``source_outjob`` nothing is written:
+        Ask the user first. With no ``source_outjob`` nothing is written:
         the reply lists the OutJobs found in open projects. Ask the user
         which one to copy, or how they prefer their outputs (Gerber
         format and units, drill files, pick-and-place, BOM, folders) and
@@ -2454,7 +2454,7 @@ def register_project_tools(mcp):
         Containers are listed by `proj_list_outjob_containers`; both
         generated-file and publish (PDF) containers run.
 
-        SUCCESS MEANS A FILE WAS WRITTEN under ``output_dir`` after the
+        Success means a file was written under ``output_dir`` after the
         run started; a container bound to a managed release or with its
         outputs off runs cleanly and writes nothing. Output written
         elsewhere reads as ``success: false``, and ``reason`` says what

@@ -3083,7 +3083,7 @@ def register_library_tools(mcp):
     ) -> dict[str, Any]:
         """Add a rectangle to the current symbol body.
 
-        ADD THE BODY BEFORE THE PINS: drawing order is insertion order,
+        Add the body before the pins: drawing order is insertion order,
         and a filled rectangle added after the pins paints over their
         names (the only fix is rebuilding the symbol).
 
@@ -4244,7 +4244,7 @@ def register_library_tools(mcp):
     ) -> dict[str, Any]:
         """Add extruded 3D bodies to a PcbLib footprint in ONE call.
 
-        THE FALLBACK BODY. A part's 3D body should be its STEP model:
+        The fallback body. A part's 3D body should be its STEP model:
         the vendor's, linked with lib_link_3d_model, or one generated from
         the package description (lib_create_footprint_from_package does
         that first). Use this for a part with neither, or for a clearance
@@ -4762,7 +4762,7 @@ def register_library_tools(mcp):
         Args:
             regions: list of ``{"layer": ..., "points": [[x, y], ...]}``,
                 three or more points each, relative to the footprint
-                origin. The layer is REQUIRED: there is no default,
+                origin. The layer is required: there is no default,
                 because a solid shape defaulted onto copper is a short.
                 A point ``[x, y, sweep]`` makes the edge to the next point
                 a true arc of ``sweep`` degrees, counterclockwise when
@@ -4821,7 +4821,7 @@ def register_library_tools(mcp):
             fills: list of ``{"layer": ..., "x1": .., "y1": .., "x2": ..,
                 "y2": ..}``, opposite corners relative to the footprint
                 origin, with an optional ``"rotation"`` in degrees about
-                the fill's centre. The layer is REQUIRED: there is no
+                the fill's centre. The layer is required: there is no
                 default, because a solid shape defaulted onto copper is a
                 short. A fill with no area is refused. ``keepout`` and
                 ``keepout_for`` as in lib_add_footprint_regions.
@@ -7887,7 +7887,7 @@ def register_library_tools(mcp):
         Uses the library editor's own Add Part / Remove Part and Add /
         Remove Display Mode, one step at a time, each read back. Parts
         and modes are added and removed at the end: a part count going
-        from 4 to 2 removes parts 4 and 3 WITH THEIR PINS and graphics
+        from 4 to 2 removes parts 4 and 3 with their pins and graphics
         (``pins_removed`` says how many). A new part or mode is empty;
         draw it with lib_add_pins and the lib_add_symbol_* tools.
 
@@ -8452,7 +8452,7 @@ def register_library_tools(mcp):
         (the Properties panel's Standoff Height). Call with only
         ``footprint_name`` to read every body.
 
-        ON A STEP BODY THE STANDOFF IS THE MODEL'S Z OFFSET. Writing it
+        On a STEP body the standoff is the model's Z offset. Writing it
         also writes the model's rotations, read from Altium's export of
         the footprint as it is now, unsaved edits included. A STEP body
         the export does not hold is ``skipped``.
@@ -9692,7 +9692,7 @@ def register_library_tools(mcp):
         aligned out; a mirrored pattern is reported, not compensated.
 
         The spec (JSON object or string):
-          source: {datasheet_url, reference, part_number}   REQUIRED
+          source: {datasheet_url, reference, part_number}   required
           pads: [{name, x, y, w, h, shape?, hole?}]         explicit, mm
           dual_row: {count, pitch, span, pad_w, pad_h, shape?}
           quad: {count, pitch, span_x, span_y, pad_w, pad_h, shape?}
@@ -9884,7 +9884,7 @@ def register_library_tools(mcp):
     async def lib_easyeda_search(query: str, limit: int = 20) -> dict[str, Any]:
         """Search LCSC / EasyEDA for parts by MPN or description.
 
-        EXPECT THIS TO FAIL: the service's search routes do not answer.
+        Expect this to fail: the service's search routes do not answer.
         Search LCSC in a browser and import by id instead
         (lib_easyeda_import(lcsc_id="C1234", ...)). EASYEDA_API_BASE
         overrides the endpoint.

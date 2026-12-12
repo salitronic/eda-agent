@@ -4372,7 +4372,7 @@ def register_pcb_tools(mcp):
         asymmetric part). A part given only a side or a rotation keeps its
         origin. Every part is read back.
 
-        A FLIP MIRRORS THE PART LEFT-RIGHT (seen from the top) about its
+        A flip mirrors the part left-right (seen from the top) about its
         origin, and Altium changes the rotation it reports: a part facing
         +Y in its library faces +Y on either side at the same rotation,
         one facing +X faces -X on the bottom. For a connector, read the
@@ -6375,7 +6375,7 @@ def register_pcb_tools(mcp):
         sets its pour index (``pour_order_off`` counts any that did not
         take). Copper fills that are rotated or not rectangular are best
         sent as regions. A created region takes, with ``teardrop``,
-        Altium's teardrop flag. THIS IS THE BULK COPPER CREATE: one file,
+        Altium's teardrop flag. This is the bulk copper create: one file,
         one transaction. A value past +/-214,748 mil (an arc's
         centre plus radius included) stops the whole apply before anything
         is sent, since Altium's coordinates cannot hold it; ``out_of_range``
@@ -6775,7 +6775,7 @@ def register_pcb_tools(mcp):
         of minus its larger size; through-hole pads are skipped.
 
         Apply with no ``designators`` uses the current variant's
-        Not-Fitted list. RESTORE THE SAME LIST YOU APPLIED: restore
+        Not-Fitted list. Restore the same list you applied: restore
         refuses without ``designators``, because restoring from a
         different variant would silently leave a fitted part without
         paste. Pass back the ``items`` the apply returned.
@@ -7762,7 +7762,7 @@ def register_pcb_tools(mcp):
         ``below`` (a layer already in the stack) it goes in at that place;
         otherwise Altium chooses.
 
-        THIS SAVES THE BOARD, with every change made to it so far. A via
+        This saves the board, with every change made to it so far. A via
         placed since the board was opened does not count on a layer added
         after it was opened until the board is loaded again, and a pour
         there that removes dead copper stays empty. ``reopen=False`` adds
@@ -9799,7 +9799,7 @@ def register_pcb_tools(mcp):
     ) -> dict[str, Any]:
         """Let the user pick a point or an object in Altium, and read what it is.
 
-        "location" and "object" WAIT FOR THE USER TO CLICK in Altium: tell
+        "location" and "object" wait for the user to click in Altium: tell
         them what to click before the call. The board or PCB library must
         be the document in front (a PcbLib: the footprint being edited).
         The bridge answers nothing else until the click; Esc in Altium
@@ -10732,8 +10732,8 @@ def register_pcb_tools(mcp):
 
         Both nets must exist on the board.
 
-        A PAIR MADE ONLY ON THE BOARD IS REMOVED BY THE NEXT SCHEMATIC
-        SYNC. To keep it, define it in the schematic too: net names ending
+        A pair made only on the board is removed by the next schematic
+        sync. To keep it, define it in the schematic too: net names ending
         _P/_N with a DifferentialPair directive (sch_add_directive).
 
         Args:
@@ -10994,7 +10994,7 @@ def register_pcb_tools(mcp):
         A dimension with ends bound to board objects (pcb_dimension_bindings)
         is refused for geometry changes while keep_bindings is true. With
         keep_bindings=false its ends are unbound first: it is then drawn as
-        before but NO LONGER FOLLOWS the pad or arc it was bound to (fine
+        before but no longer follows the pad or arc it was bound to (fine
         when the drawing is redone by a tool anyway; rebind by dragging an
         end onto the object in Altium). keep_bindings=false alone just
         unbinds. A radial or diameter keeps its arc: only style changes.

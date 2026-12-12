@@ -180,8 +180,8 @@ CLIENT_INSTRUCTIONS_LIMIT = 4096
 # click themselves. His rule (2026-10-23): the API route when there is
 # one, otherwise the interface, without asking.
 _UI_AUTOMATION_ALTIUM = (
-    "API FIRST, THEN THE INTERFACE, WITHOUT ASKING. The app_ tools that\n"
-    "press buttons, pick menus and type into dialogs (app_menu, app_ui,\n"
+    "API tools first, then the interface. The app_ tools that press\n"
+    "buttons, pick menus and type into dialogs (app_menu, app_ui,\n"
     "app_drive_dialogs ...) come second. An API tool that seemed to fail\n"
     "or be missing has usually had a wrong argument or was not found, and\n"
     "driving a dialog instead has crashed Altium: first {reach} with\n"
@@ -205,7 +205,7 @@ _UI_AUTOMATION_PARAGRAPHS = {
 
 #: The length rule, the same on every backend (lengths.py).
 _UNITS = (
-    "LENGTHS IN MILS OR MM. Each session works in one unit, mil or mm\n"
+    "Lengths: each session works in one unit, mil or mm\n"
     "(length_units reads or sets it; mil unless set otherwise). A length\n"
     "whose name has no unit (x, width, hole_size) is in the session's\n"
     "unit, in arguments and replies, even where its description says\n"
@@ -244,7 +244,7 @@ def build_server_instructions(
     ui = ui.replace("{reach}", reach)
     altium = (backend or DEFAULT_BACKEND).strip().lower() in ("altium", "both")
     items = (
-        "ONE CALL FOR MANY. Nearly every tool takes items: a list of its own\n"
+        "One call for many: nearly every tool takes items, a list of its own\n"
         "arguments, one dict per item; arguments beside it apply to all.\n"
         "Twenty arcs or ten pin renames are one call"
         + (" and one undo step in Altium\n"
@@ -256,12 +256,12 @@ def build_server_instructions(
            "each item's result in order.\n")
         + "A single call works as it always has.\n"
         "\n"
-        "NO SERVER OF YOUR OWN. Call these tools through this connection.\n"
+        "Call these tools through this connection.\n"
         "A script that starts eda-agent as its own MCP server is refused;\n"
         "many objects go in one call's items.\n"
         "\n")
     return (
-        "Tools are grouped by the DOCUMENT they act on, and mixing them up\n"
+        "Tools are grouped by the document they act on, and mixing them up\n"
         "is the most common error: lib_ acts on a .PcbLib or .SchLib, pcb_\n"
         "on an open .PcbDoc, sch_ on an open .SchDoc, obj_ on either by the\n"
         "object type it is given (eTrackObject: the active board). A board\n"

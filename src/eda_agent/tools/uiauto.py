@@ -808,7 +808,7 @@ def register_uiauto_tools(mcp):
     async def app_list_panels(offered_too: bool = False) -> dict[str, Any]:
         """Altium's dockable panels that are currently on screen.
 
-        PANELS ARE NOT DIALOGS and were unreachable until now. A dialog
+        Panels are not dialogs and were unreachable until now. A dialog
         is a top-level window; a docked panel is a child of the main
         frame, so ``app_list_open_dialogs`` never saw one. Projects,
         Navigator, PCB, Properties and Messages all live here.
@@ -915,7 +915,7 @@ def register_uiauto_tools(mcp):
     ) -> dict[str, Any]:
         """Choose an option in a combo box or drop list, and verify it.
 
-        THESE WERE READABLE AND UNSETTABLE. combobox and droplist have
+        These were readable and unsettable. combobox and droplist have
         been reported by ``app_list_open_dialogs`` from the start, so a
         caller could see a combo and its current value with no way to
         change it, which is the same shape as a property that reads and
@@ -1029,7 +1029,7 @@ def register_uiauto_tools(mcp):
     async def app_send_keys(sequence: str) -> dict[str, Any]:
         """Send a key sequence to whatever currently has focus.
 
-        THE THINGS THAT TAKE NEITHER A CONTROL NOR A MENU: a canvas
+        The things that take neither a control nor a menu: a canvas
         shortcut, a grid that commits on Enter, a dialog answered with
         Escape, a chord like Ctrl+Shift+D. Every other tool here
         addresses a control; this addresses the keyboard.
@@ -1046,7 +1046,7 @@ def register_uiauto_tools(mcp):
         name is refused and the known ones listed, rather than sent as
         nothing. For literal text use app_type_text.
 
-        THIS GOES WHEREVER FOCUS IS. Establish focus first, with
+        This goes wherever focus is. Establish focus first, with
         app_click_menu or app_open_panel, and check the result
         afterwards: a keystroke has no read-back, so the reply says what
         was sent and never that it worked.
@@ -1101,7 +1101,7 @@ def register_uiauto_tools(mcp):
                                relative_to: str = "screen") -> dict[str, Any]:
         """Right click at a point: read the context menu, or pick from it.
 
-        CONTEXT MENUS WERE ENTIRELY UNREACHABLE, and Altium puts a great
+        Context menus were entirely unreachable, and Altium puts a great
         deal in them that no top-level menu duplicates: what you can do
         to a component, a net, a polygon, a row in a panel. Driving the
         menu bar while ignoring these leaves most of the editor shut.
@@ -1159,7 +1159,7 @@ def register_uiauto_tools(mcp):
                              dialog_title: str = "") -> dict[str, Any]:
         """List a dialog's tab pages, or switch to one.
 
-        PROPERTY DIALOGS HIDE MOST OF THEMSELVES BEHIND TABS. Nothing
+        Property dialogs hide most of themselves behind tabs. Nothing
         could switch one, so app_set_dialog_control only ever saw the
         front page and reported it as the whole dialog: a control on any
         other page read as a control the dialog does not have.
@@ -1190,7 +1190,7 @@ def register_uiauto_tools(mcp):
                                  dialog_title: str = "") -> dict[str, Any]:
         """Scroll a list, grid or tree so more of it comes into view.
 
-        A LONG LIST HIDES ITS OWN CONTENTS. A virtualised DevExpress
+        A long list hides its own contents. A virtualised DevExpress
         grid exposes roughly what is on screen, so a row further down
         did not exist as far as a caller was concerned, and the reply
         gave no hint that anything was missing.
@@ -1239,7 +1239,7 @@ def register_uiauto_tools(mcp):
                              dialog_title: str = "") -> dict[str, Any]:
         """Capture Altium, or one dialog, to a PNG.
 
-        THE AGENT COULD NOT SEE THE UI. ui/ocr.py has been able to
+        The agent could not see the UI. ui/ocr.py has been able to
         capture and read a window since it was written and none of it
         was exposed, so every judgement about what was on screen came
         from an accessible tree that omits anything drawn rather than
@@ -1435,7 +1435,7 @@ def register_uiauto_tools(mcp):
                          relative_to: str = "screen") -> dict[str, Any]:
         """Click or drag on the editor canvas, at screen coordinates.
 
-        THE CANVAS HAS NO NAMED CONTROLS, so every other tool here could
+        The canvas has no named controls, so every other tool here could
         not touch it. Placing, moving, rubber-band selecting and routing
         are pointer gestures and there was no way to make one.
 
@@ -1443,7 +1443,7 @@ def register_uiauto_tools(mcp):
         jumping, because a jump reads as a click at the destination.
         Without them it clicks.
 
-        NO READ-BACK IS POSSIBLE. The reply says what gesture was made
+        No read-back is possible. The reply says what gesture was made
         and never what it did. Confirm with a bridge read, which can see
         the document, rather than trusting this.
 
@@ -1476,7 +1476,7 @@ def register_uiauto_tools(mcp):
                                   timeout: float = 30.0) -> dict[str, Any]:
         """Block until a dialog appears, and report which one.
 
-        A COMMAND THAT RAISES A DIALOG RETURNS BEFORE THE DIALOG EXISTS.
+        A command that raises a dialog returns before the dialog exists.
         A caller that acted and then looked found nothing and concluded
         none was coming; the alternative was a fixed sleep long enough
         to be safe, which is the pattern this layer spent the day
@@ -1493,7 +1493,7 @@ def register_uiauto_tools(mcp):
     async def app_ui_snapshot() -> dict[str, Any]:
         """Everything on screen, in one call: menus, panels, dialogs, toolbars.
 
-        ORIENTATION IS THE EXPENSIVE PART. Finding out what is available
+        Orientation is the expensive part. Finding out what is available
         took four calls and knowing which four to make, and a caller who
         guessed wrong concluded a capability was missing. This is the UI
         equivalent of app_context: one call that answers "what am I
@@ -1550,7 +1550,7 @@ def register_uiauto_tools(mcp):
                               with_text: bool = True) -> dict[str, Any]:
         """Read a window through UI Automation, which sees what MSAA cannot.
 
-        THE LAYER THAT WAS MISSING. This project read Altium three ways:
+        The layer that was missing. This project read Altium three ways:
         window text, which returns nothing for anything without a handle;
         MSAA, which handles the VCL dialogs well and the WPF ones not at
         all; and OCR on the pixels. UIA sits between the second and the

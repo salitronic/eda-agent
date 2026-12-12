@@ -20,7 +20,7 @@ ALIASES = {"library": ("pcblib", "schlib")}
 # layout is being retired; a planned template came out clean first time
 # where the engine did not after many rounds).
 _SCHEMATIC_ALTIUM = (
-    "A SCHEMATIC IS DRAWN FROM A HAND TEMPLATE, as an engineer draws,\n"
+    "A schematic is drawn from a hand template, as an engineer draws,\n"
     "on the 100 mil grid: the IC in the middle, rails as straight wires\n"
     "with capacitors hanging straight down to ground, a divider as a\n"
     "vertical stack whose midpoint runs across to its pin, net labels only\n"
@@ -34,7 +34,7 @@ _SCHEMATIC_ALTIUM = (
 )
 
 _SCHEMATIC_EASYEDA = (
-    "A SCHEMATIC IS DRAWN FROM A HAND TEMPLATE. Build the DesignPlan,\n"
+    "A schematic is drawn from a hand template. Build the DesignPlan,\n"
     "then plan the sheet the way an engineer draws it, every coordinate\n"
     "on the 100 mil grid: the IC in the middle, rails as straight wires\n"
     "with their capacitors hanging straight down to ground, a divider\n"
@@ -54,7 +54,7 @@ _OBJ_TEXT_ALTIUM = (
 )
 
 _BOARD_ALTIUM = (
-    "ON A BOARD, FILTER WHERE ALTIUM CAN LOOK IT UP. An obj_ filter\n"
+    "On a board, filter where Altium can look it up. An obj_ filter\n"
     "with an exact Net=, Component=, Layer= or BoundsLeft/BoundsBottom\n"
     "goes straight to its objects; any other condition (X=, Y=, Name)\n"
     "checks every object of the type, seconds on a busy board.\n"

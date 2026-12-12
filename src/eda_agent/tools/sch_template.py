@@ -370,7 +370,7 @@ def register_sch_template_tools(mcp):
         it before the first wire. A designator already on the sheet is
         refused: redraw on a fresh sheet rather than patching.
 
-        SAVES THE SHEET when the draw succeeded, then closes it and opens
+        Saves the sheet when the draw succeeded, then closes it and opens
         it again: a sheet drawn over an earlier one otherwise compiles
         with its old parts. ``reopen=False`` draws and writes nothing.
         With the dashboard's Saving switch off the save is refused and

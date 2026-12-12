@@ -116,7 +116,7 @@ def test_the_draw_and_the_sheet_size_say_that_they_save(monkeypatch):
     generic.register_generic_tools(_Server())
     for name in ("sch_draw_template", "sch_set_sheet_size"):
         doc = " ".join(tools[name].__doc__.split())
-        assert "SAVES THE SHEET" in doc and "reopen=False" in doc, name
+        assert "Saves the sheet" in doc and "reopen=False" in doc, name
         assert "Does not save" not in doc, name
         assert inspect.signature(tools[name]).parameters["reopen"].default is True, name
     assert "SAVES" in tools["sch_audit_outside_sheet"].__doc__

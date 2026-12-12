@@ -363,7 +363,7 @@ def register_footprint_tools(mcp):
             the pads: how many pads are covered and the offsets that centre
             it), ``reason`` naming the turn and offsets that fit when this
             placement does not, ``note`` when the pads cannot tell two turns
-            apart, and ``png``. READ THE PICTURE: pads outlined, terminals
+            apart, and ``png``. Read the picture: pads outlined, terminals
             filled, pad 1 marked, the body dashed. A model drawn as one
             block has no terminals to read and is reported so.
 

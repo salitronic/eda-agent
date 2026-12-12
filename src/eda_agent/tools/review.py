@@ -195,14 +195,14 @@ REVIEW_DISCIPLINE: str = (
 )
 
 REVIEW_QUALITY_RULES: list[str] = [
-    "RUN ERC AND DRC, THEN TRIAGE -- never relay them, never drop "
-    "them. ERC and DRC must still be run: a genuine violation can be "
+    "Run ERC and DRC, then triage: neither relay them nor drop "
+    "them. Run them because a genuine violation can be "
     "one of the most important findings in the whole review, so a "
     "real one is never discarded. But the raw output is not the "
     "review, and much of it is false positives -- ERC routinely "
     "flags power and passive nets, unset pin electrical types, and "
     "intentional no-connects. After the datasheet-grounded part "
-    "review, investigate EACH ERC/DRC violation one by one: trace it "
+    "review, investigate each ERC/DRC violation one by one: trace it "
     "to the exact net and pins and use the datasheet understanding "
     "of the parts on that net to decide whether it is a real fault "
     "or a false positive. Surface every violation verified as real "
@@ -214,36 +214,36 @@ REVIEW_QUALITY_RULES: list[str] = [
     "triage exists to cut false-positive noise so the genuine ERC "
     "and DRC issues stand out, not to dismiss ERC/DRC.",
 
-    "NO HOMEWORK. Never emit 'verify X', 'confirm X' or 'check X "
-    "against the datasheet' as a finding -- that hands the analysis "
+    "No homework. 'Verify X', 'confirm X' or 'check X against the "
+    "datasheet' is not a finding: it hands the analysis "
     "back to the user, which is the opposite of a review. Fetch the "
     "datasheet, trace the net, and state the conclusion yourself. "
     "'Verify the decoupling' is not a finding; 'U3 pin 12 VDDA is on "
     "net +3V3 with no capacitor on that net' is.",
 
-    "SPECIFIC, EVIDENCED, ACTIONABLE. Every finding names the exact "
+    "Specific, evidenced, actionable. Every finding names the exact "
     "components, pins and nets involved; is backed by either a "
     "netlist fact (stated as a netlist fact) or a datasheet section "
     "or page citation; and states the concrete electrical "
     "consequence and the concrete fix. A finding with no named parts "
     "and no citation is not a finding.",
 
-    "TOPOLOGY vs FUNCTION. A netlist fact -- a single-pin net, a pin "
+    "Topology vs function. A netlist fact -- a single-pin net, a pin "
     "count, two pins shorted onto one net -- is directly observable "
     "and may be stated plainly. A device function -- what a pin "
     "does, a rating, a threshold, a default state -- is a datasheet "
-    "fact and may NEVER be inferred from a symbol pin name, the "
+    "fact and is not inferred from a symbol pin name, the "
     "Comment field, or the part number. A pin the symbol labels "
     "'OUT' is not known to be an output until the datasheet says so.",
 
-    "NOT EVERYTHING IS A FINDING. Normal, expected design practice "
+    "Not everything is a finding. Normal, expected design practice "
     "is noise: unused MCU GPIOs left unrouted, an unused logic "
     "output left open, declared no-connect pins. A review that is "
     "mostly noise is useless -- signal-to-noise is the metric. If "
     "you would not raise it with a senior engineer in a real design "
     "review, do not surface it.",
 
-    "CALIBRATE SEVERITY. 'critical' and 'warning' are for real, "
+    "Calibrate severity. 'critical' and 'warning' are for real, "
     "evidenced problems that can cause a malfunction or a respin. "
     "Something you could not confirm is not 'critical'. Verified-OK "
     "and positive observations are 'info'. Do not inflate counts.",
@@ -282,16 +282,17 @@ def register_review_tools(mcp):
         run_erc: bool = False,
         force_recompile: bool = False,
     ) -> dict[str, Any]:
-        """Fetch a whole design-review snapshot in ONE call: the compiled
-        netlist and part data that are the BASIS of a review. Judge
+        """Fetch a whole design-review snapshot in one call: the compiled
+        netlist and part data a review is based on. Judge
         connectivity, values and pin functions from this and the
         datasheets, never from a render (renders are geometry only).
 
-        CRITICAL: read the datasheet of every part in ``_unique_parts``
-        before concluding anything about its pins or ratings, and cite it.
-        Turn ERC/DRC output into traced findings, not relayed lists, and
-        never hand back "verify X". The full rules come in
-        ``_review_guidance`` and must be followed.
+        Read the datasheet of each part in ``_unique_parts`` before
+        concluding anything about its pins or ratings, and cite it: pin
+        names and library fields are often wrong. Turn ERC/DRC output into
+        traced findings rather than relayed lists, and give conclusions
+        rather than "verify X". The full rules come in
+        ``_review_guidance``.
 
         Args:
             sections: Sections to include. Default: project_info,

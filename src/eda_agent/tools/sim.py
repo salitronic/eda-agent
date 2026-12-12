@@ -262,7 +262,7 @@ def register_sim_tools(mcp):
         active part needing the vendor's .mdl/.ckt/.lib, for
         sim_attach_model).
 
-        VENDOR SPICE MODELS ONLY. Never build a model from a datasheet:
+        Vendor SPICE models only. Do not build a model from a datasheet:
         the parameters that set convergence and bias are not in it, and
         a plausible hand-made model gives confidently wrong results.
         ``_spice_guidance`` repeats this and gives per-part search

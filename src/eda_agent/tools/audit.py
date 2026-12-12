@@ -828,9 +828,9 @@ def register_audit_tools(mcp):
 
         Rules:
           - Ground symbols (``ePowerGndPower``, ``ePowerGndSignal``,
-            ``ePowerGndEarth``) MUST face down (Orientation = 270deg).
+            ``ePowerGndEarth``) face down (Orientation = 270deg).
           - Power bars (``ePowerBar``, used for VCC/VDD/V+ rails)
-            MUST face up (Orientation = 90deg).
+            face up (Orientation = 90deg).
 
         Stylistic but high signal: a flipped ground symbol or a sideways
         rail is invariably an editing accident, and one violation can hide
@@ -1148,7 +1148,7 @@ def register_audit_tools(mcp):
 
         Catches the two cases that matter most:
 
-          - **multi_output**: a net has MORE THAN ONE Output port. Two
+          - **multi_output**: a net has more than one Output port. Two
             drivers fighting for the same net: almost always a wiring
             error or copy-paste mistake.
           - **no_driver**: a net has Input ports but ZERO Output (or
