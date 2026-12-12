@@ -58,6 +58,30 @@ def _dblib_variation_params(
     return [f"{k}={v}" for k, v in pairs.items()]
 
 
+async def _dblib_full_path(bridge: Any, name: str,
+                           project_path: Optional[str]) -> str:
+    """The full path of a .DbLib named by its file name: a document of
+    the project first, then an available or installed library, the order
+    Proj_SetComponentVariation resolves it in. Empty when none is named
+    so."""
+    want = PureWindowsPath(name).name.lower()
+    params = {"project_path": project_path} if project_path else {}
+    docs = await bridge.send_command_async("project.get_documents", params)
+    if isinstance(docs, dict):
+        docs = docs.get("result", docs)
+    for doc in docs if isinstance(docs, list) else []:
+        path = str((doc or {}).get("file_path") or "")
+        if path and PureWindowsPath(path).name.lower() == want:
+            return path
+    libs = await bridge.send_command_async(
+        "library.get_installed_libraries", {"with_counts": "false"})
+    for lib in _rows(libs, "libraries"):
+        path = str((lib or {}).get("library_path") or "")
+        if path and PureWindowsPath(path).name.lower() == want:
+            return path
+    return ""
+
+
 def _rows(result: Any, key: str) -> list:
     if isinstance(result, dict):
         inner = result.get("result", result)
@@ -3473,9 +3497,10 @@ def register_project_tools(mcp):
                 from the base part's.
             alternate_db_table: For a ``.DbLib`` alternate: the database
                 table name (e.g. ``"Resistor$"``). Sets a DbLib link
-                (``library_identifier_kind = 3``); when ``alternate_library``
-                is a full ``.DbLib`` path, also verifies the row and populates
-                its DbLib parameters and footprint.
+                (``library_identifier_kind = 3``), checks the row is there
+                and fills in its parameters and footprint. A DbLib named
+                without its folder is looked up among the project's
+                documents, then the installed libraries.
 
         Save the project (proj_save) to keep the change.
 
@@ -3514,9 +3539,22 @@ def register_project_tools(mcp):
             return {"ok": False, "reason": (
                 "a .DbLib alternate requires alternate_db_table")}
         bridge = get_bridge()
-        if (kind == "alternate" and alt_table
-                and (PureWindowsPath(alt_lib).is_absolute()
-                     or alt_lib.startswith("/"))):
+        if kind == "alternate" and alt_table:
+            # The row fills the entry's parameters, so a DbLib named
+            # without its folder is found first, where Altium finds it:
+            # read without its row, the entry would keep the parameters
+            # of the alternate it had before.
+            if not (PureWindowsPath(alt_lib).is_absolute()
+                    or alt_lib.startswith("/")):
+                found_lib = await _dblib_full_path(bridge, alt_lib, project_path)
+                if not found_lib:
+                    return {"ok": False, "error": "DBLIB_NOT_FOUND",
+                            "reason": (f"{alt_lib} is not a document of the "
+                                       "project or an installed library; "
+                                       "give its full path. Nothing was "
+                                       "changed")}
+                alt_lib = found_lib
+                params["alternate_library"] = found_lib
             alt_key = params.get("alternate_lib_ref") or params["alternate_part"]
             row = await bridge.send_command_async(
                 "library.get_dblib_record",

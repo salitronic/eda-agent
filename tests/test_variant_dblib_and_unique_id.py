@@ -74,24 +74,70 @@ def test_dblib_alternate_requires_table_and_library(monkeypatch):
     assert res["ok"] is False and bridge.sent == []
 
 
-def test_dblib_bare_filename_passes_table_directly(monkeypatch):
-    fn, bridge = _setup(monkeypatch)
+_ROW = {"found": True, "match_count": 1, "scan_capped": False,
+        "footprints": [{"ref": "R0805"}],
+        "fields": {"Value": "100R", "Footprint Ref": "R0805"}}
+
+
+def test_dblib_named_without_folder_is_found_in_the_project(monkeypatch):
+    # Without its row the entry kept the parameters of the alternate it
+    # had before: the new Comment beside the old Value.
+    lib_path = r"C:\Lib\Parts.DbLib"
+    fn, bridge = _setup(monkeypatch, replies={
+        "project.get_documents": [
+            {"file_name": "Main.SchDoc", "file_path": r"C:\P\Main.SchDoc"},
+            {"file_name": "Parts.DbLib", "file_path": lib_path}],
+        "library.get_dblib_record": _ROW,
+    })
+    asyncio.run(fn(
+        variant="Lite", designator="R12", kind="alternate",
+        alternate_part="RC0805FR-07100RL", project_path=r"C:\P\P.PrjPcb",
+        alternate_library="parts.dblib", alternate_db_table="Resistor$",
+    ))
+    assert bridge.sent[0] == ("project.get_documents",
+                              {"project_path": r"C:\P\P.PrjPcb"})
+    assert bridge.sent[1] == ("library.get_dblib_record", {
+        "library_path": lib_path, "table": "Resistor$",
+        "key": "RC0805FR-07100RL"})
+    cmd, sent = bridge.sent[2]
+    assert cmd == "project.set_component_variation"
+    assert sent["alternate_library"] == lib_path
+    pairs = dict(i.split("=", 1) for i in sent["set_parameters"].split("~~"))
+    assert pairs["Value"] == "100R"
+
+
+def test_dblib_named_without_folder_is_found_among_installed(monkeypatch):
+    lib_path = r"C:\Lib\Parts.DbLib"
+    fn, bridge = _setup(monkeypatch, replies={
+        "project.get_documents": [],
+        "library.get_installed_libraries": {"libraries": [
+            {"library_path": r"C:\Lib\Other.IntLib"},
+            {"library_path": lib_path}]},
+        "library.get_dblib_record": _ROW,
+    })
     asyncio.run(fn(
         variant="Lite", designator="R12", kind="alternate",
         alternate_part="RC0805FR-07100RL",
-        alternate_library="Parts.DbLib",
-        alternate_db_table="Resistor$",
-        alternate_footprint="R0805",
+        alternate_library="Parts.DbLib", alternate_db_table="Resistor$",
     ))
-    assert bridge.sent == [("project.set_component_variation", {
-        "variant": "Lite",
-        "designator": "R12",
-        "kind": "alternate",
-        "alternate_part": "RC0805FR-07100RL",
-        "alternate_library": "Parts.DbLib",
-        "alternate_db_table": "Resistor$",
-        "alternate_footprint": "R0805",
-    })]
+    assert [c for c, _ in bridge.sent] == [
+        "project.get_documents", "library.get_installed_libraries",
+        "library.get_dblib_record", "project.set_component_variation"]
+    assert bridge.sent[3][1]["alternate_library"] == lib_path
+
+
+def test_dblib_named_without_folder_and_found_nowhere_is_refused(monkeypatch):
+    fn, bridge = _setup(monkeypatch, replies={
+        "project.get_documents": [],
+        "library.get_installed_libraries": {"libraries": []},
+    })
+    res = asyncio.run(fn(
+        variant="Lite", designator="R12", kind="alternate",
+        alternate_part="RC0805FR-07100RL",
+        alternate_library="Parts.DbLib", alternate_db_table="Resistor$",
+    ))
+    assert res["ok"] is False and res["error"] == "DBLIB_NOT_FOUND"
+    assert "project.set_component_variation" not in [c for c, _ in bridge.sent]
 
 
 def test_dblib_full_path_verifies_row_and_populates_parameters(monkeypatch):
