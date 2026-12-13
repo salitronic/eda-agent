@@ -13708,46 +13708,56 @@ End;
 { PCB_GetUnroutedNets - Get nets with unrouted connections (ratsnest lines)  }
 {..............................................................................}
 
-{ Have Altium re-derive the ratsnest of every net that has a connection   }
-{ line, as it does after an edit. Boards whose nets were all joined were  }
-{ reported with open connections, a routed public board with 25 on GND:   }
-{ the stored lines had not been brought up to date. Kept apart and run    }
-{ only when asked: AnalyzeNet had not been called                         }
-{ from a script here, and a build without it fails this call alone.        }
-Procedure ReanalyzeConnectedNets(Board : IPCB_Board);
+{ Enumerate the board's nets even when no connection lines are stored. }
+{ Check visibility before rebuilding to avoid returning a misleading zero. }
+Function ReanalyzeConnectedNets(Board : IPCB_Board) : Boolean;
 Var
     Iter : IPCB_BoardIterator;
-    Conn : IPCB_Connection;
     Net : IPCB_Net;
     Names : TStringList;
     I : Integer;
 Begin
+    Result := False;
     Names := TStringList.Create;
-    Iter := Board.BoardIterator_Create;
     Try
-        Iter.AddFilter_ObjectSet(MkSet(eConnectionObject));
-        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
-        Iter.AddFilter_Method(eProcessAll);
-        Conn := Iter.FirstPCBObject;
-        While Conn <> Nil Do
-        Begin
-            Try
-                If Conn.Net <> Nil Then
-                Begin
-                    If Names.IndexOf(Conn.Net.Name) < 0 Then Names.Add(Conn.Net.Name);
-                End;
-            Except End;
-            Conn := Iter.NextPCBObject;
+        Iter := Board.BoardIterator_Create;
+        If Iter = Nil Then Exit;
+        Try
+            Iter.AddFilter_ObjectSet(MkSet(eNetObject));
+            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+            Iter.AddFilter_Method(eProcessAll);
+            Net := Iter.FirstPCBObject;
+            While Net <> Nil Do
+            Begin
+                If Names.IndexOf(Net.Name) < 0 Then Names.Add(Net.Name);
+                Net := Iter.NextPCBObject;
+            End;
+        Finally
+            Board.BoardIterator_Destroy(Iter);
         End;
+        For I := 0 To Names.Count - 1 Do
+        Begin
+            Net := FindNetByName(Board, Names[I]);
+            If Net = Nil Then Exit;
+            If Not Net.ConnectsVisible Then Exit;
+        End;
+        PcbBeginEdit(0);
+        Try
+            For I := 0 To Names.Count - 1 Do
+            Begin
+                Net := FindNetByName(Board, Names[I]);
+                If Net = Nil Then Exit;
+                If Not Net.ConnectsVisible Then Exit;
+                Net.ConnectivelyInValidate;
+                Net.Rebuild;
+            End;
+        Finally
+            PcbEndEdit(0);
+        End;
+        Result := True;
     Finally
-        Board.BoardIterator_Destroy(Iter);
+        Names.Free;
     End;
-    For I := 0 To Names.Count - 1 Do
-    Begin
-        Net := FindNetByName(Board, Names[I]);
-        If Net <> Nil Then Board.AnalyzeNet(Net);
-    End;
-    Names.Free;
 End;
 
 Function PCB_GetUnroutedNets(Params : String; RequestId : String) : String;
@@ -13774,7 +13784,15 @@ Begin
         Exit;
     End;
     Reanalyze := LowerCase(ExtractJsonValue(Params, 'reanalyze')) = 'true';
-    If Reanalyze Then ReanalyzeConnectedNets(Board);
+    If Reanalyze Then
+    Begin
+        If Not ReanalyzeConnectedNets(Board) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'CONNECTIVITY_REBUILD_INCOMPLETE',
+                'Cannot rebuild connectivity. A net is missing or hidden, or the iterator is unavailable.');
+            Exit;
+        End;
+    End;
 
     NetNames := TStringList.Create;
     NetCounts := TStringList.Create;

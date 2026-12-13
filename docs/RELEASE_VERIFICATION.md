@@ -1528,12 +1528,20 @@ Taking the routing up first, on a saved copy of a public example board:
 * `obj_query object_type=eConnectionObject properties=Net,X1,Y1,X2,Y2,Layer1,Layer2`
   lists one row per ratsnest line, as many as `pcb_get_unrouted_nets`
   counts, each with both ends and their layers filled in.
-* On a board whose nets are all joined (Altium's own DRC reports no
-  un-routed net), `pcb_get_unrouted_nets` may still list stored lines.
-  Read them with `properties=Net,IsRedundant,Mode` and note both values
-  per line; then `pcb_get_unrouted_nets reanalyze=true` and note whether
-  the count drops to 0. Both calls must answer: a halted polling loop here
-  means the script engine does not know IsRedundant, Mode or AnalyzeNet.
+* On a fully routed copy with no unrouted nets in Altium's DRC, use
+  `pcb_get_unrouted_nets reanalyze=false` to read the stored lines.
+  If any remain, query their `Net,IsRedundant,Mode` values. Run with
+  `reanalyze=true` and check that the count drops to zero.
+* On a disposable copy with one visible two-pad net and no route,
+  run `pcb_get_unrouted_nets` four times without editing the board.
+  Set `reanalyze` to `false`, `true`, `true` and `false` in turn.
+  Expect one connection on the same net each time. Join the pads
+  with two tracks and a through via and repeat for four zeroes.
+  Remove one track and check that all four calls report one again.
+* Hide the net's connections. With `reanalyze=true`, expect
+  `CONNECTIVITY_REBUILD_INCOMPLETE`. Restore visibility and repeat
+  the open-net check. If the script stops, check support for
+  `ConnectsVisible`, `ConnectivelyInValidate` and `Rebuild`.
 
 Placement next, on the same copy:
 

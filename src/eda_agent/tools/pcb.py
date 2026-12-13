@@ -10036,9 +10036,10 @@ def register_pcb_tools(mcp):
         each line with its ends.
 
         Args:
-            reanalyze: re-derive the ratsnest before counting (default
-                True). False reads the stored lines as they are, faster
-                on a large board.
+            reanalyze: rebuild every net before counting (default True).
+                Hidden connections prevent a complete rebuild and return
+                CONNECTIVITY_REBUILD_INCOMPLETE. False reads stored lines
+                directly, which is faster but can give stale counts.
 
         Returns:
             Dictionary with "unrouted_nets" array (each with net name and
