@@ -9,9 +9,11 @@ side picture; other views need the tracer and say so.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
@@ -282,10 +284,44 @@ def background_settings(background: str, backdrop_width_mm: float = 300.0
                      "#202428, or the path of a photo of a surface")
 
 
+def _save_scene(path, scene, arrays, materials, textures):
+    """Write numeric arrays and JSON only. See docs/render-scene.md."""
+    from tempfile import NamedTemporaryFile
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    data = dict(arrays)
+    descriptions = []
+    for i, tex in enumerate(textures):
+        width, height, rgba, params, *extra = tex
+        descriptions.append({"width": width, "height": height,
+                             "wrap_u": bool(extra and extra[0])})
+        prefix = f"texture_{i}_"
+        data[prefix + "rgba"] = np.frombuffer(rgba, dtype=np.uint8)
+        data[prefix + "params"] = np.frombuffer(params, dtype=np.uint8)
+        if len(extra) > 1:
+            data[prefix + "fine"] = np.frombuffer(extra[1], dtype=np.uint8)
+    data["metadata"] = json.dumps({
+        "version": 1, "size_mm": scene.size_mm, "thickness_mm": scene.thickness_mm,
+        "materials": materials, "textures": descriptions,
+    }, allow_nan=False, default=lambda value: value.tolist())
+    # Replace the destination only once compression and close succeed.
+    tmp = NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with tmp:
+            np.savez_compressed(tmp, **data)
+        os.replace(tmp.name, target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
            background: str, seed: int = 1, denoise: bool = True,
-           backdrop_width_mm: float = 300.0) -> tuple[Image.Image, dict[str, Any]]:
+           backdrop_width_mm: float = 300.0,
+           scene_out: str = "") -> tuple[Image.Image, dict[str, Any]]:
     """The picture, and how it was made."""
+    if scene_out and Path(scene_out).suffix.lower() != ".npz":
+        raise ValueError("scene_out must end in .npz")
     if quality not in QUALITY:
         raise ValueError(f"quality is one of {', '.join(QUALITY)}")
     bg, floor = background_settings(background, backdrop_width_mm)
@@ -298,8 +334,10 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
             raise RuntimeError(
                 f"an angled view needs the path tracer: {TRACER_HINT}. "
                 "Top and bottom views work without it.")
-        return _flat(scene, view, width, height, background), {
+        flat = _flat(scene, view, width, height, background), {
             "renderer": "flat", "note": f"flat shading; {TRACER_HINT} for a raytraced picture"}
+        if not scene_out:
+            return flat
     spp, bounces = QUALITY[quality]
     arrays = scene.mesh.arrays()
     materials = [dict(m) for m in scene.materials]
@@ -315,6 +353,10 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
         # over (half a turn about x, not a mirror) and laid on the surface.
         arrays, view = _turned_over(arrays, scene.thickness_mm), View(
             180.0 - view.azimuth, -view.elevation, view.zoom, view.ortho, view.depth_of_field)
+    if scene_out:
+        _save_scene(scene_out, scene, arrays, materials, textures)
+    if core is None:
+        return flat
     # The board and its parts are framed, not the surface they lie on.
     framed = arrays["positions"]
     if floor is not None and view.elevation > 0 and not (view.ortho and floor.name == "studio"):

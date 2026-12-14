@@ -257,6 +257,8 @@ def register_render_tools(mcp):
         backdrop_width_mm: float = 300.0,
         show_components: bool = True,
         depth_of_field: float = 0.15,
+        silk_text: bool = True,
+        scene_out: str = "",
     ) -> dict[str, Any]:
         """A photographic picture of the active board, raytraced: solder
         mask over raised copper, finish, silkscreen, drills, edges, the
@@ -295,6 +297,10 @@ def register_render_tools(mcp):
                 surface, seen from above.
             backdrop_width_mm: How wide the area in that photo is, so it
                 is laid at its real size.
+            silk_text: Set False to hide overlay lettering on both faces
+                while keeping silkscreen lines, arcs and outlines.
+            scene_out: Optional .npz file for the board and fitted parts,
+                without the backdrop. See docs/render-scene.md.
             show_components: Draw the fitted parts and their solder.
             depth_of_field: 0 all sharp; 0.15 (default) as a phone
                 camera sees a board, and up to 2 blur what
@@ -335,11 +341,21 @@ def register_render_tools(mcp):
             render3d.engine.background_settings(background, backdrop_width_mm)
         except ValueError as e:
             return {"ok": False, "reason": str(e)}
+        target = Path(output_path) if output_path else _renders_dir() / f"board_{view}.png"
+        if scene_out:
+            archive = Path(scene_out)
+            if archive.suffix.lower() != ".npz":
+                return {"ok": False, "reason": "scene_out must end in .npz"}
+            if archive.resolve() == target.resolve():
+                return {"ok": False, "reason": "scene_out and output_path must differ"}
         started = time.monotonic()
         bridge = get_bridge()
         geometry = await bridge.send_command_async("generic.get_pcb_geometry", {}, timeout=180.0)
         if not isinstance(geometry, dict) or not geometry.get("outline"):
             return {"ok": False, "reason": "the active board gave no outline"}
+        if not silk_text:
+            # Only overlay text is consumed by the 3D texture builder.
+            geometry = {**geometry, "texts": []}
         from ..bridge.stackup import layer_stackup
         stackup = await layer_stackup(bridge, timeout=60.0)
         polygons = await bridge.send_command_async("pcb.get_polygons", {}, timeout=60.0)
@@ -380,18 +396,19 @@ def register_render_tools(mcp):
             scene.parts = parts
             img, info = render3d.render(
                 scene, render3d.view_for(view, azimuth, elevation, zoom, depth_of_field),
-                width, height, quality, background, backdrop_width_mm=backdrop_width_mm)
+                width, height, quality, background, backdrop_width_mm=backdrop_width_mm,
+                scene_out=scene_out)
             return scene, img, info
 
         try:
             scene, img, info = await asyncio.to_thread(work)
-        except (RuntimeError, ValueError) as e:
+        except (RuntimeError, ValueError, OSError) as e:
             return {"ok": False, "reason": str(e)}
-        target = Path(output_path) if output_path else _renders_dir() / f"board_{view}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
         img.save(target)
         return {
             "ok": True, "path": str(target), **info,
+            **({"scene_out": scene_out} if scene_out else {}),
             "seconds": round(time.monotonic() - started, 1),
             "board_mm": [round(v, 2) for v in scene.size_mm],
             "thickness_mm": round(scene.thickness_mm, 3),

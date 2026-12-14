@@ -173,6 +173,93 @@ def _scene():
                    {}, [], B.Look(), px_per_mm=8, supersample=1)
 
 
+def test_scene_archive_round_trip_without_tracer(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setattr(E, "tracer", lambda: None)
+    scene = _scene()
+    path = tmp_path / "nested" / "board.npz"
+    view = E.view_for("top", None, None, 1)
+    args = (scene, view, 160, 120, "draft", "studio")
+    original, _ = E.render(*args)
+    picture, _ = E.render(*args, scene_out=str(path))
+    assert picture.tobytes() == original.tobytes()
+    with np.load(path, allow_pickle=False) as saved:
+        for key, expected in scene.mesh.arrays().items():
+            np.testing.assert_array_equal(saved[key], expected)
+        meta = json.loads(saved["metadata"].item())
+        assert meta["version"] == 1
+        assert meta["size_mm"] == list(scene.size_mm)
+        assert meta["thickness_mm"] == scene.thickness_mm
+        assert meta["materials"] == json.loads(json.dumps(scene.materials))
+        for i, tex in enumerate(scene.textures):
+            assert meta["textures"][i]["width"] == tex[0]
+            for channel, index in (("rgba", 2), ("params", 3), ("fine", 5)):
+                if len(tex) > index:
+                    assert saved[f"texture_{i}_{channel}"].tobytes() == tex[index]
+    with pytest.raises(ValueError, match="npz"):
+        E.render(*args, scene_out=str(tmp_path / "wrong.png"))
+
+
+def test_render_tool_silk_text_is_optional(monkeypatch, tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    from eda_agent.tools import render as tools
+    from eda_agent.bridge import stackup
+
+    functions = {}
+    mcp = Mock()
+    mcp.tool.return_value = lambda fn: functions.setdefault(fn.__name__, fn)
+    tools.register_render_tools(mcp)
+    render = functions["pcb_render_3d"]
+    geom = _geom(texts=[{"layer": "TopOverlay"}, {"layer": "BottomOverlay"}],
+                 tracks=[{"layer": "TopOverlay"}], arcs=[{"layer": "BottomOverlay"}])
+    bridge = Mock()
+    bridge.send_command_async = AsyncMock(side_effect=[geom, {}, geom, {}])
+    monkeypatch.setattr(tools, "get_bridge", lambda: bridge)
+    monkeypatch.setattr(stackup, "layer_stackup", AsyncMock(return_value={}))
+    monkeypatch.setattr(E, "tracer", lambda: None)
+    build = Mock(return_value=_scene())
+    monkeypatch.setattr(render3d, "build", build)
+    args = dict(view="top", background="studio", width=160, height=120,
+                output_path=str(tmp_path / "board.png"), show_components=False)
+    path = str(tmp_path / "board.npz")
+    invalid = asyncio.run(render(**args, scene_out=args["output_path"]))
+    assert not invalid["ok"]
+    bridge.send_command_async.assert_not_called()
+    first = asyncio.run(render(**args))
+    assert first["ok"] and "scene_out" not in first
+    assert len(build.call_args.args[0]["texts"]) == 2
+    second = asyncio.run(render(**args, silk_text=False, scene_out=path))
+    assert second["ok"] and second["scene_out"] == path
+    assert (tmp_path / "board.npz").is_file()
+    assert build.call_args.args[0] == {**geom, "texts": []}
+    assert len(geom["texts"]) == 2
+
+
+def test_scene_includes_fitted_part_after_turnover_but_no_floor(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    scene = _scene()
+    mesh = scene.mesh.arrays()
+    scene.parts = render3d.parts.PartsMesh(
+        positions=np.array([[1, 2, 1], [2, 2, 1], [1, 3, 1]], dtype=float),
+        normals=np.tile([0., 0., 1.], (3, 1)), indices=np.array([[0, 1, 2]]),
+        material_keys=["part"], groups=np.array([0]),
+        materials={"part": {"base": (1., 0., 0.), "roughness": 0.5}})
+    # A stub consumes the finished scene without requiring the native tracer.
+    core = SimpleNamespace(render=lambda *a, **kw: (bytes(64 * 64 * 4), 64, 64))
+    monkeypatch.setattr(E, "tracer", lambda: core)
+    path = tmp_path / "bottom.npz"
+    E.render(scene, E.view_for("iso_bottom", None, None, 1), 64, 64,
+             "draft", "studio", scene_out=str(path))
+    with np.load(path, allow_pickle=False) as archive:
+        assert len(archive["indices"]) == len(mesh["indices"]) + 1
+        assert archive["material_ids"][-1] == len(scene.materials)
+        np.testing.assert_allclose(archive["positions"][-3:, 2], -1, atol=1e-6)
+        np.testing.assert_allclose(archive["normals"][-1], [0, 0, -1])
+
+
 def test_the_scene_has_two_faces_an_edge_and_a_barrel():
     scene = _scene()
     arrays = scene.mesh.arrays()
