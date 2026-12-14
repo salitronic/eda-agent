@@ -464,3 +464,29 @@ def test_step_optical_materials_and_missing_colours_keep_defaults():
     assert material_for("body", None) == MATERIALS["body"]
     assert material_for("body", (1, 0, 0, 0.5)) == MATERIALS["body"]
     assert material_for("", (1, 0, 0, 0.5))["transmission"] == 0.5
+
+
+def test_step_origin_translates_xy_once_without_changing_z_or_source():
+    from eda_agent.tools.render import _absolute_step_positions
+
+    vertices = np.array([[0, 0, 1.2], [2, -1, -0.3]], dtype=np.float32)
+    source = vertices.copy()
+    info = {"origin_x": "1000", "origin_y": -500}
+    for _ in range(2):
+        result = _absolute_step_positions(vertices, info)
+        assert result.dtype == vertices.dtype
+        np.testing.assert_allclose(result[:, :2], [[25.4, -12.7], [27.4, -13.7]])
+        np.testing.assert_array_equal(result[:, 2], source[:, 2])
+        np.testing.assert_array_equal(vertices, source)
+
+
+def test_step_origin_defaults_and_invalid_coordinates():
+    from eda_agent.tools.render import _absolute_step_positions
+
+    vertices = np.zeros((1, 3))
+    assert _absolute_step_positions(vertices, {}) is vertices
+    assert _absolute_step_positions(vertices, {"origin_x": 0, "origin_y": 0}) is vertices
+    np.testing.assert_allclose(
+        _absolute_step_positions(vertices, {"origin_y": 100}), [[0, 2.54, 0]])
+    with pytest.raises(ValueError):
+        _absolute_step_positions(vertices, {"origin_x": "nan"})
