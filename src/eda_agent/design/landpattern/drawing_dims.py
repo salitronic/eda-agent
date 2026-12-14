@@ -129,6 +129,12 @@ class DrawingDim:
         if start is None or end is None:
             raise SpecError("a drawing dimension needs from and to (pad "
                             f"numbers or ORIGIN); got {sorted(d)}")
+        for name, end_ in (("from", start), ("to", end)):
+            if isinstance(end_, (Mapping, list, tuple)):
+                raise SpecError(
+                    f"{name} is a pad number or ORIGIN, not {end_!r}: an end at a "
+                    f"land's edge is said beside it, {name}_edge: centre, near or "
+                    "far (near is the edge facing the other end)")
         kind = str(d.get("between") or d.get("kind") or "").strip().lower()
         kind = _ALIASES.get(kind, kind)
         if kind not in _BETWEEN:
