@@ -9371,6 +9371,7 @@ Begin
             Exit;
         End;
         SchBeginEdit(DestLib, '');
+        ForgetLibComponent(DestLib, Existing);
         DestLib.RemoveSchComponent(Existing);
         SchEndEdit(DestLib, 'Edit');
         Overwrote := True;
@@ -12244,6 +12245,7 @@ Begin
     End;
 
     SchBeginEdit(SchLib, '');
+    ForgetLibComponent(SchLib, Component);
     SchLib.RemoveSchComponent(Component);
     SchEndEdit(SchLib, 'Delete component');
     MarkLibDirty(SchLib);
@@ -13445,7 +13447,11 @@ Begin
         NewComp.LibReference := Name;
 
         SchBeginEdit(DestLib, '');
-        If Existing <> Nil Then Try DestLib.RemoveSchComponent(Existing); Except End;
+        If Existing <> Nil Then
+        Begin
+            ForgetLibComponent(DestLib, Existing);
+            Try DestLib.RemoveSchComponent(Existing); Except End;
+        End;
         DestLib.AddSchComponent(NewComp);
         { REGISTER IT IN THE DESTINATION, or the move does not reach disk.
           Same defect as the copy path: the component is added to a library
@@ -13462,6 +13468,7 @@ Begin
         If DeleteFromSource Then
         Begin
             SchBeginEdit(SourceLib, '');
+            ForgetLibComponent(SourceLib, SourceComp);
             Try SourceLib.RemoveSchComponent(SourceComp); Except End;
             SchEndEdit(SourceLib, 'Move component');
         End;
