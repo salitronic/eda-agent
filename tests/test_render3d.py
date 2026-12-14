@@ -439,3 +439,29 @@ def test_mask_over_a_track_rises_in_a_soft_shoulder_not_a_cliff(px_per_mm):
     slope = np.abs(np.diff(col)).max() * px_per_mm
     assert col.max() - col.min() > 0.005                 # the track still shows
     assert math.degrees(math.atan(slope)) < 15
+
+
+def test_step_origin_translates_xy_once_without_changing_z_or_source():
+    from eda_agent.tools.render import _absolute_step_positions
+
+    vertices = np.array([[0, 0, 1.2], [2, -1, -0.3]], dtype=np.float32)
+    source = vertices.copy()
+    info = {"origin_x": "1000", "origin_y": -500}
+    for _ in range(2):
+        result = _absolute_step_positions(vertices, info)
+        assert result.dtype == vertices.dtype
+        np.testing.assert_allclose(result[:, :2], [[25.4, -12.7], [27.4, -13.7]])
+        np.testing.assert_array_equal(result[:, 2], source[:, 2])
+        np.testing.assert_array_equal(vertices, source)
+
+
+def test_step_origin_defaults_and_invalid_coordinates():
+    from eda_agent.tools.render import _absolute_step_positions
+
+    vertices = np.zeros((1, 3))
+    assert _absolute_step_positions(vertices, {}) is vertices
+    assert _absolute_step_positions(vertices, {"origin_x": 0, "origin_y": 0}) is vertices
+    np.testing.assert_allclose(
+        _absolute_step_positions(vertices, {"origin_y": 100}), [[0, 2.54, 0]])
+    with pytest.raises(ValueError):
+        _absolute_step_positions(vertices, {"origin_x": "nan"})

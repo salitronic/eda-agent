@@ -38,6 +38,26 @@ from ..render import (
 from ..render.bom_html import render_bom_html
 
 
+def _absolute_step_positions(positions, info):
+    """Translate STEP XY from the user's origin into board coordinates.
+
+    Board origins are in mils, while STEP vertices are in millimetres.
+    Leave the source mesh in its export frame for subsequent renders.
+    """
+    import math
+
+    x = float(info.get("origin_x") or 0)
+    y = float(info.get("origin_y") or 0)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError("non-finite PCB origin")
+    if not (x or y):
+        return positions
+    translated = positions.copy()
+    translated[:, 0] += x * 0.0254
+    translated[:, 1] += y * 0.0254
+    return translated
+
+
 def _renders_dir() -> Path:
     """Transient render-output directory, kept OUT of the workspace root so
     renders don't pile up in (any) user's folder. Created on demand."""
@@ -330,15 +350,30 @@ def register_render_tools(mcp):
                     "pcb.pour_copper", {"index": str(p["index"])}, timeout=120.0))
         notes: list[str] = []
         step_path: Optional[Path] = None
+        origin_info = {}
         if show_components:
             step_path, why = await _export_parts(bridge)
             if why:
                 notes.append(why)
+            if step_path is not None:
+                from ..bridge.exceptions import AltiumError
+
+                try:
+                    origin_info = await bridge.send_command_async(
+                        "generic.get_document_info", {}, timeout=60.0) or {}
+                except AltiumError:
+                    origin_info = {}
+                if not {"origin_x", "origin_y"}.issubset(origin_info):
+                    notes.append("Incomplete board origin: missing offsets default to zero.")
 
         def work():
             parts = None
             if step_path is not None:
                 parts = render3d.parts.load(str(step_path))
+                try:
+                    parts.positions = _absolute_step_positions(parts.positions, origin_info)
+                except (TypeError, ValueError, OverflowError):
+                    notes.append("Invalid board origin: showing STEP positions without offsets.")
                 _prune_part_caches(step_path)
             scene = render3d.build(geometry, stackup, pours, look,
                                    soldered=parts.designators if parts else (), parts=parts)
