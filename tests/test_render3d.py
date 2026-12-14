@@ -439,3 +439,28 @@ def test_mask_over_a_track_rises_in_a_soft_shoulder_not_a_cliff(px_per_mm):
     slope = np.abs(np.diff(col)).max() * px_per_mm
     assert col.max() - col.min() > 0.005                 # the track still shows
     assert math.degrees(math.atan(slope)) < 15
+
+
+@pytest.mark.parametrize("role, rgb, finish", [
+    ("Body", (0.0, 0.2, 1.0), "body"),
+    ("metal", (0.8, 0.4, 0.2), "metal"),
+    ("", (0.6, 0.6, 0.6), "metal"),
+    ("", (0.8, 0.6, 0.1), "gold"),
+    ("", (0.04, 0.03, 0.02), "body"),
+])
+def test_step_colour_and_finish_are_independent(role, rgb, finish):
+    from eda_agent.render3d.parts import MATERIALS, material_for, _srgb_to_linear
+
+    original = MATERIALS[finish].copy()
+    actual = material_for(role, rgb)
+    assert actual == {**original, "base": tuple(map(_srgb_to_linear, rgb))}
+    assert MATERIALS[finish] == original
+
+
+def test_step_optical_materials_and_missing_colours_keep_defaults():
+    from eda_agent.render3d.parts import MATERIALS, material_for
+
+    assert material_for("lens", (1, 0, 0)) == MATERIALS["lens"]
+    assert material_for("body", None) == MATERIALS["body"]
+    assert material_for("body", (1, 0, 0, 0.5)) == MATERIALS["body"]
+    assert material_for("", (1, 0, 0, 0.5))["transmission"] == 0.5
