@@ -488,6 +488,11 @@ def register_sch_template_tools(mcp):
 
         after = await _send(bridge, "generic.get_sch_doc_pins", {"sheet_path": document_path})
         real = st.pins_from_sheet((after or {}).get("pins", []))
+        # A symbol without pins shows none on the sheet either; it was
+        # placed above, and stays known as a part with nothing to wire.
+        for ref, plist in predicted.items():
+            if not plist:
+                real.setdefault(ref, [])
         moved = []
         for ref, plist in predicted.items():
             got = {(q.number, q.x, q.y) for q in real.get(ref, [])}
