@@ -162,8 +162,6 @@ async def _missing_footprints(bridge, lib: str, parts: list[dict]) -> list[str]:
     template of 72 parts was placed whole and then refused for two of
     them. Read here, the template fails before anything is placed. A
     symbol whose models cannot be read is left to the placement's check."""
-    from ..bridge.exceptions import AltiumError
-
     asked: dict[str, dict[str, list[str]]] = {}
     for p in parts:
         want = str(p.get("footprint", "") or "").strip()
@@ -172,12 +170,9 @@ async def _missing_footprints(bridge, lib: str, parts: list[dict]) -> list[str]:
                 want, []).append(str(p.get("designator", "")))
     out = []
     for ref, wanted in asked.items():
-        try:
-            details = await bridge.send_command_async(
-                "library.get_component_details", {"component_name": ref})
-        except AltiumError:
-            continue
-        models = details.get("models") if isinstance(details, dict) else None
+        details = await _send(bridge, "library.get_component_details",
+                              {"component_name": ref})
+        models = details.get("models")
         if not isinstance(models, list):
             continue
         has = [str(m.get("model_name", "")).strip() for m in models
