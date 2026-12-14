@@ -288,6 +288,8 @@ def _save_scene(path, scene, arrays, materials, textures):
     """Write numeric arrays and JSON only. See docs/render-scene.md."""
     from tempfile import NamedTemporaryFile
 
+    from ..atomicfile import replace_with_retry
+
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     data = dict(arrays)
@@ -310,7 +312,7 @@ def _save_scene(path, scene, arrays, materials, textures):
     try:
         with tmp:
             np.savez_compressed(tmp, **data)
-        os.replace(tmp.name, target)
+        replace_with_retry(tmp.name, target)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
 

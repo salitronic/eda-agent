@@ -143,7 +143,8 @@ _SIMULATOR_TOOLS = frozenset({
     "proj_import_from_kicad", "proj_list_documents", "proj_list_open", "proj_list_variants", "proj_open",
     "proj_remove_document", "proj_run_output", "proj_save",
     "proj_set_parameter", "proj_update_from_libraries",
-    "sch_place_comment", "sch_tidy_port_references",
+    "sch_place_comment", "sch_place_group_box",
+    "sch_tidy_port_references",
 })
 # "parts" queries part providers (registries, local KiCad libraries)
 # and never touches the Altium bridge, so it works with no Altium
