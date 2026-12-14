@@ -172,14 +172,14 @@ select **StartMCPServer** and click **Run**.
 
 **Optional Global Projects shortcut.** To keep the script in the Run Script
 menu, go to **Preferences → Scripting System → Global Projects → Install from
-file** and select the installed project. [Issue #557](https://github.com/salitronic/eda-agent/issues/557)
-reports about 11 seconds of extra delay on one system for every command-line
-script, including unrelated scripts, when the full project was registered.
+file** and select the installed project. Altium then compiles the whole
+project before every script started from the command line, unrelated ones
+included, which can add around 11 seconds to each.
 
-If you see that delay, note the installed path and remove only the
-`Altium_API.PrjScr` entry from Global Projects. Keep the files on disk.
-Use the manual steps or pass that path to `--prjscr`. Without a registration,
-future installs use the fallback directory unless you supply `--dest`.
+To undo it, remove only the `Altium_API.PrjScr` entry from Global Projects
+and keep the files on disk. Without a registration, later installs go to
+`%USERPROFILE%\EDA Agent\scripts\` unless you pass `--dest`; start the
+bridge with `eda-agent relaunch`, or `--prjscr` for another folder.
 
 ### Updating
 
