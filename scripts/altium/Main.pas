@@ -667,6 +667,36 @@ Begin
     Result := LastCreatedLibComponent;
 End;
 
+{ FORGET A SYMBOL THAT IS ABOUT TO LEAVE ITS LIBRARY. Call it BEFORE the     }
+{ RemoveSchComponent, while Comp is still a component of Doc. The symbol    }
+{ made last is found by name through the remembered reference, which the   }
+{ library's own index and walk do not need, so it outlived a delete.       }
+{ MEASURED on AD 23.3.1, script 2026.12.09.2: lib_create_symbol GONE_B,    }
+{ lib_delete_component GONE_B, then lib_get_component_details GONE_B        }
+{ answered the whole symbol while lib_get_components no longer listed it;  }
+{ a symbol deleted that was NOT the last one made answered                  }
+{ COMPONENT_NOT_FOUND. GetTargetLibComponent hands the same reference to   }
+{ the drawing commands, so they drew into the removed symbol too.          }
+{ The addresses are compared only when Doc is the library the remembered   }
+{ symbol came from, so a reference into a closed library is never read.    }
+Procedure ForgetLibComponent(Doc : ISch_Document; Comp : ISch_Component);
+Var
+    Same : Boolean;
+Begin
+    If Comp = Nil Then Exit;
+    If RememberedLibComponent(Doc) = Nil Then Exit;
+    Same := False;
+    Try
+        Same := Comp.I_ObjectAddress = LastCreatedLibComponent.I_ObjectAddress;
+    Except
+        Same := False;
+    End;
+    If Not Same Then Exit;
+    LastCreatedLibComponent := Nil;
+    LastCreatedLibComponentName := '';
+    LastCreatedLibDocAddr := 0;
+End;
+
 Procedure SchRegisterObject(Container, Obj : ISch_BasicContainer);
 Begin
     If (Container <> Nil) And (Obj <> Nil) And (SchServer <> Nil) Then
