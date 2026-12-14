@@ -743,15 +743,16 @@ def _install_scripts_into(dst: Path, force: bool) -> int:
     if os.path.normcase(str(dst)) in registered:
         print("Altium already loads the script project from this folder.")
     else:
-        print("One-time setup in Altium Designer:")
-        print("  DXP -> Preferences -> Scripting System -> Global Projects")
-        print(f"  Install from file -> select:")
-        print(f"  {prjscr}")
+        print("With Altium running, start the bridge from a terminal:")
+        print(f'  eda-agent relaunch --prjscr "{prjscr}"')
+        print("Or open the project above in Altium and use Run Script.")
+        print("Global Projects registration is optional and can slow down "
+              "other command-line scripts.")
         if registered:
             print("  (Altium currently loads it from elsewhere: "
                   f"{', '.join(map(str, get_registered_scripts_dirs()))})")
     print()
-    print("Each Altium session, start the polling loop via:")
+    print("To start the polling loop from the open project:")
     print("  File -> Run Script... -> Altium_API -> Dispatcher.pas -> StartMCPServer -> Run")
     return 0
 

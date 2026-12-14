@@ -383,12 +383,9 @@ def _check_script_registration() -> Check:
     entries = registered_script_projects()
     if not entries:
         return Check(
-            name="script registration", status=Status.WARN,
-            message="no Altium install lists Altium_API.PrjScr in its "
-                    "Global Projects",
-            fix="Run `eda-agent install-scripts`, then add the project it "
-                "prints under DXP > Preferences > Scripting System > "
-                "Global Projects.")
+            name="script registration", status=Status.SKIP,
+            message="Global Projects registration is optional. Start the "
+                    "bridge with eda-agent relaunch or open Altium_API.PrjScr.")
     gone = [e for e in entries if not e["exists"]]
     if gone:
         return Check(

@@ -14,8 +14,6 @@ import sys
 import types
 from pathlib import Path
 
-import pytest
-
 from eda_agent import cli
 from eda_agent.diag import health
 
@@ -67,6 +65,7 @@ def test_the_registered_folder_is_the_destination(monkeypatch, tmp_path):
     _fake_registry(monkeypatch, {
         "Altium Designer {A}": [str(folder / "Altium_API.PrjScr"),
                                 r"C:\other\Something.PrjScr"]})
+    assert health._check_script_registration().status == health.Status.PASS
     assert cli.get_default_scripts_dest() == folder
     assert cli.registered_script_projects() == [
         {"install": "Altium Designer {A}",
@@ -134,11 +133,28 @@ def test_a_fresh_install_is_not_reported_as_different(tmp_path):
     assert health._pas_differences(bundled, deployed) == ["Main.pas"]
 
 
-def test_no_registration_is_a_warning(monkeypatch):
+def test_global_registration_is_optional(monkeypatch):
     _fake_registry(monkeypatch, {})
-    if sys.platform != "win32":
-        pytest.skip("the check skips off Windows")
-    assert health._check_script_registration().status == health.Status.WARN
+    result = health._check_script_registration()
+    assert result.status == health.Status.SKIP
+    assert result.fix is None
+    assert "optional" in result.message
+
+
+def test_install_prints_an_explicit_relaunch_path(monkeypatch, tmp_path, capsys):
+    from eda_agent import config
+
+    _fake_registry(monkeypatch, {})
+    monkeypatch.setattr(config, "write_workspace_pointer", lambda path: None)
+    monkeypatch.setattr(config, "config", config.config.model_copy(
+        update={"workspace_dir": tmp_path / "workspace"}))
+    folder = tmp_path / "Board Scripts"
+    assert cli._install_scripts_into(folder, force=True) == 0
+    output = capsys.readouterr().out
+    project = folder / "Altium_API.PrjScr"
+    assert f'eda-agent relaunch --prjscr "{project}"' in output
+    assert "Install from file" not in output
+    assert f"ProjectName={project}|" in cli.relaunch_command("X2.exe", str(project))[1]
 
 
 def test_scripts_altium_loads_from_the_source_folder_are_left_in_place(
