@@ -342,7 +342,10 @@ def build(template: dict, pins: dict[str, list[PinEnd]], *,
     """Turn a template into segments, ports and labels, and check them.
 
     ``pins`` is every part's pins on the sheet, from place_symbol_pins (a
-    preview) or pins_from_sheet (after placement, the truth).
+    preview) or pins_from_sheet (after placement, the truth). A designator
+    listed there with no pins at all is a symbol that has none (a
+    fiducial, a logo, a mounting mark): it is placed and nothing is wired
+    to it. A designator that is not listed is unknown, and an error.
     """
     if not isinstance(template, dict):
         raise TemplateError("the template must be an object with parts and wires")
@@ -357,7 +360,8 @@ def build(template: dict, pins: dict[str, list[PinEnd]], *,
         ref = str(part.get("designator", ""))
         number = part_number(part)
         mine = [p for p in pins.get(ref, []) if p.part == number]
-        if not mine:
+        pinless = ref in pins and not pins[ref]
+        if not mine and not pinless:
             errors.append({"check": "part", "where": body_name(ref, number),
                            "detail": f"no pins known for {ref}"
                                      + (f" part {number}" if number > 1 else "")})
