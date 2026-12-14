@@ -80,9 +80,10 @@ def material_for(role: str, colour: Optional[tuple[float, ...]]) -> dict[str, An
     lin = tuple(_srgb_to_linear(c) for c in colour) if colour else None
     preset = MATERIALS.get(role)
     if preset is not None:
-        # A role describes the surface finish. Only use its stock tint
-        # when the model supplies none or the optical preset needs it.
-        if lin and opacity >= 0.99 and role != "lens":
+        # A role chooses the finish and the model keeps its colour, but
+        # plating and glass keep their own: a vendor's grey for a tinned
+        # lead would make it a dull dark metal.
+        if lin and opacity >= 0.99 and role != "lens" and not preset.get("metallic"):
             return {**preset, "base": lin}
         return dict(preset)
     if lin and opacity < 0.99:
@@ -95,11 +96,12 @@ def material_for(role: str, colour: Optional[tuple[float, ...]]) -> dict[str, An
         return {"base": (0.5, 0.5, 0.5), "roughness": 0.5}
     r, g, b = colour
     spread = max(r, g, b) - min(r, g, b)
-    # Untinted mid greys are almost always plated metal in vendor models.
+    # Untinted mid greys are almost always plated metal in vendor models,
+    # and the colour only says which plating: it takes the metal's own.
     if spread < 0.06 and 0.45 <= max(r, g, b) <= 0.9:
-        return {**MATERIALS["metal"], "base": lin}
+        return dict(MATERIALS["metal"])
     if r > 0.6 and g > 0.4 and b < 0.25 and r > g > b:
-        return {**MATERIALS["gold"], "base": lin}
+        return dict(MATERIALS["gold"])
     if max(r, g, b) < 0.12:
         return {**MATERIALS["body"], "base": lin}
     return {"base": lin, "roughness": 0.5}

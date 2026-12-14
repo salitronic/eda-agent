@@ -530,9 +530,7 @@ def test_mask_over_a_track_rises_in_a_soft_shoulder_not_a_cliff(px_per_mm):
 
 @pytest.mark.parametrize("role, rgb, finish", [
     ("Body", (0.0, 0.2, 1.0), "body"),
-    ("metal", (0.8, 0.4, 0.2), "metal"),
-    ("", (0.6, 0.6, 0.6), "metal"),
-    ("", (0.8, 0.6, 0.1), "gold"),
+    ("white", (0.9, 0.9, 0.7), "white"),
     ("", (0.04, 0.03, 0.02), "body"),
 ])
 def test_step_colour_and_finish_are_independent(role, rgb, finish):
@@ -542,6 +540,18 @@ def test_step_colour_and_finish_are_independent(role, rgb, finish):
     actual = material_for(role, rgb)
     assert actual == {**original, "base": tuple(map(_srgb_to_linear, rgb))}
     assert MATERIALS[finish] == original
+
+
+@pytest.mark.parametrize("role, rgb, finish", [
+    ("metal", (0.8, 0.4, 0.2), "metal"),
+    ("gold", (0.5, 0.5, 0.5), "gold"),
+    ("", (0.6, 0.6, 0.6), "metal"),
+    ("", (0.8, 0.6, 0.1), "gold"),
+])
+def test_plating_keeps_the_colour_of_its_metal(role, rgb, finish):
+    from eda_agent.render3d.parts import MATERIALS, material_for
+
+    assert material_for(role, rgb) == MATERIALS[finish]
 
 
 def test_step_optical_materials_and_missing_colours_keep_defaults():
