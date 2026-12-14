@@ -166,3 +166,73 @@ def test_a_bare_null_create_still_fails_generically(monkeypatch):
         "name": "VIN", "created": None}})
     reply = asyncio.run(tools["easyeda_create_net_label"]("VIN", 1700, 3050))
     assert reply["ok"] is False and "reported nothing created" in reply["reason"]
+
+
+def test_ping_compares_every_runtime(monkeypatch):
+    from eda_agent.tools import easyeda
+
+    tools, bridge = _tools(monkeypatch, {"system.ping": {"build": "current"}})
+    for expected, builds, matches in [
+        ("current", ["current", "old", "current"], False),
+        ("current", ["current", "current"], True),
+        ("current", ["current", None], None),
+        ("current", ["current", None, "old"], False),
+        (None, ["current"], None),
+        (None, ["current", "other"], False),
+        ("current", [], None),
+    ]:
+        monkeypatch.setattr(easyeda, "_local_extension_build", lambda: expected)
+        bridge.connected_builds = lambda: builds
+        bridge.status = lambda: {"editors_connected": len(builds)}
+        result = asyncio.run(tools["easyeda_ping"]())
+        assert result["build_matches"] is (True if expected else None)
+        assert result["connected_builds"] == builds
+        assert result["all_builds_match"] is matches
+        assert ("connected_build_warning" in result) == (matches is False)
+
+
+def test_build_probe_preserves_active_editor(monkeypatch):
+    import socket
+    from eda_agent.bridge.easyeda_bridge import EasyEdaBridge
+
+    bridge = EasyEdaBridge()
+    active, peer = socket.socketpair()
+    other, remote = socket.socketpair()
+    with active, peer, other, remote:
+        bridge._client = active
+        bridge._conns = {active: {"ping_build": "current"}, other: {}}
+        calls = []
+
+        def answer(request_id, timeout, client):
+            calls.append(client)
+            return {"id": request_id, "result": {"build": "old"}}
+
+        monkeypatch.setattr(bridge, "_await_reply", answer)
+        assert bridge.connected_builds(timeout=0) == ["current", None]
+        assert bridge.connected_builds() == ["current", "old"]
+        assert bridge.connected_builds() == ["current", "old"]
+        assert calls == [other]
+        assert bridge._client is active
+        assert not bridge._busy
+        bridge._drop_client(other)
+        assert bridge.connected_builds() == ["current"]
+        assert active.fileno() >= 0
+
+
+def test_silent_then_disconnected_peer_does_not_drop_active_editor():
+    import socket
+    from eda_agent.bridge.easyeda_bridge import EasyEdaBridge
+
+    bridge = EasyEdaBridge()
+    active, peer = socket.socketpair()
+    other, remote = socket.socketpair()
+    with active, peer, other, remote:
+        bridge._client = active
+        bridge._conns = {active: {"ping_build": "current"},
+                         other: {"buffer": bytearray()}}
+        assert bridge.connected_builds(timeout=0.1) == ["current", None]
+        assert not bridge._busy
+        remote.close()
+        assert bridge.connected_builds() == ["current"]
+        assert bridge._client is active
+        assert active.fileno() >= 0

@@ -817,6 +817,9 @@ def register_easyeda_tools(mcp):
             The editor's reply plus ``build_matches`` (True, False, or
             None when either side cannot say) and, when it does not
             match, ``build_warning`` naming both builds and the remedy.
+            ``connected_builds`` lists one build per editor (null if unknown).
+            ``all_builds_match`` is false for any known mismatch, true
+            only for complete agreement, and null otherwise.
         """
         reply = _call("system.ping", timeout=5.0)
         if not reply.get("ok"):
@@ -857,9 +860,27 @@ def register_easyeda_tools(mcp):
         try:
             from ..bridge import easyeda_bridge as _eb
 
-            status = _eb.get_easyeda_bridge().status()
+            bridge = _eb.get_easyeda_bridge()
+            builds = bridge.connected_builds()
+            status = bridge.status()
         except Exception:                              # noqa: BLE001
             return reply
+
+        reply["connected_builds"] = builds
+        known = {build for build in builds if build}
+        different = known - {expected} if expected else set()
+        if different or len(known) > 1:
+            reply["all_builds_match"] = False
+            detail = (f"Expected {expected}, found mismatched builds: "
+                      + ", ".join(sorted(different)) if expected else
+                      "Editors report different builds: " + ", ".join(sorted(known)))
+            reply["connected_build_warning"] = (
+                detail + ". Check the extension in each open editor and reconnect.")
+        elif (expected and builds and all(builds)
+              and len(builds) == status.get("editors_connected")):
+            reply["all_builds_match"] = True
+        else:
+            reply["all_builds_match"] = None
 
         contexts = status.get("editor_contexts") or []
         reply["editors_connected"] = status.get("editors_connected")

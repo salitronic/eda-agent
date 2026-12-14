@@ -375,6 +375,34 @@ class EasyEdaBridge:
         with self._lock:
             return self._client is not None
 
+    def connected_builds(self, timeout: float = 2.0) -> list[Optional[str]]:
+        """One build per live socket, including unknowns and duplicates.
+
+        A build is fixed for the lifetime of an extension connection.
+        Probe only unseen peers, sharing one time budget. Avoid context
+        discovery here: it can retire the very build we want to report.
+        """
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            self._evict_dead_locked()
+            pending = [sock for sock, info in self._conns.items()
+                       if "ping_build" not in info and not info.get("build")]
+        for sock in pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            with self._lock:
+                if sock not in self._conns or sock in self._busy:
+                    continue
+                self._busy.add(sock)
+            try:
+                self._exchange(sock, "system.ping", {}, remaining)
+            except (EasyEdaNotReachableError, OSError):
+                continue
+        with self._lock:
+            return [info.get("ping_build") or info.get("build") or None
+                    for info in self._conns.values()]
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             # Count only editors that are still there. A page the
@@ -475,6 +503,10 @@ class EasyEdaBridge:
                 f"is simply closed. Nothing was "
                 f"sent, so this is not evidence the command would fail.")
 
+        return self._exchange(client, command, params, timeout)
+
+    def _exchange(self, client: socket.socket, command: str,
+                  params: Optional[dict], timeout: float) -> dict[str, Any]:
         request_id = uuid.uuid4().hex
         message = json.dumps({
             "id": request_id, "command": command, "params": params or {},
@@ -486,12 +518,18 @@ class EasyEdaBridge:
             try:
                 client.sendall(build_frame(message, opcode=OPCODE_TEXT))
             except OSError as exc:
-                self._drop_client()
+                self._drop_client(client)
                 raise EasyEdaNotReachableError(
                     f"the editor connection dropped while sending: {exc}"
                 ) from exc
 
-            return self._await_reply(request_id, timeout, client)
+            reply = self._await_reply(request_id, timeout, client)
+            result = reply.get("result")
+            if command == "system.ping" and isinstance(result, dict):
+                with self._lock:
+                    if client in self._conns:
+                        self._conns[client]["ping_build"] = result.get("build") or None
+            return reply
         finally:
             with self._lock:
                 self._busy.discard(client)
@@ -524,13 +562,13 @@ class EasyEdaBridge:
             opcode, payload = frame
 
             if opcode == OPCODE_CLOSE:
-                self._drop_client()
+                self._drop_client(client)
                 raise EasyEdaNotReachableError("the editor closed the link")
             if opcode == OPCODE_PING:
                 try:
                     client.sendall(build_frame(payload, opcode=OPCODE_PONG))
                 except OSError:
-                    self._drop_client()
+                    self._drop_client(client)
                 continue
             if opcode != OPCODE_TEXT:
                 continue
@@ -569,11 +607,11 @@ class EasyEdaBridge:
         except socket.timeout:
             return None
         except OSError as exc:
-            self._drop_client()
+            self._drop_client(client)
             raise EasyEdaNotReachableError(
                 f"the editor connection dropped: {exc}") from exc
         if not chunk:
-            self._drop_client()
+            self._drop_client(client)
             raise EasyEdaNotReachableError("the editor closed the link")
         buffer.extend(chunk)
         return None
@@ -940,8 +978,13 @@ class EasyEdaBridge:
                     if build:
                         self._note_build_locked(sock, build)
 
-    def _drop_client(self) -> None:
+    def _drop_client(self, client: Optional[socket.socket] = None) -> None:
         with self._lock:
+            # A failed diagnostic on a peer must not drop the active editor.
+            if client is not None and client is not self._client:
+                self._conns.pop(client, None)
+                client.close()
+                return
             if self._client is not None:
                 try:
                     self._client.close()
