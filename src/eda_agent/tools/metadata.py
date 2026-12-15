@@ -216,6 +216,12 @@ INTERACTION_OVERRIDES = {
     "proj_sync_pcb": MODAL,          # ECO / Update-PCB dialog
     "proj_sync_schematic": MODAL,    # Update-Schematic dialog
     "pcb_add_teardrops": MODAL,      # Teardrop dialog
+    "pcb_import_dxf": MODAL,         # Import from AutoCAD dialog, answered
+    # Draw a symbol, or read a project's version control binding: no design change.
+    "lib_render_symbol": READONLY,
+    "proj_vcs_status": READONLY,
+    # Brings each sheet to the front to read it; changes nothing in them.
+    "sch_compare_sheets": SILENT,
     "pcb_remove_teardrops": MODAL,   # Teardrop dialog
     # The wizard and its ECO, which block the loop for as long as they
     # are up. This tool is the one that clicks them rather than a human,

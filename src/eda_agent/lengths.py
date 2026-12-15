@@ -137,6 +137,7 @@ NO_LENGTHS = frozenset({
 #: Plain names in LENGTH_KEYS that are not lengths in one tool, with what
 #: they are there.
 NOT_LENGTHS: dict[str, frozenset[str]] = {
+    "lib_render_symbol": frozenset({"size"}),      # pixels
     # Degrees covered.
     "pcb_place_ring": frozenset({"span"}),
     # Line width as a size code, 0 to 3 (a line's own, in ``lines``).
@@ -150,6 +151,8 @@ NOT_LENGTHS: dict[str, frozenset[str]] = {
 
 #: Names outside LENGTH_KEYS that are lengths in one tool.
 ADDED: dict[str, frozenset[str]] = {
+    "pcb_compare_boards": frozenset({"tolerance"}),
+    "sch_compare_sheets": frozenset({"tolerance"}),
     "footprint_check_3d_model": frozenset({"tolerance"}),
     "lib_add_footprint_text": frozenset({"size"}),
     "lib_add_footprint_via": frozenset({"size"}),

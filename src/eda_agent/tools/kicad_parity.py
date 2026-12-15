@@ -92,6 +92,7 @@ COVERED: dict[str, str] = {
     "pcb_measure_clearance": "kicad_measure_clearance",
     "pcb_check_placement_collision": "kicad_check_placement_collision",
     "pcb_save_board_text": "kicad_get_board_text",
+    "lib_render_symbol": "kicad_export_symbol_svg",
     "pcb_file_info": "kicad_get_board_summary",
     "pcb_get_design_rules": "kicad_get_design_rules",
     "pcb_get_rule_properties": "kicad_get_design_rules",
@@ -299,6 +300,13 @@ COVERED: dict[str, str] = {
 }
 
 NOT_APPLICABLE: dict[str, str] = {
+    # Altium documents and project settings with no KiCad counterpart.
+    "proj_outjob_outputs": _OUTJOB,
+    "proj_device_sheet_folders": "Altium device sheets; KiCad reuses sheets as plain hierarchical files",
+    "sch_place_device_sheet": "Altium device sheets; KiCad reuses sheets as plain hierarchical files",
+    "proj_vcs_status": "Altium's own version control binding; a KiCad project is plain files",
+    "proj_update_drawing": "Altium Draftsman drawings",
+    "lib_bodies_to_generic": "Altium extruded, cylinder and sphere 3D bodies; KiCad footprints link model files",
     # A KiCad dimension's ends are plain points: nothing binds them.
     "pcb_dimension_bindings": "Altium binds a dimension's ends to pads and arcs; KiCad does not",
     # Altium 365
@@ -533,6 +541,9 @@ NOT_APPLICABLE: dict[str, str] = {
 }
 
 GAPS: dict[str, str] = {
+    "pcb_compare_boards": "the comparison reads Altium boards; no KiCad board is read into it yet",
+    "sch_compare_sheets": "the comparison reads Altium sheets; no KiCad sheet is read into it yet",
+    "pcb_import_dxf": "KiCad imports DXF through its Import Graphics dialog; no tool drives it yet",
     "pcb_fanout_pads": "the fan-out plan reads an Altium board; no KiCad board is read into it yet",
     "pcb_route_path": "the waypoint route reads an Altium board; no KiCad board is read into it yet",
     "pcb_drag_copper": "the drag reads an Altium board; no KiCad board is read into it yet",

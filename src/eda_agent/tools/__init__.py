@@ -57,6 +57,7 @@ from .live import register_live_tools
 from .footprint import register_footprint_tools
 from .conventions import register_convention_tools
 from .altium365 import register_altium365_tools
+from .documents import register_document_tools
 from .requests import register_request_prompts
 
 # The backends and toolsets live in ..surface, which loads nothing else, so
@@ -206,6 +207,7 @@ def register_all_tools(mcp):
     register_sch_template_tools(mcp)
     register_convention_tools(mcp)
     register_altium365_tools(mcp)
+    register_document_tools(mcp)
 
 
 def register_backend(
@@ -403,6 +405,7 @@ __all__ = [
     "register_footprint_tools",
     "register_convention_tools",
     "register_altium365_tools",
+    "register_document_tools",
     "register_request_prompts",
     "register_project_tools",
     "register_convert_tools",

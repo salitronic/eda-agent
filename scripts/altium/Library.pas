@@ -5214,6 +5214,178 @@ Begin
     Result := BuildSuccessResponse(RequestId, RespJson);
 End;
 
+{..............................................................................}
+{ Lib_BodiesToGeneric - give the extruded, cylinder and sphere 3D bodies of a }
+{ PcbLib's footprints a generic (STEP) model of the same shape, through       }
+{ IPCB_Model.I_ReplicateToGeneric. Each body keeps its place; only its model  }
+{ changes, and the model type is read back. The library is not saved.        }
+{ Params: library_path (default the focused PcbLib), footprint (exact name,  }
+{ default every footprint), dry_run ("true": count only).                    }
+{..............................................................................}
+Function Lib_BodiesToGeneric(Params : String; RequestId : String) : String;
+Var
+    LibPath, FocusedPath, Wanted, FpName, RowsJson, Problem : String;
+    DryRun : Boolean;
+    Workspace : IWorkspace;
+    Doc : IDocument;
+    PcbLib : IPCB_Library;
+    Iter : IPCB_LibraryIterator;
+    Footprint : IPCB_LibComponent;
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Body : IPCB_ComponentBody;
+    Model, Generic : IPCB_Model;
+    Before, After, Footprints, Bodies, Converted, Failed, Already, NoModel : Integer;
+    FpBodies, FpConverted, WouldConvert : Integer;
+    FpKey : String;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    Wanted := ExtractJsonValue(Params, 'footprint');
+    DryRun := LowerCase(ExtractJsonValue(Params, 'dry_run')) = 'true';
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
+        Exit;
+    End;
+    FocusedPath := '';
+    Doc := Workspace.DM_FocusedDocument;
+    If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
+    If LibPath = '' Then LibPath := FocusedPath;
+    If LibPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LIBRARY',
+            'No library is active and library_path was not supplied');
+        Exit;
+    End;
+    If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    Begin
+        ResetParameters;
+        AddStringParameter('ObjectKind', 'Document');
+        AddStringParameter('FileName', LibPath);
+        RunProcess('WorkspaceManager:OpenObject');
+    End;
+    PcbLib := PCBServer.GetCurrentPCBLibrary;
+    If PcbLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCBLIB',
+            'Failed to focus PCB library at ' + LibPath);
+        Exit;
+    End;
+
+    Footprints := 0; Bodies := 0; Converted := 0; Failed := 0;
+    Already := 0; NoModel := 0; WouldConvert := 0;
+    If DryRun Then FpKey := 'would_convert' Else FpKey := 'converted';
+    RowsJson := '';
+    If Not DryRun Then
+    Begin
+        PcbBeginEdit(0);
+    End;
+    Iter := PcbLib.LibraryIterator_Create;
+    Try
+        Footprint := Iter.FirstPCBObject;
+        While Footprint <> Nil Do
+        Begin
+            FpName := '';
+            Try FpName := Footprint.Name; Except End;
+            If (Wanted = '') Or (UpperCase(Wanted) = UpperCase(FpName)) Then
+            Begin
+                Inc(Footprints);
+                FpBodies := 0;
+                FpConverted := 0;
+                Problem := '';
+                GrpIter := Footprint.GroupIterator_Create;
+                Try
+                    GrpIter.AddFilter_ObjectSet(MkSet(eComponentBodyObject));
+                    Prim := GrpIter.FirstPCBObject;
+                    While Prim <> Nil Do
+                    Begin
+                        Inc(Bodies);
+                        Inc(FpBodies);
+                        Body := Prim;
+                        Model := Nil;
+                        Try Model := Body.Model; Except Model := Nil; End;
+                        If Model = Nil Then Inc(NoModel)
+                        Else
+                        Begin
+                            Before := -1;
+                            Try Before := Model.ModelType; Except End;
+                            If Before = 1 Then Inc(Already)
+                            Else If Not DryRun Then
+                            Begin
+                                Generic := Nil;
+                                Try Generic := Model.I_ReplicateToGeneric; Except Generic := Nil; End;
+                                After := -1;
+                                If Generic <> Nil Then
+                                Begin
+                                    Try
+                                        Body.BeginModify;
+                                        Body.SetModel(Generic);
+                                        Body.EndModify;
+                                    Except
+                                        Problem := 'SetModel raised';
+                                    End;
+                                    Try After := Body.Model.ModelType; Except After := -1; End;
+                                End
+                                Else Problem := 'I_ReplicateToGeneric gave nothing';
+                                If After = 1 Then
+                                Begin
+                                    Inc(Converted);
+                                    Inc(FpConverted);
+                                End
+                                Else
+                                Begin
+                                    Inc(Failed);
+                                    If Problem = '' Then Problem := 'model type ' + IntToStr(After) + ' after SetModel';
+                                End;
+                            End
+                            Else
+                            Begin
+                                Inc(FpConverted);
+                                Inc(WouldConvert);
+                            End;
+                        End;
+                        Prim := GrpIter.NextPCBObject;
+                    End;
+                Finally
+                    Footprint.GroupIterator_Destroy(GrpIter);
+                End;
+                If FpBodies > 0 Then
+                Begin
+                    If RowsJson <> '' Then RowsJson := RowsJson + ',';
+                    RowsJson := RowsJson + '{"footprint":"' + EscapeJsonString(FpName) + '"'
+                        + ',"bodies":' + IntToStr(FpBodies)
+                        + ',"' + FpKey + '":' + IntToStr(FpConverted)
+                        + ',"problem":"' + EscapeJsonString(Problem) + '"}';
+                End;
+            End;
+            Footprint := Iter.NextPCBObject;
+        End;
+    Finally
+        PcbLib.LibraryIterator_Destroy(Iter);
+    End;
+    If Not DryRun Then
+    Begin
+        PcbEndEdit(0);
+        If Converted > 0 Then
+        Begin
+            Try PcbLib.Board.ViewManager_FullUpdate; Except End;
+            MarkDocDirtyByPath(LibPath);
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"library_path":"' + EscapeJsonString(LibPath) + '"'
+        + ',"dry_run":' + BoolToJsonStr(DryRun)
+        + ',"footprints":' + IntToStr(Footprints)
+        + ',"bodies":' + IntToStr(Bodies)
+        + ',"already_generic":' + IntToStr(Already)
+        + ',"without_model":' + IntToStr(NoModel)
+        + ',"converted":' + IntToStr(Converted)
+        + ',"would_convert":' + IntToStr(WouldConvert)
+        + ',"failed":' + IntToStr(Failed)
+        + ',"per_footprint":[' + RowsJson + ']}');
+End;
+
 { Lib_GetFootprintPads - Read the pad geometry of one footprint in the active }
 { (or named) PcbLib, for export (e.g. KiCad .kicad_mod). Coordinates are in   }
 { mils relative to the library origin (the footprint reference point), which  }
@@ -23850,6 +24022,7 @@ Begin
         'install_library':      Result := Lib_InstallLibrary(Params, RequestId);
         'uninstall_library':    Result := Lib_UninstallLibrary(Params, RequestId);
         'get_vault_name':       Result := Lib_GetVaultName(Params, RequestId);
+        'bodies_to_generic':    Result := Lib_BodiesToGeneric(Params, RequestId);
         'set_pad_properties':   Result := Lib_SetPadProperties(Params, RequestId);
         'set_footprint_mask':   Result := Lib_SetFootprintMask(Params, RequestId);
         'set_pad_geometry':     Result := Lib_SetPadGeometry(Params, RequestId);

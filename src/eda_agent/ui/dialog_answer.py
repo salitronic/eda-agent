@@ -99,12 +99,15 @@ def _set(dialog, step: Check) -> dict[str, Any]:
 def answer(pid: int, title: str, steps: list[Step],
            stop: Optional[threading.Event] = None, appear_within: float = 60.0,
            run_within: float = 300.0, poll: float = 0.1,
-           on_the_way: Optional[dict[str, Union[str, "Pass"]]] = None) -> dict[str, Any]:
+           on_the_way: Optional[dict[str, Union[str, "Pass"]]] = None,
+           after: Optional[dict[str, Union[str, "Pass"]]] = None) -> dict[str, Any]:
     """Wait for the dialog titled ``title`` and run ``steps`` on it.
 
     ``on_the_way`` maps the title of a dialog that can come up first to
     the button that carries on to ``title``; each one pressed is listed in
-    ``passed``.
+    ``passed``. ``after`` does the same for dialogs the command raises
+    once ``title`` has closed, until ``stop`` is set (the command
+    returned) or ``run_within`` runs out.
 
     Returns ``appeared``, ``done`` (the steps that ran), ``closed`` and a
     ``reason`` when something did not happen.
@@ -118,8 +121,17 @@ def answer(pid: int, title: str, steps: list[Step],
     except Exception:                            # noqa: BLE001 - reads then fail and say so
         owned = False
     try:
-        return _answer(pid, title, steps, stop or threading.Event(),
-                       appear_within, run_within, poll, on_the_way or {})
+        stop = stop or threading.Event()
+        out = _answer(pid, title, steps, stop, appear_within, run_within, poll,
+                      on_the_way or {})
+        if after and out.get("closed"):
+            heard: dict[int, str] = {}
+            pressed: dict[int, float] = {}
+            end = time.monotonic() + run_within
+            while not stop.is_set() and time.monotonic() < end:
+                _pass(pid, after, heard, out, pressed)
+                time.sleep(poll)
+        return out
     finally:
         if owned:
             comtypes.CoUninitialize()
@@ -238,11 +250,18 @@ def _pass(pid: int, on_the_way: dict[str, Union[str, Pass]],
         button = before.find_button(want.caption)
         if button is not None and button.enabled:
             windows.click(button)
-            pressed[before.hwnd] = time.monotonic()
-            entry = {"dialog": before.title, "pressed": want.caption}
-            if said:
-                entry["said"] = said
-            out.setdefault("passed", []).append(entry)
+        elif windows.is_file_dialog(before.hwnd) and \
+                _letters(want.caption) in (_letters("open"), _letters("save")):
+            # A Windows Open or Save dialog's split button is no plain
+            # button handle; it sends IDOK, so that is sent.
+            windows.send_ok(before.hwnd)
+        else:
+            continue
+        pressed[before.hwnd] = time.monotonic()
+        entry = {"dialog": before.title, "pressed": want.caption}
+        if said:
+            entry["said"] = said
+        out.setdefault("passed", []).append(entry)
 
 
 def _gone(pid: int, hwnd: int, poll: float, within: float = 10.0) -> bool:

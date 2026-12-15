@@ -21628,6 +21628,119 @@ Begin
         + 'script; choose Add or Remove and confirm it in Altium."}');
 End;
 
+{..............................................................................}
+{ BoardObjectTallyJson - how many objects of each kind lie on each layer of   }
+{ the board, as a JSON object of "kind@layer": count, for before / after.    }
+{..............................................................................}
+Function BoardObjectTallyJson(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Obj : IPCB_Primitive;
+    Key, Kind : String;
+    Idx, I, Id : Integer;
+    T : TStringList;
+Begin
+    T := TStringList.Create;
+    Try
+        Iter := Board.BoardIterator_Create;
+        Try
+            Iter.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eTextObject, eFillObject,
+                eRegionObject, ePolyObject, ePadObject, eViaObject, eComponentBodyObject,
+                eDimensionObject));
+            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+            Iter.AddFilter_Method(eProcessAll);
+            Obj := Iter.FirstPCBObject;
+            While Obj <> Nil Do
+            Begin
+                Id := Obj.ObjectId;
+                If Id = eTrackObject Then Kind := 'track'
+                Else If Id = eArcObject Then Kind := 'arc'
+                Else If Id = eTextObject Then Kind := 'text'
+                Else If Id = eFillObject Then Kind := 'fill'
+                Else If Id = eRegionObject Then Kind := 'region'
+                Else If Id = ePolyObject Then Kind := 'polygon'
+                Else If Id = ePadObject Then Kind := 'pad'
+                Else If Id = eViaObject Then Kind := 'via'
+                Else If Id = eComponentBodyObject Then Kind := 'body'
+                Else If Id = eDimensionObject Then Kind := 'dimension'
+                Else Kind := 'other';
+                Key := Kind + '@';
+                Try Key := Key + LayerDisplayName(Obj.Layer); Except End;
+                Idx := T.IndexOfName(Key);
+                If Idx < 0 Then T.Add(Key + '=1')
+                Else T.Values[Key] := IntToStr(StrToIntDef(T.Values[Key], 0) + 1);
+                Obj := Iter.NextPCBObject;
+            End;
+        Finally
+            Board.BoardIterator_Destroy(Iter);
+        End;
+        Result := '{';
+        For I := 0 To T.Count - 1 Do
+        Begin
+            If I > 0 Then Result := Result + ',';
+            Key := T.Names[I];
+            Result := Result + '"' + EscapeJsonString(Key) + '":'
+                + IntToStr(StrToIntDef(T.Values[Key], 0));
+        End;
+        Result := Result + '}';
+    Finally
+        T.Free;
+    End;
+End;
+
+{..............................................................................}
+{ PCB_ImportDxf - import an AutoCAD .dxf or .dwg into the focused board with  }
+{ Altium's own importer (File > Import, PCB:Import). The importer always     }
+{ shows its "Import from AutoCAD" dialog, which the caller answers. The      }
+{ board's objects are counted per kind and layer before and after.           }
+{ Params: file_path (required).                                              }
+{..............................................................................}
+Function PCB_ImportDxf(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    FilePath, Ext, BeforeJson, AfterJson, BoardName : String;
+Begin
+    FilePath := ExtractJsonValue(Params, 'file_path');
+    Ext := LowerCase(ExtractFileExt(FilePath));
+    If (FilePath = '') Or Not FileExists(FilePath) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'Drawing not found: ' + FilePath);
+        Exit;
+    End;
+    If (Ext <> '.dxf') And (Ext <> '.dwg') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_FILE', 'The importer reads .dxf and .dwg files');
+        Exit;
+    End;
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+    BoardName := '';
+    Try BoardName := Board.FileName; Except End;
+    BeforeJson := BoardObjectTallyJson(Board);
+
+    ResetParameters;
+    AddStringParameter('Format', 'AutoCAD Files (*.DXF; *.DWG)');
+    AddStringParameter('Filename', FilePath);
+    RunProcess('PCB:Import');
+
+    Board := GetPCBBoardAnywhere(0);
+    AfterJson := '{}';
+    If Board <> Nil Then
+    Begin
+        Try Board.ViewManager_FullUpdate; Except End;
+        AfterJson := BoardObjectTallyJson(Board);
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"file_path":"' + EscapeJsonString(FilePath) + '"'
+        + ',"board":"' + EscapeJsonString(BoardName) + '"'
+        + ',"before":' + BeforeJson
+        + ',"after":' + AfterJson + '}');
+End;
+
 { True when Angle reads the same as one of the angles in Rots (degrees, any  }
 { multiple of 360 apart), to a hundredth of a degree.                        }
 Function RotationListed(Angle : Double; Rots : TStringList) : Boolean;
@@ -35487,6 +35600,7 @@ Begin
         'fillet_corners':          Result := PCB_FilletCorners(Params, RequestId);
         'import_placement':        Result := PCB_ImportPlacement(Params, RequestId);
         'teardrops':               Result := PCB_Teardrops(Params, RequestId);
+        'import_dxf':              Result := PCB_ImportDxf(Params, RequestId);
         'autoplace_silkscreen':    Result := PCB_AutoplaceSilkscreen(Params, RequestId);
         'tune_length':             Result := PCB_TuneLength(Params, RequestId);
         'panelize':                Result := PCB_Panelize(Params, RequestId);

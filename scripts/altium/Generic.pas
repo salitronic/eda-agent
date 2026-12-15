@@ -9290,6 +9290,95 @@ Begin
 End;
 
 {..............................................................................}
+{ Gen_PlaceDeviceSheet - place a device sheet (a reusable sheet found in the  }
+{ project's device sheet folders) as a sheet symbol on the sheet in front,    }
+{ through Altium's own Sch:CreateSheetSymbolFromSheet, with no dialog and no }
+{ cursor. Params: name (the device sheet's file name, no extension), x, y   }
+{ (mils). The sheet symbols on the sheet are counted before and after, and   }
+{ the new one is read back.                                                  }
+{..............................................................................}
+Function Gen_PlaceDeviceSheet(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    Iter : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Sym : ISch_SheetSymbol;
+    Name, NewFile, NewName, Response : String;
+    X, Y : Double;
+    Before, After, SymType : Integer;
+Begin
+    Name := ExtractJsonValue(Params, 'name');
+    X := StrToFloatDef(ExtractJsonValue(Params, 'x'), 0);
+    Y := StrToFloatDef(ExtractJsonValue(Params, 'y'), 0);
+    If Name = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'name is required');
+        Exit;
+    End;
+    SchDoc := SchServer.GetCurrentSchDocument;
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_SCHDOC', 'No schematic document is active');
+        Exit;
+    End;
+    Before := 0;
+    Iter := SchDoc.SchIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eSheetSymbol));
+        Obj := Iter.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Inc(Before);
+            Obj := Iter.NextSchObject;
+        End;
+    Finally
+        SchDoc.SchIterator_Destroy(Iter);
+    End;
+
+    ResetParameters;
+    AddStringParameter('SymbolType', 'Device Sheet');
+    AddStringParameter('InteractiveCreate', 'False');
+    AddStringParameter('InteractivePlace', 'False');
+    AddStringParameter('LocationX', IntToStr(MilsToCoordF(X)));
+    AddStringParameter('LocationY', IntToStr(MilsToCoordF(Y)));
+    AddStringParameter('SourceSheetID', Name);
+    RunProcess('Sch:CreateSheetSymbolFromSheet');
+
+    After := 0;
+    NewFile := '';
+    NewName := '';
+    SymType := -1;
+    Iter := SchDoc.SchIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eSheetSymbol));
+        Obj := Iter.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Inc(After);
+            Sym := Obj;
+            If After > Before Then
+            Begin
+                Try NewFile := Sym.SheetFileName.Text; Except End;
+                Try NewName := Sym.SheetName.Text; Except End;
+                Try SymType := Sym.SymbolType; Except End;
+            End;
+            Obj := Iter.NextSchObject;
+        End;
+    Finally
+        SchDoc.SchIterator_Destroy(Iter);
+    End;
+    Response := BuildSuccessResponse(RequestId,
+        '{"name":"' + EscapeJsonString(Name) + '"'
+        + ',"sheet_symbols_before":' + IntToStr(Before)
+        + ',"sheet_symbols_after":' + IntToStr(After)
+        + ',"placed":' + BoolToJsonStr(After > Before)
+        + ',"sheet_file_name":"' + EscapeJsonString(NewFile) + '"'
+        + ',"sheet_name":"' + EscapeJsonString(NewName) + '"'
+        + ',"is_device_sheet":' + BoolToJsonStr(SymType = eSheetSymbolType_DeviceSheet) + '}');
+    Result := Response;
+End;
+
+{..............................................................................}
 { Place a sheet symbol on the schematic, reference to a child SchDoc.        }
 { Params: x1,y1,x2,y2 in mils, sheet_file_name (e.g. PSU.SchDoc),             }
 {         sheet_name (display name)                                           }
@@ -22570,6 +22659,7 @@ Begin
         'place_line':       Result := Gen_PlaceLine(Params, RequestId);
         'place_note':       Result := Gen_PlaceNote(Params, RequestId);
         'place_sheet_symbol': Result := Gen_PlaceSheetSymbol(Params, RequestId);
+        'place_device_sheet': Result := Gen_PlaceDeviceSheet(Params, RequestId);
         'place_sheet_entry': Result := Gen_PlaceSheetEntry(Params, RequestId);
         'place_bus_entry':   Result := Gen_PlaceBusEntry(Params, RequestId);
         'get_harness':       Result := Gen_GetHarness(Params, RequestId);

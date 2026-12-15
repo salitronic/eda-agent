@@ -4597,6 +4597,363 @@ Begin
 End;
 
 {..............................................................................}
+{ ProjectFromParams - the project named by project_path, else the focused one.}
+{..............................................................................}
+Function ProjectFromParams(Params : String) : IProject;
+Var
+    Workspace : IWorkspace;
+    Path : String;
+Begin
+    Result := Nil;
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Exit;
+    Path := ExtractJsonValue(Params, 'project_path');
+    If Path <> '' Then Result := FindProjectByPath(Workspace, Path)
+    Else
+    Begin
+        Try Result := Workspace.DM_FocusedProject; Except Result := Nil; End;
+    End;
+End;
+
+{..............................................................................}
+{ OutputerJson - one outputer of an OutJob: its index, the name the OutJob    }
+{ gives it, Altium's generator name, the source document kind and path.      }
+{..............................................................................}
+Function OutputerJson(O : IOutputer; OIdx : Integer) : String;
+Var
+    ViewName, Generator, Kind, DocPath, Descr : String;
+Begin
+    ViewName := ''; Generator := ''; Kind := ''; DocPath := ''; Descr := '';
+    Try ViewName := O.DM_ViewName; Except End;
+    Try Generator := O.DM_GeneratorName; Except End;
+    Try Kind := O.DM_GetDocumentKind; Except End;
+    Try DocPath := O.DM_GetDocumentPath; Except End;
+    Try Descr := O.DM_GetDescription; Except End;
+    Result := '{"index":' + IntToStr(OIdx)
+        + ',"name":"' + EscapeJsonString(ViewName) + '"'
+        + ',"generator":"' + EscapeJsonString(Generator) + '"'
+        + ',"document_kind":"' + EscapeJsonString(Kind) + '"'
+        + ',"document_path":"' + EscapeJsonString(DocPath) + '"'
+        + ',"description":"' + EscapeJsonString(Descr) + '"}';
+End;
+
+{ Every outputer of OJ as a JSON array. }
+Function OutputersArray(OJ : IWSM_OutputJobDocument) : String;
+Var
+    I, N : Integer;
+    O : IOutputer;
+Begin
+    Result := '[';
+    N := 0;
+    Try N := OJ.GetState_OutputerCount; Except N := 0; End;
+    For I := 0 To N - 1 Do
+    Begin
+        O := Nil;
+        Try O := OJ.GetState_Outputer(I); Except O := Nil; End;
+        If O = Nil Then Continue;
+        If Result <> '[' Then Result := Result + ',';
+        Result := Result + OutputerJson(O, I);
+    End;
+    Result := Result + ']';
+End;
+
+{..............................................................................}
+{ Proj_OutJobEdit - list, re-point or add the outputers of an OutJob, through }
+{ the OutJob document's own API (IWSM_OutputJobDocument).                     }
+{ Params: outjob_path (required), action list | set_source | add,            }
+{   set_source: outputer (its name) or index, document_path ('' = the        }
+{   project's default document for its kind);                                 }
+{   add: category (e.g. "Fabrication Outputs"), output_type (e.g. "Gerber     }
+{   Files"), name (optional).                                                 }
+{ An edit marks the OutJob modified and saves it when save is "true".        }
+{..............................................................................}
+Function Proj_OutJobEdit(Params : String; RequestId : String) : String;
+Var
+    Path, Op, Wanted, Source, Category, OutType, NewName, Before, After, Extra : String;
+    SDoc : IServerDocument;
+    OJ : IWSM_OutputJobDocument;
+    O : IOutputer;
+    I, N, OIdx, CountBefore, CountAfter : Integer;
+    Save, Saved, Held : Boolean;
+Begin
+    Path := ExtractJsonValue(Params, 'outjob_path');
+    Op := LowerCase(ExtractJsonValue(Params, 'action'));
+    If Op = '' Then Op := 'list';
+    Save := LowerCase(ExtractJsonValue(Params, 'save')) = 'true';
+    If (Path = '') Or Not FileExists(Path) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'OutJob file not found: ' + Path);
+        Exit;
+    End;
+    SDoc := OutJobServerDocument(Path);
+    If SDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPENED', 'Altium could not open the OutJob: ' + Path);
+        Exit;
+    End;
+    OJ := SDoc;
+    Extra := '';
+    Saved := False;
+    CountBefore := 0;
+    Try CountBefore := OJ.GetState_OutputerCount; Except End;
+
+    If Op = 'set_source' Then
+    Begin
+        Wanted := ExtractJsonValue(Params, 'outputer');
+        OIdx := StrToIntDef(ExtractJsonValue(Params, 'index'), -1);
+        Source := ExtractJsonValue(Params, 'document_path');
+        O := Nil;
+        If (OIdx >= 0) And (OIdx < CountBefore) Then
+        Begin
+            Try O := OJ.GetState_Outputer(OIdx); Except O := Nil; End;
+        End
+        Else
+        Begin
+            For I := 0 To CountBefore - 1 Do
+            Begin
+                O := Nil;
+                Try O := OJ.GetState_Outputer(I); Except O := Nil; End;
+                If O <> Nil Then
+                    If O.DM_ViewName = Wanted Then
+                    Begin
+                        OIdx := I;
+                        Break;
+                    End;
+                O := Nil;
+            End;
+        End;
+        If O = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_OUTPUTER',
+                'No outputer named "' + Wanted + '" (or at that index) in the OutJob');
+            Exit;
+        End;
+        Before := '';
+        Try Before := O.DM_GetDocumentPath; Except End;
+        { Not bracketed with BeginModifyOutputer / EndModifyOutputer:
+          EndModifyOutputer puts the old document back. }
+        Try O.DM_SetDocumentPath(Source); Except End;
+        After := '';
+        Try After := O.DM_GetDocumentPath; Except End;
+        Extra := ',"outputer":' + OutputerJson(O, OIdx)
+            + ',"document_before":"' + EscapeJsonString(Before) + '"'
+            + ',"document_after":"' + EscapeJsonString(After) + '"'
+            + ',"changed":' + BoolToJsonStr(Before <> After);
+        If Before <> After Then
+        Begin
+            Try SDoc.SetModified(True); Except NoteWriteFailed('OutJob modified flag (save may skip it)'); End;
+        End;
+    End
+    Else If Op = 'add' Then
+    Begin
+        Category := ExtractJsonValue(Params, 'category');
+        OutType := ExtractJsonValue(Params, 'output_type');
+        NewName := ExtractJsonValue(Params, 'name');
+        If NewName = '' Then NewName := OutType;
+        O := Nil;
+        Try O := OJ.CreateOutputer(Category, OutType, NewName); Except O := Nil; End;
+        CountAfter := 0;
+        Try CountAfter := OJ.GetState_OutputerCount; Except End;
+        If O = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_CREATED',
+                'Altium made no outputer for category "' + Category + '" and type "'
+                + OutType + '": both must be names Altium lists in the OutJob''s Add New Output menu');
+            Exit;
+        End;
+        Extra := ',"created":' + OutputerJson(O, CountAfter - 1);
+        Try SDoc.SetModified(True); Except NoteWriteFailed('OutJob modified flag (save may skip it)'); End;
+    End
+    Else If Op <> 'list' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION', 'action is list, set_source or add');
+        Exit;
+    End;
+
+    Held := False;
+    If Save And (Op <> 'list') Then
+    Begin
+        Held := SaveHeldBack(Path);
+        If Not Held Then
+        Begin
+            Try Saved := SDoc.DoFileSave(''); Except Saved := False; End;
+        End;
+    End;
+    CountAfter := 0;
+    Try CountAfter := OJ.GetState_OutputerCount; Except End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"outjob_path":"' + EscapeJsonString(Path) + '"'
+        + ',"action":"' + Op + '"'
+        + ',"outputers_before":' + IntToStr(CountBefore)
+        + ',"outputers_after":' + IntToStr(CountAfter)
+        + ',"saved":' + BoolToJsonStr(Saved)
+        + ',"save_held":' + BoolToJsonStr(Held)
+        + Extra
+        + ',"outputers":' + OutputersArray(OJ) + '}');
+End;
+
+{..............................................................................}
+{ Proj_DeviceSheetFolders - the folders a project searches for device sheets, }
+{ and adding one. Params: project_path, action list | add, folder,          }
+{ include_subfolders ("true"). The project is not saved.                     }
+{..............................................................................}
+Function Proj_DeviceSheetFolders(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    Op, Folder, Rows, FPath : String;
+    Sub, FSub : Boolean;
+    I, N, Before : Integer;
+    F : IDeviceSheetFolder;
+Begin
+    Project := ProjectFromParams(Params);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found (give project_path or focus one)');
+        Exit;
+    End;
+    Op := LowerCase(ExtractJsonValue(Params, 'action'));
+    If Op = '' Then Op := 'list';
+    Before := 0;
+    Try Before := Project.DM_DeviceSheetFolderCount; Except End;
+    If Op = 'add' Then
+    Begin
+        Folder := ExtractJsonValue(Params, 'folder');
+        Sub := LowerCase(ExtractJsonValue(Params, 'include_subfolders')) <> 'false';
+        If Folder = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'folder is required');
+            Exit;
+        End;
+        Try Project.DM_AddDeviceSheetFolder(Folder, Sub); Except End;
+    End
+    Else If Op <> 'list' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION', 'action is list or add');
+        Exit;
+    End;
+    Rows := '';
+    N := 0;
+    Try N := Project.DM_DeviceSheetFolderCount; Except End;
+    For I := 0 To N - 1 Do
+    Begin
+        F := Nil;
+        Try F := Project.DM_DeviceSheetFolders(I); Except F := Nil; End;
+        If F = Nil Then Continue;
+        FPath := ''; FSub := False;
+        Try FPath := F.DM_FolderPath; Except End;
+        Try FSub := F.DM_IncludeSubFolders; Except End;
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + '{"folder":"' + EscapeJsonString(FPath) + '","include_subfolders":'
+            + BoolToJsonStr(FSub) + '}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"'
+        + ',"action":"' + Op + '"'
+        + ',"count_before":' + IntToStr(Before)
+        + ',"count":' + IntToStr(N)
+        + ',"folders":[' + Rows + ']}');
+End;
+
+{..............................................................................}
+{ Proj_VcsBinding - whether the project is bound to version control, as far  }
+{ as a script can see it: the binding object and whether it is connected.   }
+{..............................................................................}
+Function Proj_VcsBinding(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    VP : Variant;
+    Bound, Connected, GotConn, GotBinding : Boolean;
+Begin
+    Project := ProjectFromParams(Params);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found (give project_path or focus one)');
+        Exit;
+    End;
+    Bound := False; Connected := False; GotConn := False; GotBinding := False;
+    VP := Nil;
+    Try
+        VP := Project.DM_GetVCSProject;
+        GotBinding := True;
+    Except
+        VP := Nil;
+    End;
+    Try Bound := VP <> Nil; Except Bound := False; End;
+    If Bound Then
+    Begin
+        Try
+            Connected := VP.GetConnected;
+            GotConn := True;
+        Except
+            GotConn := False;
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"'
+        + ',"binding_read":' + BoolToJsonStr(GotBinding)
+        + ',"bound":' + BoolToJsonStr(Bound)
+        + ',"connected_read":' + BoolToJsonStr(GotConn)
+        + ',"connected":' + BoolToJsonStr(Connected) + '}');
+End;
+
+{..............................................................................}
+{ Proj_DrawingUpdate - open a Draftsman drawing (.PCBDwf) and run its own     }
+{ Import Changes From Board (PcbDrawing:UpdateBoard). Params: drawing_path,  }
+{ save ("true" saves the drawing afterwards).                                }
+{..............................................................................}
+Function Proj_DrawingUpdate(Params : String; RequestId : String) : String;
+Var
+    Path : String;
+    Doc : IServerDocument;
+    Opened, Save, Saved, Held, ModBefore, ModAfter : Boolean;
+Begin
+    Path := ExtractJsonValue(Params, 'drawing_path');
+    Save := LowerCase(ExtractJsonValue(Params, 'save')) = 'true';
+    If (Path = '') Or Not FileExists(Path) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'Drawing not found: ' + Path);
+        Exit;
+    End;
+    Opened := False;
+    Doc := Nil;
+    Try Doc := Client.GetDocumentByPath(Path); Except Doc := Nil; End;
+    If Doc = Nil Then
+    Begin
+        Try Doc := Client.OpenDocument('PcbDrawing', Path); Except Doc := Nil; End;
+        Opened := Doc <> Nil;
+    End;
+    If Doc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPENED', 'Altium could not open the drawing: ' + Path);
+        Exit;
+    End;
+    Try Client.ShowDocument(Doc); Except End;
+    ModBefore := False;
+    Try ModBefore := Doc.Modified; Except End;
+    ResetParameters;
+    RunProcess('PcbDrawing:UpdateBoard');
+    ModAfter := False;
+    Try ModAfter := Doc.Modified; Except End;
+    Saved := False;
+    Held := False;
+    If Save Then
+    Begin
+        Held := SaveHeldBack(Path);
+        If Not Held Then
+        Begin
+            Try Saved := Doc.DoFileSave(''); Except Saved := False; End;
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"drawing_path":"' + EscapeJsonString(Path) + '"'
+        + ',"opened":' + BoolToJsonStr(Opened)
+        + ',"modified_before":' + BoolToJsonStr(ModBefore)
+        + ',"modified_after":' + BoolToJsonStr(ModAfter)
+        + ',"saved":' + BoolToJsonStr(Saved)
+        + ',"save_held":' + BoolToJsonStr(Held) + '}');
+End;
+
+{..............................................................................}
 { CloseRunOutJobs - close the OutJobs an earlier proj_run_outjob opened,      }
 { except the one about to run. A run with a second OutJob still open (the     }
 { previous board's) stopped the script inside GenerateReport, after its files }
@@ -9871,6 +10228,10 @@ Begin
         'export_dxf':        Result := Proj_ExportDXF(Params, RequestId);
         'export_image':      Result := Proj_ExportImage(Params, RequestId);
         'get_outjob_containers': Result := Proj_GetOutJobContainers(Params, RequestId);
+        'outjob_edit':       Result := Proj_OutJobEdit(Params, RequestId);
+        'device_sheet_folders': Result := Proj_DeviceSheetFolders(Params, RequestId);
+        'vcs_binding':       Result := Proj_VcsBinding(Params, RequestId);
+        'drawing_update':    Result := Proj_DrawingUpdate(Params, RequestId);
         'run_outjob':        Result := Proj_RunOutJob(Params, RequestId);
         'get_variants':      Result := Proj_GetVariants(Params, RequestId);
         'get_variant_matrix': Result := Proj_GetVariantMatrix(Params, RequestId);
