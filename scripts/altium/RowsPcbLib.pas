@@ -27,14 +27,15 @@ Begin
         + '|keepout:b:r|selected:b:r';
 End;
 
-{ A track's length in coordinates, as a Double (the square of a board-sized }
-{ difference does not fit an Integer).                                       }
+{ A track's length in coordinates. Reals from the first read: the Var types }
+{ do not hold in DelphiScript, so Track.X2 - Track.X1 stays an Integer and   }
+{ its square wraps past 46341 (a track 4.6 mil long).                       }
 Function RowsTrackLength(Track : IPCB_Track) : Double;
 Var
     DX, DY : Double;
 Begin
-    DX := Track.X2 - Track.X1;
-    DY := Track.Y2 - Track.Y1;
+    DX := Track.X2 * 1.0 - Track.X1 * 1.0;
+    DY := Track.Y2 * 1.0 - Track.Y1 * 1.0;
     Result := Sqrt(DX * DX + DY * DY);
 End;
 
