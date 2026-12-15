@@ -11135,7 +11135,9 @@ def register_pcb_tools(mcp):
 
         Returns:
             Dict with ``placed`` (count), ``failed`` (count), ``total``,
-            ``label_layers_unknown`` (texts whose layer was not found).
+            ``missing_footprints`` (footprints the library did not give;
+            those parts are not placed), ``label_layers_unknown`` (texts
+            whose layer was not found).
         """
         recs: list[str] = []
         for p in placements:

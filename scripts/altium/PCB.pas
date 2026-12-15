@@ -13708,46 +13708,31 @@ End;
 { PCB_GetUnroutedNets - Get nets with unrouted connections (ratsnest lines)  }
 {..............................................................................}
 
-{ Have Altium re-derive the ratsnest of every net that has a connection   }
-{ line, as it does after an edit. Boards whose nets were all joined were  }
-{ reported with open connections, a routed public board with 25 on GND:   }
-{ the stored lines had not been brought up to date. Kept apart and run    }
-{ only when asked: AnalyzeNet had not been called                         }
-{ from a script here, and a build without it fails this call alone.        }
+{ Have Altium re-derive the ratsnest of every net on the board, as it does }
+{ after an edit. Stored lines go out of date both ways: a routed board     }
+{ read 25 open connections on GND, and a net whose line was gone read as  }
+{ joined. Every net, not only those with a line: a net without one could  }
+{ never get it back. Kept apart and run only when asked: a build         }
+{ without AnalyzeNet fails this call alone.                                }
 Procedure ReanalyzeConnectedNets(Board : IPCB_Board);
 Var
     Iter : IPCB_BoardIterator;
-    Conn : IPCB_Connection;
     Net : IPCB_Net;
-    Names : TStringList;
-    I : Integer;
 Begin
-    Names := TStringList.Create;
     Iter := Board.BoardIterator_Create;
     Try
-        Iter.AddFilter_ObjectSet(MkSet(eConnectionObject));
+        Iter.AddFilter_ObjectSet(MkSet(eNetObject));
         Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
         Iter.AddFilter_Method(eProcessAll);
-        Conn := Iter.FirstPCBObject;
-        While Conn <> Nil Do
+        Net := Iter.FirstPCBObject;
+        While Net <> Nil Do
         Begin
-            Try
-                If Conn.Net <> Nil Then
-                Begin
-                    If Names.IndexOf(Conn.Net.Name) < 0 Then Names.Add(Conn.Net.Name);
-                End;
-            Except End;
-            Conn := Iter.NextPCBObject;
+            Try Board.AnalyzeNet(Net); Except End;
+            Net := Iter.NextPCBObject;
         End;
     Finally
         Board.BoardIterator_Destroy(Iter);
     End;
-    For I := 0 To Names.Count - 1 Do
-    Begin
-        Net := FindNetByName(Board, Names[I]);
-        If Net <> Nil Then Board.AnalyzeNet(Net);
-    End;
-    Names.Free;
 End;
 
 Function PCB_GetUnroutedNets(Params : String; RequestId : String) : String;
@@ -17731,6 +17716,51 @@ Begin
         + '"net":"' + EscapeJsonString(NetStr) + '"}');
 End;
 
+{ Primitives a component holds besides its designator and comment texts:     }
+{ none means no footprint came with it.                                       }
+Function ComponentPrimitiveCount(Comp : IPCB_Component) : Integer;
+Var
+    It : IPCB_GroupIterator;
+    P : IPCB_Primitive;
+    N : Integer;
+Begin
+    N := 0;
+    It := Comp.GroupIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(ePadObject, eTrackObject, eArcObject, eFillObject,
+            eRegionObject, eComponentBodyObject, eViaObject));
+        P := It.FirstPCBObject;
+        While P <> Nil Do
+        Begin
+            N := N + 1;
+            P := It.NextPCBObject;
+        End;
+    Finally
+        Comp.GroupIterator_Destroy(It);
+    End;
+    Result := N;
+End;
+
+{ Load a footprint into a new component. FileName names the PcbLib itself;  }
+{ SourceComponentLibrary names a component library (IntLib, DbLib) and      }
+{ finds the footprint by name among the installed libraries, so it is the  }
+{ second try. False when neither brought any primitive.                     }
+Function LoadFootprintInto(Comp : IPCB_Component; Footprint, LibRef, LibPath : String) : Boolean;
+Var
+    Loaded : Boolean;
+Begin
+    Try Comp.LoadFromLibrary('FootPrint=' + Footprint + '|FileName=' + LibPath); Except End;
+    If ComponentPrimitiveCount(Comp) = 0 Then
+    Begin
+        Try
+            Comp.LoadFromLibrary('SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
+                + '|SourceComponentLibrary=' + LibPath);
+        Except End;
+    End;
+    Loaded := ComponentPrimitiveCount(Comp) > 0;
+    Result := Loaded;
+End;
+
 {..............................................................................}
 { PCB_PlaceComponent - Place a footprint from a PcbLib directly onto the      }
 { board, WITHOUT an ECO. This is the scriptable substitute for Design >       }
@@ -17818,9 +17848,13 @@ Begin
         End;
 
         Comp.Board := Board;
-        LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                 + '|SourceComponentLibrary=' + LibPath;
-        Comp.LoadFromLibrary(LoadStr);
+        If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+        Begin
+            PCBServer.DestroyPCBObject(Comp);
+            Result := BuildErrorResponse(RequestId, 'FOOTPRINT_NOT_FOUND',
+                'No footprint ' + Footprint + ' was loaded from ' + LibPath + '; nothing was placed');
+            Exit;
+        End;
         { Side, then turn, then origin: the origin is assigned last so it }
         { lands exactly, whatever the side and the turn did to it.      }
         Comp.Layer := CompLayer;
@@ -17990,7 +18024,7 @@ Var
     Net : IPCB_Net;
     PlacementsStr, BoardPathStr, OnePlace, Remaining, LoadStr : String;
     Footprint, LibPath, LibRef, Designator, Comment, LayerStr : String;
-    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers : String;
+    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers, MissingFp : String;
     PlacedCount, FailedCount, SepPos, LabelsOff : Integer;
     X, Y : Double;
     Rotation : Double;
@@ -17998,6 +18032,7 @@ Var
 Begin
     BoardPathStr  := ExtractJsonValue(Params, 'board_path');
     PlacementsStr := ExtractJsonValue(Params, 'placements');
+    MissingFp := '';
     LabelsOff := 0;
     Board := ResolvePCBBoard(BoardPathStr);
     If Board = Nil Then
@@ -18069,9 +18104,15 @@ Begin
             End;
 
             Comp.Board := Board;
-            LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                     + '|SourceComponentLibrary=' + LibPath;
-            Comp.LoadFromLibrary(LoadStr);
+            If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+            Begin
+                PCBServer.DestroyPCBObject(Comp);
+                FailedCount := FailedCount + 1;
+                If MissingFp = '' Then MissingFp := Footprint
+                Else If Pos(Footprint, MissingFp) = 0 Then
+                    MissingFp := MissingFp + ', ' + Footprint;
+                Continue;
+            End;
             { Side, then turn, then origin: the origin is assigned last so it }
             { lands exactly, whatever the side and the turn did to it.      }
             Comp.Layer := CompLayer;
@@ -18127,6 +18168,7 @@ Begin
         '{"placed":' + IntToStr(PlacedCount)
         + ',"failed":' + IntToStr(FailedCount)
         + ',"unknown_layers":"' + EscapeJsonString(BadLayers) + '"'
+        + ',"missing_footprints":"' + EscapeJsonString(MissingFp) + '"'
         + ',"label_layers_unknown":' + IntToStr(LabelsOff)
         + ',"total":' + IntToStr(PlacedCount + FailedCount) + '}');
 End;
