@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """No Pascal function squares a raw coordinate difference.
 
 DelphiScript ignores Var types: ``DX := Track.X2 - Track.X1`` leaves DX an
