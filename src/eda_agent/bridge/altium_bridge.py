@@ -245,6 +245,27 @@ def _trace_log(workspace_dir: Path, msg: str) -> None:
         pass
 
 
+REPLY_DIR_ENV = "EDA_AGENT_REPLY_DIR"
+
+
+def _capture_reply(command: str, params: dict, reply: Any) -> None:
+    """With EDA_AGENT_REPLY_DIR naming a folder, write each bridge reply there
+    whole, with its command and parameters, one JSON file per call.
+    activity.log keeps only the first 200 characters of a reply. Off by
+    default; never raises."""
+    folder = os.environ.get(REPLY_DIR_ENV, "").strip()
+    if not folder:
+        return
+    try:
+        path = Path(folder)
+        path.mkdir(parents=True, exist_ok=True)
+        name = f"{time.time():.3f}_{re.sub(r'[^A-Za-z0-9_.-]', '_', command)}.json"
+        body = {"command": command, "params": params, "reply": reply}
+        (path / name).write_text(json.dumps(body, default=str), encoding="utf-8")
+    except (OSError, TypeError, ValueError):  # a debug copy never fails the call
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Event-driven response pickup (Windows).
 #
@@ -2213,7 +2234,10 @@ class AltiumBridge:
         if timeout is None:
             timeout = self.config.poll_timeout
         self._ensure_keepalive()
-        return self._execute_command(command, one_spelling(params or {}), timeout)
+        params = one_spelling(params or {})
+        result = self._execute_command(command, params, timeout)
+        _capture_reply(command, params, result)
+        return result
 
     @contextlib.contextmanager
     def expecting(self, title: str):
@@ -2379,14 +2403,16 @@ class AltiumBridge:
                    f"CALL cmd={command} tag={_SESSION_TAG}")
         loop = asyncio.get_running_loop()
         # The caller's context, so the request carries its turn mark.
+        sent = one_spelling(params or {})
         result = await loop.run_in_executor(
             _executor,
             contextvars.copy_context().run,
             self._execute_command,
             command,
-            one_spelling(params or {}),
+            sent,
             timeout,
         )
+        _capture_reply(command, sent, result)
         if _wants_board_in_view(command):
             try:
                 await loop.run_in_executor(
