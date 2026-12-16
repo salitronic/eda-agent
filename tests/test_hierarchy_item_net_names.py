@@ -50,13 +50,32 @@ def test_physical_names_come_from_the_physical_documents():
 
 def test_items_are_matched_by_sheet_kind_and_place():
     key = _routine("HierItemKey")
-    assert "LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y)" in key
+    assert "Spot := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y)" in key
     assert "Item.DM_LocationX" in key and "Item.DM_LocationY" in key
+
+
+def test_members_at_one_spot_are_told_apart_by_their_order():
+    """A harness port is one item per member, all at one spot: each member's physical nets are its own (seen on
+    AD 26.12: seven members of one harness port each listed all seven physical nets). Members are told apart by
+    their local net name, which the physical copies share; the order differs between the logical and physical
+    documents (a repeated oscillator sheet put the bus row last on the physical copies). The order count only
+    separates items that agree on all of that."""
+    key = _routine("HierItemKey")
+    assert "Try Local := Item.DM_NetName; Except End;" in key
+    assert "+ '|' + Local;" in key
+    assert "If Seen[I] = Spot Then Inc(Nth);" in key
+    assert key.index("Inc(Nth)") < key.index("Seen.Add(Spot);") < key.index("Result := Spot + '|' + IntToStr(Nth);")
+    # One list per physical document, and one per logical sheet, freed after.
+    phys = _routine("HierPhysicalNets")
+    assert phys.index("If Physical = Nil Then Continue;") < phys.index("Seen := TStringList.Create;")
+    assert "Key := HierItemKey(FileName, Key, Item, Seen);" in phys and "Seen.Free;" in phys
+    body = _routine("Proj_GetHierarchy")
+    assert body.index("Seen := TStringList.Create;") < body.index("Ports := '';") < body.index("Seen.Free;")
 
 
 def test_each_item_carries_both_names_and_its_place():
     body = _routine("HierItemJson")
-    assert "At := Keys.IndexOf(HierItemKey(FileName, Kind, Item));" in body
+    assert "At := Keys.IndexOf(HierItemKey(FileName, Kind, Item, Seen));" in body
     assert "JsonRaw('physical', '[' + Copies + ']')" in body
     assert "JsonStr('net', NetName)" in body
     assert "JsonStr('port_name', PortName)" in body
@@ -69,6 +88,6 @@ def test_each_item_carries_both_names_and_its_place():
 def test_the_handler_maps_once_and_frees_the_lists():
     body = _routine("Proj_GetHierarchy")
     assert body.index("SmartCompile(Project);") < body.index("HierPhysicalNets(Project, Keys, Vals, Misses);")
-    assert "HierItemJson(Item, FileName, 'port', Keys, Vals, Misses)" in body
-    assert "HierItemJson(Item, FileName, 'entry', Keys, Vals, Misses)" in body
+    assert "HierItemJson(Item, FileName, 'port', Keys, Vals, Seen, Misses)" in body
+    assert "HierItemJson(Item, FileName, 'entry', Keys, Vals, Seen, Misses)" in body
     assert body.index("Finally") < body.index("Keys.Free;") < body.rindex("End;")

@@ -3361,19 +3361,33 @@ Begin
 End;
 
 {..............................................................................}
-{ HierItemKey - where a compiled port or sheet entry sits: its sheet file,   }
-{ kind and location in internal units. The same item on a sheet's logical   }
-{ document and on each of its physical documents (one per channel) shares   }
-{ the key.                                                                    }
+{ HierItemKey - which compiled port or sheet entry this is: its sheet file, }
+{ kind, location in internal units and local net name (DM_NetName), then    }
+{ its place among the items with all of those. A harness port or entry is  }
+{ one item per member, all at one spot, told apart by the member's local    }
+{ net name: the logical and physical documents list the members in         }
+{ different orders. The same item on a sheet's logical document and on     }
+{ each of its physical documents (one per channel) shares the key. Seen    }
+{ holds the keys already met on this document; the caller makes one list   }
+{ per document.                                                             }
 {..............................................................................}
-Function HierItemKey(FileName : String; Kind : String; Item : INetItem) : String;
+Function HierItemKey(FileName : String; Kind : String; Item : INetItem;
+    Seen : TStringList) : String;
 Var
-    X, Y : Integer;
+    X, Y, I, Nth : Integer;
+    Spot, Local : String;
 Begin
-    X := 0; Y := 0;
+    X := 0; Y := 0; Local := '';
     Try X := Item.DM_LocationX; Except End;
     Try Y := Item.DM_LocationY; Except End;
-    Result := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y);
+    Try Local := Item.DM_NetName; Except End;
+    Spot := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y)
+        + '|' + Local;
+    Nth := 0;
+    For I := 0 To Seen.Count - 1 Do
+        If Seen[I] = Spot Then Inc(Nth);
+    Seen.Add(Spot);
+    Result := Spot + '|' + IntToStr(Nth);
 End;
 
 {..............................................................................}
@@ -3394,6 +3408,7 @@ Var
     Item : INetItem;
     Count, I, J, K, At : Integer;
     FileName, Instance, Net, Key, OneCopy : String;
+    Seen : TStringList;
 Begin
     Count := 0;
     Try Count := Project.DM_PhysicalDocumentCount; Except Count := 0; End;
@@ -3402,6 +3417,8 @@ Begin
         Physical := Nil;
         Try Physical := Project.DM_PhysicalDocuments(I); Except Physical := Nil; End;
         If Physical = Nil Then Continue;
+        Seen := TStringList.Create;
+        Try
         FileName := ''; Instance := '';
         Try FileName := Physical.DM_FileName; Except Inc(Misses); End;
         Try Instance := Physical.DM_PhysicalInstanceName; Except Inc(Misses); End;
@@ -3428,7 +3445,7 @@ Begin
                 If Item = Nil Then Continue;
                 Net := '';
                 Try Net := Item.DM_FlattenedNetName; Except Inc(Misses); End;
-                Key := HierItemKey(FileName, Key, Item);
+                Key := HierItemKey(FileName, Key, Item, Seen);
                 OneCopy := JsonObj(JsonStr('instance', Instance) + ',' + JsonStr('net', Net));
                 At := Keys.IndexOf(Key);
                 If At < 0 Then
@@ -3439,6 +3456,9 @@ Begin
                 Else
                     Vals.Strings[At] := Vals.Strings[At] + ',' + OneCopy;
             End;
+        End;
+        Finally
+            Seen.Free;
         End;
     End;
 End;
@@ -3456,7 +3476,7 @@ End;
 { one name on a sheet.                                                       }
 {..............................................................................}
 Function HierItemJson(Item : INetItem; FileName : String; Kind : String;
-    Keys : TStringList; Vals : TStringList; Var Misses : Integer) : String;
+    Keys : TStringList; Vals : TStringList; Seen : TStringList; Var Misses : Integer) : String;
 Var
     Name, PortName, NetName, Electric, Copies : String;
     X, Y, At : Integer;
@@ -3468,7 +3488,7 @@ Begin
     Try Electric := Item.DM_ElectricalString; Except Inc(Misses); End;
     Try X := Item.DM_LocationX; Except Inc(Misses); End;
     Try Y := Item.DM_LocationY; Except Inc(Misses); End;
-    At := Keys.IndexOf(HierItemKey(FileName, Kind, Item));
+    At := Keys.IndexOf(HierItemKey(FileName, Kind, Item, Seen));
     If At >= 0 Then Copies := Vals.Strings[At];
     Name := PortName;
     If Name = '' Then Name := NetName;
@@ -3497,7 +3517,7 @@ Var
     ProjectPath, Items, TopName, FileName, Kind, Parents, Ports, Syms, Entries : String;
     SymFile, SymName, PName : String;
     I, J, K, Misses, Children, Sheets : Integer;
-    Keys, Vals : TStringList;
+    Keys, Vals, Seen : TStringList;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
     Workspace := GetWorkspace;
@@ -3545,6 +3565,9 @@ Begin
             End;
         Except Inc(Misses); End;
 
+        { One list of the spots met per sheet, so a harness port's members }
+        { line up with theirs on the physical documents.                  }
+        Seen := TStringList.Create;
         Ports := '';
         Try
             For J := 0 To Doc.DM_PortCount - 1 Do
@@ -3553,7 +3576,7 @@ Begin
                 Try Item := Doc.DM_Ports(J); Except Item := Nil; End;
                 If Item = Nil Then Continue;
                 If Ports <> '' Then Ports := Ports + ',';
-                Ports := Ports + HierItemJson(Item, FileName, 'port', Keys, Vals, Misses);
+                Ports := Ports + HierItemJson(Item, FileName, 'port', Keys, Vals, Seen, Misses);
             End;
         Except Inc(Misses); End;
 
@@ -3576,7 +3599,7 @@ Begin
                         Try Item := Sym.DM_SheetEntries(K); Except Item := Nil; End;
                         If Item = Nil Then Continue;
                         If Entries <> '' Then Entries := Entries + ',';
-                        Entries := Entries + HierItemJson(Item, FileName, 'entry', Keys, Vals, Misses);
+                        Entries := Entries + HierItemJson(Item, FileName, 'entry', Keys, Vals, Seen, Misses);
                     End;
                 Except Inc(Misses); End;
                 If Syms <> '' Then Syms := Syms + ',';
@@ -3587,6 +3610,7 @@ Begin
             End;
         Except Inc(Misses); End;
 
+        Seen.Free;
         If Items <> '' Then Items := Items + ',';
         Items := Items + JsonObj(JsonStr('file', FileName) + ','
             + JsonRaw('parents', '[' + Parents + ']') + ','
