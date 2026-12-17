@@ -63,6 +63,45 @@ def _corners(p: Any, mirror: bool) -> list[tuple[float, float]]:
     return pts
 
 
+def _round_ended(p: Any, length: float, width: float, turn: float,
+                 mirror: bool) -> list[tuple[float, float]]:
+    """The outline of a shape with round ends at ``p``'s centre, ``length``
+    by ``width`` before its turn (degrees CCW): an oval land, a slot, and a
+    circle when the two are equal."""
+    r = min(length, width) / 2
+    dx, dy = length / 2 - r, width / 2 - r
+    a = math.radians(turn)
+    c, s = math.cos(a), math.sin(a)
+    pts = []
+    for k in range(48):
+        t = 2 * math.pi * (k + 0.5) / 48
+        u = r * math.cos(t) + math.copysign(dx, math.cos(t))
+        v = r * math.sin(t) + math.copysign(dy, math.sin(t))
+        x, y = float(p.x) + u * c - v * s, float(p.y) + u * s + v * c
+        pts.append((-x if mirror else x, y))
+    return pts
+
+
+def _land(p: Any, mirror: bool) -> list[tuple[float, float]]:
+    """A land's outline as it is built: round ended for a circle or an
+    oval (a round land wider than high is one), else its box."""
+    if str(getattr(p, "shape", "")).lower() in ("circle", "round", "oval"):
+        return _round_ended(p, float(p.width), float(p.height),
+                            float(getattr(p, "rotation", 0) or 0), mirror)
+    return _corners(p, mirror)
+
+
+def _hole(p: Any, mirror: bool) -> list[tuple[float, float]]:
+    """The outline of a land's drill or slot, [] for one without."""
+    hole = float(getattr(p, "hole", 0) or 0)
+    if hole <= 0:
+        return []
+    slot = max(float(getattr(p, "hole_length", 0) or 0), hole)
+    turn = float(getattr(p, "rotation", 0) or 0) \
+        + float(getattr(p, "hole_rotation", 0) or 0)
+    return _round_ended(p, slot, hole, turn, mirror)
+
+
 def built_values(pads: list[Any]) -> list[float]:
     """Distances the built lands show: sizes, gaps between land lines,
     spans, and positions from the origin, per axis."""
@@ -124,7 +163,17 @@ def draw_lands(pads: list[Any], height_px: int, view: str = "top",
     for (w, h), names in sorted(sizes.items(), key=lambda kv: -len(kv[1])):
         lines.append(f"{w:g} x {h:g} mm: {len(names)} ({', '.join(names[:6])}"
                      f"{', ...' if len(names) > 6 else ''})")
-    lines = lines[:9]
+    drills: dict[str, list[str]] = {}
+    for p in pads:
+        hole = float(getattr(p, "hole", 0) or 0)
+        slot = float(getattr(p, "hole_length", 0) or 0)
+        if hole > 0:
+            drills.setdefault(f"slot {hole:g} x {slot:g}" if slot > hole
+                              else f"hole {hole:g}", []).append(str(p.number))
+    lines = lines[:9 - min(len(drills), 3)]
+    for what, names in sorted(drills.items(), key=lambda kv: -len(kv[1]))[:3]:
+        lines.append(f"{what} mm: {len(names)} ({', '.join(names[:6])}"
+                     f"{', ...' if len(names) > 6 else ''})")
     line_h = getattr(small, "size", 11) * 1.25
     legend_h = len(lines) * line_h + 12
     scale = min((width_px - 2 * margin) / max(x_hi - x_lo, 0.2),
@@ -138,17 +187,16 @@ def draw_lands(pads: list[Any], height_px: int, view: str = "top",
         return (margin + (x - x_lo) * scale, margin + (y_hi - y) * scale)
 
     for p in pads:
-        corners = [px(*c) for c in _corners(p, mirror)]
-        if str(getattr(p, "shape", "")).lower() in ("circle", "round"):
-            (cx, cy) = px(-float(p.x) if mirror else float(p.x), float(p.y))
-            r = float(p.width) * scale / 2
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(232, 176, 96),
-                         outline=(140, 80, 20))
-        else:
-            draw.polygon(corners, fill=(232, 176, 96), outline=(140, 80, 20))
+        draw.polygon([px(*c) for c in _land(p, mirror)],
+                     fill=(232, 176, 96), outline=(140, 80, 20))
     for o in outlines:
         draw.polygon([px(-x if mirror else x, y) for x, y in o],
                      fill=(232, 176, 96), outline=(140, 80, 20))
+    for p in pads:  # over every land, so a drill shows through a joined one
+        hole = _hole(p, mirror)
+        if hole:
+            draw.polygon([px(*c) for c in hole], fill=(255, 255, 255),
+                         outline=(60, 60, 60))
     if body is not None:  # dashed, over the lands so it shows where they cross it
         (ax, ay), (cx2, cy2) = px(bx0, by1), px(bx1, by0)
         dash = max(6, int(scale * 0.25))
