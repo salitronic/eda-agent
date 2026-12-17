@@ -22620,8 +22620,60 @@ Begin
 End;
 
 
+{ PlacementRefusal - the error of a placement aimed at anything but a sheet,  }
+{ '' when it may go on.                                                       }
+{                                                                             }
+{ SchServer.GetCurrentSchDocument answers with a schematic LIBRARY when one   }
+{ is in front, and the placement routines only asked whether it was Nil.      }
+{ SEEN on AD 23.3.1, script 2026.12.12.1: lib_get_pin_list with a             }
+{ library_path brought the library forward, and the next sch_place_wires and  }
+{ sch_place_port answered success and put two wires and two ports inside the  }
+{ library symbol that was current, at sheet coordinates. The library was then }
+{ saved with them. One check here, ahead of every routine, rather than one in }
+{ each: a placement added later is covered by its name.                       }
+{                                                                             }
+{ A document that is Nil is left to the routine, which has its own error.     }
+Function PlacementRefusal(Action, Params, RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    SheetPath, Where : String;
+    Kind : Integer;
+Begin
+    Result := '';
+    If (Copy(Action, 1, 6) <> 'place_') And (Action <> 'stub_pins') Then Exit;
+
+    { The actions that place on a sheet named by path, loaded but not in front. }
+    SheetPath := '';
+    If (Action = 'place_net_label') Or (Action = 'place_power_port')
+        Or (Action = 'place_sch_component_from_library') Then
+        SheetPath := ExtractJsonValue(Params, 'sheet_path');
+
+    SchDoc := Nil;
+    Try
+        If SheetPath <> '' Then SchDoc := SchServer.GetSchDocumentByPath(SheetPath)
+        Else SchDoc := SchServer.GetCurrentSchDocument;
+    Except
+        SchDoc := Nil;
+    End;
+    If SchDoc = Nil Then Exit;
+
+    Kind := eSheet;
+    Try Kind := SchDoc.ObjectId; Except Kind := eSheet; End;
+    If Kind = eSheet Then Exit;
+
+    Where := '';
+    Try Where := SchDoc.DocumentName; Except Where := ''; End;
+    Result := BuildErrorResponse(RequestId, 'WRONG_DOC_KIND',
+        'This places on a schematic sheet, and the schematic document in use '
+        + 'is not one: ' + Where + '. Nothing was placed. Bring the sheet '
+        + 'forward with app_set_active_document first (a lib_ tool that takes '
+        + 'a library brings that library forward).');
+End;
+
 Function HandleGenericCommand(Action : String; Params : String; RequestId : String) : String;
 Begin
+    Result := PlacementRefusal(Action, Params, RequestId);
+    If Result <> '' Then Exit;
     Case Action Of
         'query_objects':    Result := Gen_QueryObjects(Params, RequestId);
         'explain_pin':      Result := Gen_ExplainPin(Params, RequestId);
