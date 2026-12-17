@@ -19254,6 +19254,11 @@ End;
 { check reported 15 false shorts (GND joined to an I2C clock). Kept: a pin   }
 { whose OwnerPartId is 0 (common to every part) or the instance's           }
 { CurrentPartID, the filter SchPinMap already applies.                        }
+{                                                                              }
+{ AND ONLY THE DISPLAY MODE IT SHOWS. A symbol drawn two ways carries a set   }
+{ of pins for each. SEEN on AD 23.3.1 with a capacitor of two modes: each pin }
+{ came back twice, so the template's netlist listed C101.1 twice and a       }
+{ junction was put where one pin met a wire.                                  }
 {..............................................................................}
 
 Function Gen_GetSchDocPins(Params : String; RequestId : String) : String;
@@ -19263,7 +19268,7 @@ Var
     Iter, PinIter : ISch_Iterator;
     Comp : ISch_Component;
     Pin : ISch_Pin;
-    PinOrient, PartId, Owner : Integer;
+    PinOrient, PartId, Owner, ShownMode, PinMode : Integer;
     PinX, PinY, PinLenMils : Double;
     First : Boolean;
     DataBlob : String;
@@ -19299,6 +19304,8 @@ Begin
             Begin
                 PartId := 0;
                 Try PartId := Comp.CurrentPartID; Except End;
+                ShownMode := 0;
+                Try ShownMode := Comp.DisplayMode; Except ShownMode := 0; End;
                 PinIter := Comp.SchIterator_Create;
                 Try
                     PinIter.AddFilter_ObjectSet(MkSet(ePin));
@@ -19307,7 +19314,10 @@ Begin
                     Begin
                         Owner := 0;
                         Try Owner := Pin.OwnerPartId; Except End;
-                        If (Owner = 0) Or (Owner = PartId) Then
+                        { A mode that cannot be read keeps the pin. }
+                        PinMode := ShownMode;
+                        Try PinMode := Pin.OwnerPartDisplayMode; Except PinMode := ShownMode; End;
+                        If ((Owner = 0) Or (Owner = PartId)) And (PinMode = ShownMode) Then
                         Begin
                         PinNum := '';
                         PinName := '';
