@@ -374,6 +374,11 @@ def filter_problem(filt: str) -> str:
         m = _FILTER_COND.fullmatch(cond)
         if not m or not _FILTER_NAME.fullmatch(m.group(1)):
             return cond
+        # <> and == are other languages' operators. Read as < and = they
+        # compare with ">passive" and "=passive", which nothing matches:
+        # a query answered 0 objects for a sheet with 32.
+        if (m.group(2), m.group(3)[:1]) in (("<", ">"), ("=", "=")):
+            return cond
     return ""
 
 
@@ -382,6 +387,10 @@ def bad_filter(cond: str, **extra: Any) -> dict[str, Any]:
     hint = ""
     if _FILTER_NAME.fullmatch(cond.strip()):
         hint = f" For a true/false property write {cond.strip()}=true."
+    elif "<>" in cond:
+        hint = f" Not equal is !=: write {cond.strip().replace('<>', '!=', 1)}."
+    elif "==" in cond:
+        hint = f" Equal is one =: write {cond.strip().replace('==', '=', 1)}."
     return {"error": f'Filter condition "{cond}" is not Name=Value. A filter is '
                      "Name=Value conditions joined by |, each matched exactly, "
                      "a number property as a number "
