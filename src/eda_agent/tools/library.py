@@ -1501,6 +1501,34 @@ def _bodies_payload(bodies: list[dict[str, Any]]) -> tuple[str, list[str]]:
     return "~~".join(ops), problems
 
 
+#: What lib_add_pins reads off a pin.
+_PIN_KEYS = frozenset({
+    "designator", "name", "x", "y", "length", "rotation", "electrical_type",
+    "hidden", "owner_part_id", "symbol_outer_edge", "symbol_inner_edge",
+    "show_name", "show_designator"})
+
+
+def _unread_pin_keys(pins: list[Any]) -> str:
+    """Why a list of pins is refused for a key nothing reads, or ''.
+
+    A dropped key gives a pin that is not what was asked for and a reply
+    that says added: five pins given ``orientation`` 90 and 270 all landed
+    pointing right. That word gets its own line, since lib_get_pin_list
+    and obj_query both use it, counted 0 to 3.
+    """
+    for i, pin in enumerate(pins):
+        unread = sorted(str(k) for k in pin if k not in _PIN_KEYS) \
+            if isinstance(pin, dict) else []
+        if not unread:
+            continue
+        hint = ("; a pin is turned with rotation, in degrees: 0 right, 90 up, "
+                "180 left, 270 down" if "orientation" in unread else "")
+        return (f"pins[{i}] ({pin.get('designator', '?')}) has no key "
+                f"{', '.join(unread)}{hint}. It takes "
+                f"{', '.join(sorted(_PIN_KEYS))}. Nothing was added")
+    return ""
+
+
 def _pins_payload(pins: list[dict[str, Any]],
                   pins_on_part: Optional[int] = None,
                   grid: int = _SCHEMATIC_GRID_MILS) -> tuple[str, int]:
@@ -3032,6 +3060,9 @@ def register_library_tools(mcp):
         if pins_on_part is not None and (type(pins_on_part) is not int or pins_on_part < 0):
             return {"ok": False, "reason": "pins_on_part is a part number, 0 or more",
                     "added": 0, "total": len(pins)}
+        unread = _unread_pin_keys(pins)
+        if unread:
+            return {"ok": False, "reason": unread, "added": 0, "total": len(pins)}
         grouped = _grouped_designators(pins)
         if grouped:
             return {"ok": False, "reason": "one pin per designator; split these: "
