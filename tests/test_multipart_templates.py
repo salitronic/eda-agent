@@ -204,7 +204,7 @@ def test_a_refused_part_stops_before_any_wire(mod, monkeypatch, tmp_path):
 
 def test_the_sheet_pin_read_keeps_only_each_instances_part():
     body = load(_ALTIUM / "Generic.pas")["Gen_GetSchDocPins"]
-    assert "If (Owner = 0) Or (Owner = PartId) Then" in body
+    assert "((Owner = 0) Or (Owner = PartId))" in body
     assert "',\"part_id\":' + IntToStr(PartId)" in body
 
 

@@ -2826,15 +2826,23 @@ End;
 { each carry EVERY pin of the symbol, the other parts' pins hidden at this }
 { instance's positions. A pin belongs to the instance when its OwnerPartId }
 { is 0 (common to all parts) or the instance's CurrentPartID.              }
+{ A symbol drawn two ways carries a set of pins for each display mode, and }
+{ shows one; a mode that cannot be read keeps the pin.                     }
 Function PinShownOn(Comp : ISch_Component; Pin : ISch_Pin) : Boolean;
 Var
-    Owner, PartId : Integer;
+    Owner, PartId, ShownMode, PinMode : Integer;
 Begin
     Owner := 0;
     PartId := 0;
     Try Owner := Pin.OwnerPartId; Except End;
     Try PartId := Comp.CurrentPartID; Except End;
     Result := (Owner = 0) Or (Owner = PartId);
+    If Not Result Then Exit;
+    ShownMode := 0;
+    Try ShownMode := Comp.DisplayMode; Except ShownMode := 0; End;
+    PinMode := ShownMode;
+    Try PinMode := Pin.OwnerPartDisplayMode; Except PinMode := ShownMode; End;
+    Result := PinMode = ShownMode;
 End;
 
 { SchDocByPathLoading - the sheet at Path, loading it when it is a file   }

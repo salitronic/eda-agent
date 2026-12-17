@@ -15387,11 +15387,14 @@ Function SchPinMap(Comp : ISch_Component) : String;
 Var
     PIter : ISch_Iterator;
     Pin : ISch_Pin;
-    PartId, Owner, Orient, PLen, PX, PY : Integer;
+    PartId, Owner, Orient, PLen, PX, PY, ShownMode, PinMode : Integer;
 Begin
     Result := ';';
     PartId := 0;
     Try PartId := Comp.CurrentPartID; Except End;
+    { PinShownOn's test, with the part and its mode read once. }
+    ShownMode := 0;
+    Try ShownMode := Comp.DisplayMode; Except ShownMode := 0; End;
     PIter := Comp.SchIterator_Create;
     Try
         PIter.AddFilter_ObjectSet(MkSet(ePin));
@@ -15400,7 +15403,9 @@ Begin
         Begin
             Owner := 0;
             Try Owner := Pin.OwnerPartId; Except End;
-            If (Owner = 0) Or (Owner = PartId) Then
+            PinMode := ShownMode;
+            Try PinMode := Pin.OwnerPartDisplayMode; Except PinMode := ShownMode; End;
+            If ((Owner = 0) Or (Owner = PartId)) And (PinMode = ShownMode) Then
             Begin
                 Orient := 0; PLen := 0; PX := 0; PY := 0;
                 Try Orient := Pin.Orientation; Except End;
