@@ -357,6 +357,32 @@ def _merge_items(items: Any, shared: dict[str, Any],
     return [{**shared, **item} for item in items]
 
 
+def _relinked(before: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    """A part's link as sch_relink_components would leave it: ``before``
+    with the fields Gen_RelinkComponents writes for these ``params``."""
+    def name(path: str) -> str:
+        return re.split(r"[\\/]", path)[-1]
+
+    kind, after = params["kind"], dict(before)
+    if params["library"]:
+        after["source_library"] = name(params["library"])
+    if params["lib_ref"]:
+        after["lib_ref"] = params["lib_ref"]
+    if kind:
+        dblib = kind == "dblib"
+        after["database_table"] = params["table"] if dblib else ""
+        after["use_db_table_name"] = dblib
+        after["use_library_name"] = True
+    item = params["design_item_id"] or (params["lib_ref"] if kind else "")
+    if item:
+        after["design_item_id"] = item
+    if params["footprint"]:
+        after["footprint"] = params["footprint"]
+    if params["footprint_library"]:
+        after["footprint_library"] = name(params["footprint_library"])
+    return after
+
+
 def filter_problem(filt: str) -> str:
     """The first condition of ``filt`` that is not Name<op>Value, or ''.
 
@@ -4769,8 +4795,10 @@ def register_generic_tools(mcp):
             footprint: footprint name for the current footprint model.
             footprint_library: .PcbLib the footprint model points at.
             sheet_path: open .SchDoc; empty = the focused sheet.
-            all_sheets: every open schematic of the focused project.
-            dry_run: report what would change, write nothing.
+            all_sheets: every open schematic of the focused project;
+                ``sheets_not_open`` names the ones not looked at.
+            dry_run: write nothing; ``after`` is the link each part would
+                get, ``would_change`` how many differ.
             verify: check the target before writing (default True).
         """
         import os
@@ -4852,8 +4880,20 @@ def register_generic_tools(mcp):
             replies.append(reply)
             for part in (reply or {}).get("parts", []) or []:
                 found.add(part.get("designator"))
+                if dry_run and isinstance(part.get("before"), dict):
+                    # The script writes nothing and reads the part again, so
+                    # its ``after`` was the link as it is.
+                    part["after"] = _relinked(part["before"], params)
+        # A sheet that is not open was not looked at. With every part found
+        # on the open ones that is no failure, but it is said: a multi-part
+        # symbol can have another of its parts there.
+        closed = [r.get("sheet_path") for r in replies
+                  if r.get("error") == "SHEET_NOT_OPEN"] if all_sheets else []
+        all_found = not [d for d in names if d not in found]
         out = {
-            "success": all(r.get("success") for r in replies) and bool(found),
+            "success": bool(found) and all(
+                r.get("success") or (all_found and r.get("error") == "SHEET_NOT_OPEN"
+                                     and all_sheets) for r in replies),
             "dry_run": dry_run, "kind": kind or None,
             "lib_ref": lib_ref or None, "footprint": footprint or None,
             "matched": sum(int(r.get("matched", 0)) for r in replies),
@@ -4868,6 +4908,12 @@ def register_generic_tools(mcp):
         if row is not None:
             out["dblib_row"] = {k: row.get(k) for k in
                                 ("symbol_ref", "symbol_library", "footprints")}
+        if dry_run:
+            out["would_change"] = sum(
+                1 for p in out["parts"]
+                if isinstance(p.get("before"), dict) and p["before"] != p.get("after"))
+        if closed:
+            out["sheets_not_open"] = closed
         if not dry_run and out["changed"]:
             out["next_step"] = ("the link changed; app_update_from_libraries "
                                 "brings the sheet's symbol and parameters "
