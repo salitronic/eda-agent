@@ -6652,7 +6652,8 @@ def register_library_tools(mcp):
             vertices: Comma-separated x,y coordinate pairs.
                 Example: "0,0,100,0,100,100,0,100" creates a square with
                 vertices at (0,0), (100,0), (100,100), (0,100).
-                Minimum 3 vertices (6 values) required.
+                Minimum 3 vertices (6 values) required. "0,0;100,0;..."
+                (Vertices as obj_query returns them) is taken too.
             grid: snap grid (mils) for the vertices. A filled polygon is
                 glyph detail (e.g. a diode triangle) and doesn't need the
                 100-mil pin grid (rule 15), so the default is a finer 25
@@ -6679,6 +6680,9 @@ def register_library_tools(mcp):
         # finer than the 100-mil pin grid per rule 15) so triangles/chevrons
         # keep their shape instead of collapsing.
         try:
+            # obj_query returns Vertices as "x,y;x,y", and obj_modify takes
+            # that; here it was refused as fewer than 3 vertices.
+            vertices = ",".join(v.strip() for v in vertices.split(";") if v.strip())
             coords = [float(v.strip()) for v in vertices.split(",") if v.strip()]
             if len(coords) >= 6 and len(coords) % 2 == 0:
                 vertices = ",".join(
