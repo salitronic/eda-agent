@@ -38,3 +38,14 @@ def test_the_mode_is_read_for_each_part_before_its_pins():
     body = _body()
     assert (body.index("ShownMode := 0;") < body.index("Comp.DisplayMode")
             < body.index("PinIter := Comp.SchIterator_Create"))
+
+
+def test_the_shared_helper_and_the_pin_map_leave_it_out_too():
+    """obj_explain_pin showed two pins "2" at the end of one: the helper the
+    other sheet readers share looked at the part and not at the mode."""
+    helper = load(_ALTIUM / "Utils.pas", minimum=40)["PinShownOn"]
+    assert "Result := PinMode = ShownMode;" in helper
+    assert helper.index("If Not Result Then Exit;") < helper.index("Comp.DisplayMode")
+    assert "Except PinMode := ShownMode; End;" in helper
+    pin_map = load(_ALTIUM / "Generic.pas", minimum=40)["SchPinMap"]
+    assert "And (PinMode = ShownMode) Then" in pin_map
