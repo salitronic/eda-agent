@@ -506,13 +506,15 @@ def _walk(obj: Any, keys: frozenset[str], k: float, name_for: Callable[[str, "re
 
 
 def _length_text(text: str, k: float) -> str:
-    """Lengths written as numbers joined by commas, scaled by ``k``; text
-    that is not that is left as it is, for the tool to refuse."""
+    """Lengths written as numbers joined by commas, or as pairs joined by
+    semicolons ("x,y;x,y"), scaled by ``k``; text that is not that is left
+    as it is, for the tool to refuse."""
     if k == 1.0:
         return text
     try:
-        return ",".join(format_length(_tidy(float(part) * k))
-                        for part in text.split(","))
+        return ";".join(
+            ",".join(format_length(_tidy(float(part) * k)) for part in pair.split(","))
+            if pair.strip() else pair for pair in text.split(";"))
     except ValueError:
         return text
 
