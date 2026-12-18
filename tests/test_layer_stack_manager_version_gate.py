@@ -7,7 +7,8 @@ GetDrillPairCount and OpenDocumentFromPcb are undeclared there and halt
 the script past any Try, and reading the provider without the refresh
 answers with the stack as it was before the last change. Below AD 22 the
 handlers refuse and point at pcb_physical_stack; AD 22 to 24 are not
-measured and are let through.
+measured and are let through, except a layer's weight, which halts the
+script on AD 23.3 as well and is read from AD 24 on.
 """
 from __future__ import annotations
 
@@ -64,3 +65,22 @@ def test_a_via_spans_layers_are_read_only_where_the_members_exist(fns):
         if name != "LsmViaSpanLayers":
             assert "VSp.StartLayerId" not in other and "VSp.StopLayerId" not in other, name
     assert "LsmViaSpanLayers(VSp, ByGuid)" in fns["PCB_LayerStackManager"]
+
+
+def test_a_layers_weight_is_read_only_where_the_member_exists(fns):
+    """A layer's GetState_Weight halts the script on AD 23.3, past any Try,
+    after the layer's other values were read. It is read in a routine of
+    its own, after the version, and the handler reaches it only through
+    it; below AD 24 the layer says its weight was not read."""
+    body = fns["LsmLayerWeight"]
+    gate = body.index("If (Code > 0) And (Code < 2400) Then")
+    assert body.index("AltiumVersionCode(0)") < gate
+    assert body.index("Exit;", gate) < body.index("LI.GetState_Weight")
+    assert "JsonBool('weight_read', False)" in body
+    for name, other in fns.items():
+        if name != "LsmLayerWeight":
+            assert "GetState_Weight" not in other, name
+    handler = fns["PCB_LayerStackManager"]
+    assert "+ LsmLayerWeight(LI)" in handler
+    assert handler.index("LI.GetState_DielectricConstant") < handler.index(
+        "LsmLayerWeight(LI)") < handler.index("LI.GetState_Enabled")

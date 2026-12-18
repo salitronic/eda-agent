@@ -34259,6 +34259,25 @@ Begin
         + ',' + JsonStr('stop_layer', ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]);
 End;
 
+{ A layer's copper weight, as '"weight":..,'. On AD 23.3 a layer's            }
+{ GetState_Weight halts the script in a way no Try catches, as on AD 21.4,   }
+{ after the layer's name, type, material, thickness and dielectric constant  }
+{ were read. So it is read only from Altium 24 on, or when the version       }
+{ cannot be read; below that the layer says its weight was not read. AD 24.0 }
+{ to 24.3 are not measured and are let through.                              }
+Function LsmLayerWeight(LI : Variant) : String;
+Var
+    Code : Integer;
+Begin
+    Code := AltiumVersionCode(0);
+    If (Code > 0) And (Code < 2400) Then
+    Begin
+        Result := JsonBool('weight_read', False) + ',';
+        Exit;
+    End;
+    Result := JsonStr('weight', LI.GetState_Weight) + ',';
+End;
+
 Function PCB_LayerStackManager(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -34336,7 +34355,7 @@ Begin
                 + JsonStr('material', LI.GetState_Material) + ','
                 + JsonFloat('thickness_mils', LI.GetState_Thickness / 10000) + ','
                 + JsonStr('dielectric_constant', LI.GetState_DielectricConstant) + ','
-                + JsonStr('weight', LI.GetState_Weight) + ','
+                + LsmLayerWeight(LI)
                 + JsonBool('enabled', LI.GetState_Enabled) + ','
                 + '"properties":{' + Props + '}}';
         End;

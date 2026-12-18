@@ -3245,7 +3245,8 @@ def register_pcb_tools(mcp):
 
         Returns:
             ``layers`` (name, guid, type_id, type, material,
-            thickness_mils, dielectric_constant, weight, enabled,
+            thickness_mils, dielectric_constant, weight (weight_read
+            false below Altium 24, where it cannot be read), enabled,
             properties), ``property_names``, ``drill_pairs`` (the board's
             own pairs: name, start_layer / stop_layer ids and their names,
             micro_via, back_drill, stacks), ``stacks`` (name, id, flex,
