@@ -518,7 +518,8 @@ _PAD_CALL_FIELDS = (
     "hole_width", "hole_rotation", "plated", "paste_expansion",
     "paste_manual", "mask_expansion", "mask_bottom_expansion",
     "mask_separate", "mask_manual", "mask_from_hole_edge",
-    "paste_top_enabled", "x", "y", "new_name", "clear_name")
+    "paste_top_enabled", "mask_shape", "paste_shape", "x", "y", "new_name",
+    "clear_name")
 
 
 def _units_refusal(units: str) -> dict[str, Any] | None:
@@ -8934,7 +8935,8 @@ def register_library_tools(mcp):
              smd, layer, selected, mode, paste_expansion_mm,
              paste_expansion_source, paste_expansion_state,
              mask_expansion_mm, mask_bottom_expansion_mm, mask_separate,
-             mask_expansion_source, mask_expansion_state}]}.
+             mask_expansion_source, mask_expansion_state, mask_shape,
+             paste_shape}]}.
             selected is whether the pad is selected in the editor (what
             lib_set_pad_properties selected=True acts on); mode is the
             stack mode, 0 simple, 1 top-middle-bottom, 2 full stack.
@@ -8945,6 +8947,10 @@ def register_library_tools(mcp):
             both; mask_bottom_expansion_mm is the stored bottom value.
             *_source is 'manual' (pad override) or 'rule' (value 0; the
             rule holds it); *_state is the cache's manual/valid/invalid.
+            mask_shape / paste_shape give each side's opening: "expansion"
+            (copper grown by the expansion) or a shape the pad holds of
+            its own (round, rectangular, ...), which no expansion changes;
+            lib_set_pad_properties mask_shape="expansion" removes it.
         """
         bridge = get_bridge()
         reply = await bridge.send_command_async(
@@ -9031,6 +9037,8 @@ def register_library_tools(mcp):
         mask_manual: Optional[bool] = None,
         mask_from_hole_edge: Optional[bool] = None,
         paste_top_enabled: Optional[bool] = None,
+        mask_shape: Optional[str] = None,
+        paste_shape: Optional[str] = None,
         x: Optional[float] = None,
         y: Optional[float] = None,
         new_name: str = "",
@@ -9087,6 +9095,9 @@ def register_library_tools(mcp):
             paste_top_enabled: The top paste opening on or off; holds
                 only on a manual paste expansion (made manual first).
                 Not before Altium Designer 25.
+            mask_shape, paste_shape: "expansion" removes a shape the
+                pad holds of its own on those layers (both sides), which
+                no expansion changes; ``lib_get_pad_geometry`` names them.
             x, y: Move the pad from the footprint origin; one pad only.
             new_name: Renumber the pad.
             clear_name: True leaves the pad without a name: a pad the part
@@ -9141,6 +9152,14 @@ def register_library_tools(mcp):
             return {"success": False,
                     "error": "clear_name leaves the pad without a name, new_name "
                              "gives it one: give one of them"}
+        for key, value in (("mask_shape", mask_shape),
+                           ("paste_shape", paste_shape)):
+            if value is not None and value != "expansion":
+                return {"success": False,
+                        "error": f"{key} takes 'expansion', which removes a "
+                                 f"shape the pad holds of its own so the "
+                                 f"opening follows the copper and the "
+                                 f"expansion"}
         params: dict[str, Any] = {"footprint_name": footprint_name,
                                   "pad_name": pad_name,
                                   "library_path": library_path}
@@ -9184,6 +9203,10 @@ def register_library_tools(mcp):
         if paste_top_enabled is not None:
             # The top paste opening itself, not its expansion (issue #80).
             params["paste_top_enabled"] = "true" if paste_top_enabled else "false"
+        for key, value in (("mask_shape", mask_shape),
+                           ("paste_shape", paste_shape)):
+            if value is not None:
+                params[key] = value
         if len(params) == base:
             return {"success": False,
                     "error": "give at least one property to change"}
@@ -9207,7 +9230,8 @@ def register_library_tools(mcp):
         hole_type, hole_size, hole_width, hole_rotation, plated,
         paste_expansion, paste_manual, mask_expansion,
         mask_bottom_expansion, mask_separate, mask_manual,
-        mask_from_hole_edge, paste_top_enabled, x, y (a move, from the
+        mask_from_hole_edge, paste_top_enabled, mask_shape, paste_shape,
+        x, y (a move, from the
         footprint origin), new_name and clear_name (True: no name). ``x_mm`` / ``y_mm`` as the read
         gave them (``x_mils`` / ``y_mils`` in a mil session) guard a row: a
         pad that has moved refuses the call.
@@ -9242,7 +9266,8 @@ def register_library_tools(mcp):
                    "x_mm", "y_mm"}
         flags = {"plated", "paste_manual", "mask_separate", "mask_manual",
                  "mask_from_hole_edge", "paste_top_enabled", "clear_name"}
-        words = {"id", "shape", "stack_mode", "hole_type", "new_name"}
+        words = {"id", "shape", "stack_mode", "hole_type", "new_name",
+                 "mask_shape", "paste_shape"}
         known = lengths | numbers | flags | words
         ops = []
         for i, row in enumerate(rows):

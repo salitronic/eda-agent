@@ -232,6 +232,7 @@ eNoDielectric
 eNoDimension
 eNoERC
 eNoLayer
+eNoShape
 eNote
 eOctagonal
 ePadMode_ExternalStack

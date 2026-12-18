@@ -14030,6 +14030,36 @@ Begin
     Else If State = eCacheInvalid Then Result := 'invalid';
 End;
 
+{ The shape a pad holds of its own on one mask or paste layer: expansion  }
+{ when it has none (eNoShape), so the opening is the copper grown by the }
+{ expansion; otherwise the shape, which Altium draws instead of the      }
+{ copper outline and which no expansion value changes.                   }
+Function PadOpeningShapeName(Pad : IPCB_Pad; Layer : Integer) : String;
+Var
+    S : Integer;
+Begin
+    Result := 'unknown';
+    Try
+        S := Pad.StackShapeOnLayer[Layer];
+        If S = eNoShape Then Result := 'expansion'
+        Else If S = eRectangular Then Result := 'rectangular'
+        Else If S = eOctagonal Then Result := 'octagonal'
+        Else If S = eRoundedRectangular Then Result := 'roundrect'
+        Else If ShapeIsCustom(S) Then Result := 'custom'
+        Else Result := 'round';
+    Except End;
+End;
+
+{ The four openings of a pad as reply fields: mask_shape and paste_shape, }
+{ each with its top and bottom side.                                     }
+Function PadOpeningShapesJson(Pad : IPCB_Pad) : String;
+Begin
+    Result := ',"mask_shape":{"top":"' + PadOpeningShapeName(Pad, eTopSolder)
+        + '","bottom":"' + PadOpeningShapeName(Pad, eBottomSolder) + '"}'
+        + ',"paste_shape":{"top":"' + PadOpeningShapeName(Pad, eTopPaste)
+        + '","bottom":"' + PadOpeningShapeName(Pad, eBottomPaste) + '"}';
+End;
+
 { Lib_GetPadGeometry - full-precision pad dump for the datasheet land-pattern }
 { audit. Every dimension is emitted in MILLIMETRES as a float (datasheets     }
 { dimension land patterns metrically; the integer-mil dump used by the policy }
@@ -14311,7 +14341,8 @@ Begin
                 ',"mask_bottom_expansion_mm":' + FloatToJsonStr(ExpBottom) +
                 ',"mask_separate":' + BoolToJsonStr(ExpSeparate) +
                 ',"mask_expansion_source":"' + ExpSrc + '"' +
-                ',"mask_expansion_state":"' + CacheStateName(Pad, True) + '"}';
+                ',"mask_expansion_state":"' + CacheStateName(Pad, True) + '"'
+                + PadOpeningShapesJson(Pad) + '}';
 
             Inc(Count);
             Pad := GrpIter.NextPCBObject;
@@ -14449,6 +14480,17 @@ Begin
         Code := 'BAD_PARAM';
         Result := ('paste_manual=false hands the paste to the design rule, so a paste '
             + 'value with it would be ignored; nothing was changed');
+        Exit;
+    End;
+    If ((PadArg(Src, IsOp, 'mask_shape') <> '')
+        And (LowerCase(PadArg(Src, IsOp, 'mask_shape')) <> 'expansion'))
+        Or ((PadArg(Src, IsOp, 'paste_shape') <> '')
+        And (LowerCase(PadArg(Src, IsOp, 'paste_shape')) <> 'expansion')) Then
+    Begin
+        Code := 'BAD_PARAM';
+        Result := ('mask_shape and paste_shape take expansion, which removes a shape '
+            + 'the pad holds of its own on those layers so the opening follows the '
+            + 'copper and the expansion; nothing was changed');
         Exit;
     End;
 End;
@@ -14655,6 +14697,27 @@ Begin
         Except Ok := False; End;
     End;
 
+    { A shape of the pad's own on a mask or paste layer is drawn in place  }
+    { of the copper grown by the expansion, so it goes before any value.   }
+    If LowerCase(PadArg(Src, IsOp, 'mask_shape')) = 'expansion' Then
+    Begin
+        Try
+            Pad.SetState_StackShapeOnLayer(eTopSolder, eNoShape);
+            Pad.SetState_StackShapeOnLayer(eBottomSolder, eNoShape);
+            If (Pad.StackShapeOnLayer[eTopSolder] <> eNoShape)
+                Or (Pad.StackShapeOnLayer[eBottomSolder] <> eNoShape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+    If LowerCase(PadArg(Src, IsOp, 'paste_shape')) = 'expansion' Then
+    Begin
+        Try
+            Pad.SetState_StackShapeOnLayer(eTopPaste, eNoShape);
+            Pad.SetState_StackShapeOnLayer(eBottomPaste, eNoShape);
+            If (Pad.StackShapeOnLayer[eTopPaste] <> eNoShape)
+                Or (Pad.StackShapeOnLayer[eBottomPaste] <> eNoShape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+
     If (PadArg(Src, IsOp, 'paste_expansion') <> '')
         Or (PadArg(Src, IsOp, 'mask_expansion') <> '')
         Or (PadArg(Src, IsOp, 'mask_bottom_expansion') <> '')
@@ -14773,6 +14836,7 @@ Begin
         + ',"mask_separate":' + BoolToJsonStr(MaskSeparate(Pad))
         + ',"mask_from_hole_edge":' + EdgeStr
         + ',"paste_top_enabled":' + PadPasteTopJson(Pad)
+        + PadOpeningShapesJson(Pad)
         + ',"all_writes_ran":' + BoolToJsonStr(Ok) + '}';
 End;
 
@@ -14805,7 +14869,11 @@ End;
 { units, x_size, y_size, bottom_x_size, bottom_y_size, shape,                 }
 { corner_radius_pct, stack_mode, rotation, hole_type, hole_size, hole_width,  }
 { hole_rotation, plated, paste_expansion, paste_manual, mask_expansion,       }
-{ mask_manual, mask_from_hole_edge (all optional).                            }
+{ mask_manual, mask_from_hole_edge, mask_shape, paste_shape (all optional).    }
+{ mask_shape / paste_shape = expansion remove a shape the pad holds of its   }
+{ own on the mask or paste layers (both sides), so the opening follows the   }
+{ copper and the expansion again. MEASURED (AD 26.11): eNoShape written on   }
+{ those layers reads back and holds through a save and reopen.               }
 {..............................................................................}
 Function Lib_SetPadProperties(Params : String; RequestId : String) : String;
 Var
