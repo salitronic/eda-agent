@@ -123,6 +123,18 @@ def test_a_designator_already_on_the_sheet_is_refused_before_placing(tools):
     assert "generic.place_sch_components_from_library" not in _commands(bridge)
 
 
+def test_a_sheet_with_no_parts_places_nothing_and_is_not_refused(tools):
+    # The root of a hierarchy holds sheet symbols only. The bridge answers an
+    # empty placements list with MISSING_PARAM, so none must be sent.
+    fns, mod, mp, tmp = tools
+    bridge = _Bridge()
+    mp.setattr(mod, "get_bridge", lambda: bridge)
+    out = asyncio.run(fns["sch_draw_template"]({"parts": []}, "S.SchDoc",
+                                               png_path=str(tmp / "p.png")))
+    assert out["stage"] == "done" and out["ok"], out
+    assert "generic.place_sch_components_from_library" not in _commands(bridge)
+
+
 def test_a_short_stops_before_anything_is_placed(tools):
     fns, mod, mp, tmp = tools
     bridge = _Bridge()

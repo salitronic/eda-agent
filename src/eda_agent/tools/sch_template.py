@@ -451,8 +451,14 @@ def register_sch_template_tools(mcp):
             # another part, and a part left to chance lands wrong.
             fields.append(f"part_id={st.part_number(p)}")
             ops.append(";".join(fields))
-        placed = await _send(bridge, "generic.place_sch_components_from_library",
-                             {"placements": "~~".join(ops)})
+        if ops:
+            placed = await _send(bridge, "generic.place_sch_components_from_library",
+                                 {"placements": "~~".join(ops)})
+        else:
+            # A sheet with no part of its own, such as the root of a
+            # hierarchy that holds only sheet symbols, has nothing to place.
+            # The bridge refuses an empty placements list, so ask it for none.
+            placed = {"placed": 0}
         if _failed(placed):
             return {"ok": False, "stage": "placement", "errors": [placed.get("error")]}
         if placed.get("failed"):
