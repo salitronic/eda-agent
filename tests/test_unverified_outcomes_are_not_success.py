@@ -292,7 +292,7 @@ def test_the_focus_check_was_not_copied_into_the_untested_twin():
         "with one asserting the measured behaviour")
 
 
-def test_the_dashboard_treats_a_menu_dispatch_as_mutating(tmp_path):
+def test_the_dashboard_treats_a_menu_dispatch_as_mutating(tmp_path, monkeypatch):
     """The same wrong belief, in a third place.
 
     ``app_run_menu`` sat in the dashboard's read-only set, so the
@@ -301,16 +301,26 @@ def test_the_dashboard_treats_a_menu_dispatch_as_mutating(tmp_path):
     classification, and the path is arbitrary, so nothing about it can
     be assumed inert.
     """
+    from mcp.server.fastmcp import FastMCP
+
+    from eda_agent import server
+    from eda_agent.tools import folds, register_backend
     from eda_agent.web.dashboard import create_app
 
+    # Exercise the Altium dashboard even when the host uses another backend
+    # or advertises only tool_catalog and tool_invoke.
+    altium = FastMCP("test-menu")
+    register_backend(altium, "altium", "full")
+    monkeypatch.setattr(server, "mcp", altium)
+    assert "app_run_menu" in altium.hidden
+    assert folds.built_members("app_menu")["run"] == "app_run_menu"
     app = create_app(workspace_dir=tmp_path)
     app.testing = True
-    tools = app.test_client().get("/api/tools").get_json()["tools"]
-    by_name = {t["name"]: t for t in tools}
-
-    if "app_run_menu" not in by_name:      # backend without the tool
-        pytest.skip("app_run_menu is not registered on this backend")
-    assert by_name["app_run_menu"]["mutates"] is True, (
+    catalog = app.test_client().get("/api/tools").get_json()
+    assert catalog["ok"], catalog
+    by_name = {t["name"]: t for t in catalog["tools"]}
+    assert "app_menu" in by_name
+    assert by_name["app_menu"]["mutates"] is True, (
         "a tool that can dispatch File|Save All is not read-only")
 
 
