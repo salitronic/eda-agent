@@ -47,7 +47,8 @@ def _tool(monkeypatch, bridge):
 async def test_the_expected_dialog_is_the_answer(monkeypatch, first_unmapped):
     run = _tool(monkeypatch, _Bridge(first_unmapped))
     if first_unmapped:
-        async def declared(bridge, path):
+        async def declared(bridge, path, expect_dialog):
+            assert expect_dialog == "component links"
             return await bridge.send_command_async("generic.run_process", {})
         monkeypatch.setattr(app, "_run_declared_menu", declared, raising=False)
     out = await run("Project|Component Links", expect_dialog="component links")
