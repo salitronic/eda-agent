@@ -278,7 +278,7 @@ def _published_commit() -> str:
 def _published_moved(cached: dict) -> bool:
     """For a copy installed from git, the branch's head is not the one the
     last check saw; unreachable counts as not moved."""
-    if not cached.get("installed_commit"):
+    if not cached.get("installed_commit") or "latest_commit" not in cached:
         return False
     try:
         return _published_commit() not in ("", cached.get("latest_commit"))
@@ -342,8 +342,11 @@ def _check_package(force: bool) -> dict[str, Any]:
     # Installed from git: the commit pip recorded against the branch's head,
     # since commits land without a version bump.
     commit = _installed_commit()
-    if commit and not newer:
+    if commit:
+        # notice() checks this identity even when a higher version alone
+        # establishes the update and no remote commit lookup is needed.
         info["installed_commit"] = commit
+    if commit and not newer:
         try:
             info["latest_commit"] = _published_commit()
             newer = info["latest_commit"] not in ("", commit)
