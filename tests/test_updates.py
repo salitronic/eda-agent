@@ -163,7 +163,15 @@ def test_local_work_is_never_touched(clones, local):
         assert out["local_changes"] == ["scripts/altium/Main.pas"]
 
 
-def test_a_package_install_is_told_how(monkeypatch, tmp_path):
+@pytest.fixture
+def pip_package(monkeypatch):
+    """Use the tested package source, independent of the host installation."""
+    monkeypatch.setattr(updates, "_installer", lambda: "pip")
+    monkeypatch.setattr(updates, "_from_index", lambda: False)
+    monkeypatch.setattr(updates, "_installed_commit", lambda: "")
+
+
+def test_a_package_install_is_told_how(monkeypatch, tmp_path, pip_package):
     monkeypatch.setattr(updates, "repo_root", lambda: None)
     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.0")
@@ -174,7 +182,7 @@ def test_a_package_install_is_told_how(monkeypatch, tmp_path):
     assert updates.apply()["updated"] is False
 
 
-def test_a_package_install_hears_of_a_newer_version(monkeypatch, tmp_path):
+def test_a_package_install_hears_of_a_newer_version(monkeypatch, tmp_path, pip_package):
     monkeypatch.setattr(updates, "repo_root", lambda: None)
     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.1")
@@ -189,12 +197,27 @@ def test_a_package_install_hears_of_a_newer_version(monkeypatch, tmp_path):
 
 
 def _git_package(monkeypatch, tmp_path, installed_commit, head):
+    monkeypatch.setattr(updates, "_from_index", lambda: False)
+    monkeypatch.setattr(updates, "_installer", lambda: "pip")
     monkeypatch.setattr(updates, "repo_root", lambda: None)
     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.1")
     monkeypatch.setattr(updates, "_published_version", lambda: "0.8.1")
     monkeypatch.setattr(updates, "_installed_commit", lambda: installed_commit)
     monkeypatch.setattr(updates, "_published_commit", lambda: head[0])
+
+
+def test_git_install_keeps_its_commit_when_the_version_advances(monkeypatch, tmp_path):
+    _git_package(monkeypatch, tmp_path, "aaa", ["bbb"])
+    monkeypatch.setattr(updates, "_published_version", lambda: "0.9.0")
+    monkeypatch.setattr(updates, "_published_commit",
+                        lambda: pytest.fail("a newer version already answers the check"))
+    info = updates.check(force=True)
+    assert info["update_available"] is True
+    assert updates.notice()["latest"] == "0.9.0"
+    assert updates.check() == info
+    monkeypatch.setattr(updates, "_installed_commit", lambda: "ccc")
+    assert updates.notice() is None
 
 
 def test_a_package_installed_from_git_hears_of_new_commits(monkeypatch, tmp_path):
@@ -238,7 +261,7 @@ def test_only_a_copy_from_pypi_counts_as_from_pypi(monkeypatch, direct_url, from
     assert updates._from_index() is from_index
 
 
-def test_a_copy_from_pypi_checks_pypi_and_upgrades_from_it(monkeypatch, tmp_path):
+def test_a_copy_from_pypi_checks_pypi_and_upgrades_from_it(monkeypatch, tmp_path, pip_package):
     monkeypatch.setattr(updates, "repo_root", lambda: None)
     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.1")
@@ -254,12 +277,10 @@ def test_a_copy_from_pypi_checks_pypi_and_upgrades_from_it(monkeypatch, tmp_path
     assert "git+" not in news["next_step"]
 
 
-def test_a_copy_from_github_never_checks_pypi(monkeypatch, tmp_path):
+def test_a_copy_from_github_never_checks_pypi(monkeypatch, tmp_path, pip_package):
     monkeypatch.setattr(updates, "repo_root", lambda: None)
     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.1")
-    monkeypatch.setattr(updates, "_from_index", lambda: False)
-    monkeypatch.setattr(updates, "_installed_commit", lambda: "")
     monkeypatch.setattr(updates, "_published_version", lambda: "0.9.0")
     monkeypatch.setattr(updates, "_pypi_version",
                         lambda: pytest.fail("a GitHub copy read PyPI's version"))
