@@ -63,7 +63,8 @@ def test_sponsor_note_closes_for_good_and_only_shows_on_the_log_tab():
 
 
 def test_every_new_handler_is_defined():
-    for name in ("btn_SponsorClick", "btn_SponsorEnter", "btn_SponsorLeave",
+    for name in ("btn_LanguageClick", "pnl_SponsorResize",
+                 "btn_SponsorClick", "btn_SponsorEnter", "btn_SponsorLeave",
                  "btn_SponsorCloseClick", "btn_SponsorCloseEnter",
                  "btn_SponsorCloseLeave", "btn_SponsorHeartEnter",
                  "btn_SponsorHeartLeave", "btn_UpdateClick",

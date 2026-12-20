@@ -171,8 +171,10 @@ def test_the_config_tab_is_wired_and_painted_at_start():
                          ("Si", "'si', 'without'"), ("SiUnit", "'si', 'with'")):
         assert f"ChooseValueFormat({call})" in form[f"opt_Fmt{option}Click"]
     assert "StorePreferences(0)" in form["ChooseValueFormat"]
-    assert "PaintValueFormat(0)" in form["ShowStatusForm"]
-    assert "PaintAgentSettings(0)" in form["ShowStatusForm"]
+    show = form["ShowStatusForm"]
+    assert show.index("ApplyWindowLanguage(0)") < show.index("StatusForm.Show")
+    assert "PaintValueFormat(0)" in form["ApplyWindowLanguage"]
+    assert "PaintAgentSettings(0)" in form["ApplyWindowLanguage"]
     for option, call in (("EditsAllowed", "'edits', 'allowed'"),
                          ("EditsReadOnly", "'edits', 'readonly'"),
                          ("AutoOn", "'ui_automation', 'on'"),

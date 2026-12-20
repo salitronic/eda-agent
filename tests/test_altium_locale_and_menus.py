@@ -87,6 +87,20 @@ def test_dialog_and_menu_translations_come_from_the_install(install):
     assert altium_locale.plain_caption("工具 (&T)") == "工具"
 
 
+def test_install_dir_retries_after_altium_opens(install, monkeypatch):
+    monkeypatch.delenv(altium_locale.INSTALL_ENV)
+    monkeypatch.setattr(altium_locale.glob, "glob", lambda *_: [])
+    monkeypatch.setattr(altium_locale, "_running_altium_exe", lambda: None)
+    altium_locale._found_install.cache_clear()
+    try:
+        assert altium_locale.installed_languages() == {}
+        monkeypatch.setattr(altium_locale, "_running_altium_exe",
+                            lambda: str(install / "X2.EXE"))
+        assert altium_locale.installed_languages() == {"2052": "zh-CN"}
+    finally:
+        altium_locale._found_install.cache_clear()
+
+
 def test_translated_buttons_get_their_roles(install):
     assert dialog_driver.role_of("执行变更") == "commit"
     assert dialog_driver.role_of("确定") == "advance"

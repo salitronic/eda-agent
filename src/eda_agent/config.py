@@ -51,6 +51,84 @@ def _running_under_pytest() -> bool:
 CONFIG_FILE_NAME = "mcp_config.json"
 
 
+def _language_name(value: object) -> str:
+    """Map an Altium or Windows language name to the supported UI language."""
+    language = str(value or "").strip().casefold().replace("_", "-")
+    if language.startswith(("zh-cn", "zh-sg", "zh-hans")):
+        return "zh"
+    if "simplified chinese" in language or "chinese (china)" in language:
+        return "zh"
+    return "en"
+
+
+def _status_window_language_from_preferences(
+    preferences: dict[str, object], system_language: str,
+) -> str:
+    """Return Simplified Chinese only when Altium enables a supported locale."""
+    # AD 24 writes its localization master switch to this value. Turning
+    # the switch off leaves Use Localized Resources and Dialogs intact.
+    use_system = preferences.get("Use System Locale Language")
+    if str(use_system) == "1":
+        return _language_name(system_language)
+
+    selected = preferences.get("Localized Resources Language")
+    enabled = str(preferences.get("Use Localized Resources", "0")).casefold()
+    if enabled not in {"1", "true", "yes", "on"} or (use_system is not None and not selected):
+        return "en"
+    return _language_name(selected or system_language)
+
+
+def status_window_language() -> str:
+    """Read Altium's Localization preference and the Windows UI locale.
+
+    Altium stores the setting in the current user's product profile. Missing
+    profiles, unreadable preferences, and unsupported language packs use English.
+    """
+    if sys.platform != "win32":
+        return "en"
+    try:
+        import winreg
+
+        from .ui.altium_locale import installed_languages
+        from .web.i18n import _windows_lcid
+
+        if "zh-CN" not in installed_languages().values():
+            return "en"
+
+        root = r"Software\Altium"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, root) as altium:
+            profiles = []
+            for index in range(winreg.QueryInfoKey(altium)[0]):
+                name = winreg.EnumKey(altium, index)
+                if name.startswith("Altium Designer "):
+                    profiles.append(name)
+
+        choices = set()
+        for profile in profiles:
+            key_path = (
+                root + "\\" + profile
+                + r"\DesignExplorer\Preferences\Client\Client Preferences"
+            )
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+                    preferences = {name: value for name, value, _ in (
+                        winreg.EnumValue(key, index)
+                        for index in range(winreg.QueryInfoKey(key)[1])
+                    )}
+            except OSError:
+                continue
+            use_system = str(preferences.get("Use System Locale Language", "0")) == "1"
+            lcid = _windows_lcid(use_system)
+            windows_language = "zh-CN" if lcid in {0x0804, 0x1004} else "en"
+            choices.add(_status_window_language_from_preferences(
+                preferences, windows_language,
+            ))
+        return choices.pop() if len(choices) == 1 else "en"
+    except Exception:
+        logger.debug("Could not read Altium's Localization preference", exc_info=True)
+        return "en"
+
+
 def _default_workspace_dir() -> Path:
     """Resolve the default workspace directory."""
     override = os.environ.get("EDA_AGENT_WORKSPACE")
@@ -352,9 +430,10 @@ class AltiumConfig(BaseModel):
                     continue
             self.runtime = MCPRuntimeConfig(**merged)
             payload = dict(existing, **merged)
+            payload["ui_language"] = status_window_language()
             if existing == payload:
                 return
-            tmp = target.with_suffix(".json.tmp")
+            tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
             tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             replace_with_retry(tmp, target)
         except (OSError, PermissionError):

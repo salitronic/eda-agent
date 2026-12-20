@@ -29,7 +29,7 @@ import time
 
 import pytest
 
-from eda_agent.ui import dialog_driver as dd
+from eda_agent.ui import altium_locale, dialog_driver as dd
 from eda_agent.ui import dialog_report as dr
 from eda_agent.ui import windows as w
 
@@ -139,8 +139,10 @@ def test_it_finds_a_real_window_and_reads_its_buttons(dialog):
     assert snapshot["dialog_count"] >= 1
     mine = [d for d in snapshot["dialogs"] if d["hwnd"] == dialog.hwnd]
     assert mine, "the driver cannot see a dialog that is plainly on screen"
-    captions = {b["caption"] for b in mine[0]["buttons"]}
-    assert {"OK", "Cancel"} <= captions, captions
+    captions = {altium_locale.plain_caption(b["caption"]) for b in mine[0]["buttons"]}
+    system = altium_locale.windows_captions()
+    assert {system.get("ok", "ok"), system.get("cancel", "cancel")} <= captions, captions
+    assert {"advance", "dismiss"} <= set(dd.buttons_by_role(mine[0]))
 
 
 def test_a_dry_run_presses_nothing_on_a_real_dialog(dialog):

@@ -52,9 +52,10 @@ def test_missing_keys_are_filled_and_unknown_keys_kept(tmp_path):
     assert set(MCPRuntimeConfig().model_dump()) <= set(after)
 
 
-def test_a_corrupt_file_is_rewritten_with_defaults(tmp_path):
+def test_a_corrupt_file_is_rewritten_with_defaults(tmp_path, monkeypatch):
+    monkeypatch.setattr("eda_agent.config.status_window_language", lambda: "en")
     cfg = _cfg(tmp_path)
     cfg.config_file_path.write_text("{not json", encoding="utf-8")
     cfg.write_runtime_config()
     after = json.loads(cfg.config_file_path.read_text(encoding="utf-8"))
-    assert after == MCPRuntimeConfig().model_dump()
+    assert after == {**MCPRuntimeConfig().model_dump(), "ui_language": "en"}
