@@ -190,8 +190,41 @@ def test_cleanup_failure_cannot_skip_root_or_replace_timeout(monkeypatch, caplog
     assert caught.value is original
     proc.kill.assert_called_once()
     assert proc.wait.call_count == 2
-    wait.assert_called_once_with([child], timeout=1)
+    wait.assert_called_once()
+    assert wait.call_args.args == ([child],)
+    assert 0 < wait.call_args.kwargs["timeout"] <= ocr._CLEANUP_TIMEOUT_S
     assert caplog.records
+
+
+def test_a_slow_exit_is_waited_for_within_one_shared_limit(monkeypatch, caplog):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    clock = [100.0]
+    monkeypatch.setattr(ocr, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    killed = []
+
+    def wait(timeout):
+        if not killed:
+            raise subprocess.TimeoutExpired(["worker"], timeout)
+        if timeout < 3:
+            raise subprocess.TimeoutExpired(["worker"], timeout)
+        clock[0] += 3
+        return 1
+
+    proc = Mock(pid=123)
+    proc.wait.side_effect = wait
+    proc.kill.side_effect = lambda: killed.append(True)
+    child = Mock(pid=124)
+    monkeypatch.setattr(ocr.subprocess, "Popen", lambda *a, **k: proc)
+    monkeypatch.setattr(ocr.psutil, "Process", lambda pid: Mock(
+        children=Mock(return_value=[child])))
+    wait_procs = Mock(return_value=([child], []))
+    monkeypatch.setattr(ocr.psutil, "wait_procs", wait_procs)
+    with pytest.raises(subprocess.TimeoutExpired):
+        ocr._run_capture(["worker"], 0.1)
+    wait_procs.assert_called_once_with([child], timeout=ocr._CLEANUP_TIMEOUT_S - 3)
+    assert not caplog.records
 
 
 def test_worker_initializes_dpi_before_window_rectangle(monkeypatch):

@@ -35,6 +35,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 import psutil
 
@@ -50,6 +51,10 @@ _PW_RENDERFULLCONTENT = 0x00000002
 # PrintWindow sends work to the target UI thread and has no timeout. A
 # hung Altium command must not also hang screenshots and crash recovery.
 _CAPTURE_TIMEOUT_S = 5.0
+
+# How long a killed worker and its descendants get, together, to exit. On a
+# loaded machine Windows can take more than a second over it.
+_CLEANUP_TIMEOUT_S = 5.0
 _LOG = logging.getLogger(__name__)
 
 #: WinRT's OCR pipeline is async, and PowerShell 5.1 cannot await an
@@ -144,12 +149,14 @@ def _run_capture(command: list[str], timeout: float) -> int:
             proc.kill()
         except OSError as exc:
             _LOG.warning("capture worker termination failed: %s", exc)
+        deadline = time.monotonic() + _CLEANUP_TIMEOUT_S
         try:
-            proc.wait(timeout=1)
+            proc.wait(timeout=_CLEANUP_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as exc:
             _LOG.warning("capture worker did not exit during cleanup: %s", exc)
         try:
-            _, alive = psutil.wait_procs(children, timeout=1)
+            _, alive = psutil.wait_procs(
+                children, timeout=max(0.0, deadline - time.monotonic()))
             if alive:
                 _LOG.warning("capture descendants still alive after cleanup: %s",
                              [child.pid for child in alive])
@@ -164,7 +171,7 @@ def capture_png(hwnd: int, path: str, enlarge: int = 1, *,
 
     PrintWindow can wait forever for an unresponsive UI thread. Run it in
     a disposable hidden process, attempting to terminate its process tree on
-    timeout with up to two seconds for exit cleanup. OS-denied cleanup is
+    timeout with up to five seconds for exit cleanup. OS-denied cleanup is
     logged and cannot guarantee termination. A thread timeout cannot release
     a stalled PrintWindow call. Failed captures leave an
     existing destination untouched and remove their partial output.
