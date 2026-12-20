@@ -201,6 +201,10 @@ RESERVED_AS_NAME = {"Label", "Type", "Class", "Object", "Record", "Array",
                     # declaration block". Delphi reads index as a property
                     # directive.
                     "Index",
+                    # Measured 2026-12-20 on AD 26.12: a Boolean local
+                    # `WasModified, Saved, ReadOnly : Boolean;` stopped the
+                    # compile at its first assignment.
+                    "ReadOnly",
                     # Measured 2026-10-28 on AD 26.11: a local declared
                     # `Cu, Reference : IPCB_ElectricalLayer;` stopped the
                     # compile with "Unknown identifier: Reference".

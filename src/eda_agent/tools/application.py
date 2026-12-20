@@ -742,6 +742,10 @@ def register_application_tools(mcp):
         command is active in the editor, and ``saved`` is false then. Run
         ``app_exit_active_command`` and retry.
 
+        A file marked read-only on disk is not written: it is listed in
+        ``read_only_not_saved``, and ``saved`` is false when any of them
+        holds edits (``read_only_unsaved``).
+
         Returns:
             Dict with ``saved``, ``still_dirty``, ``libraries_left_unedited``,
             and a ``reason`` when documents remain unsaved.

@@ -1287,7 +1287,7 @@ Function App_SaveDocument(Params : String; RequestId : String) : String;
 Var
     FilePath, Reason : String;
     ServerDoc : IServerDocument;
-    WasModified, Saved : Boolean;
+    WasModified, Saved, Locked : Boolean;
     AgeBefore, AgeAfter : Integer;
 Begin
     FilePath := ExtractJsonValue(Params, 'file_path');
@@ -1312,10 +1312,14 @@ Begin
     { Edits made through the API leave Modified False; the bridge's own   }
     { record of them counts too, as it does when a document is closed.    }
     If DocWasEdited(FilePath) Then WasModified := True;
+    Locked := ReadOnlyHeld(FilePath, WasModified);
     AgeBefore := -1;
     Try If FileExists(FilePath) Then AgeBefore := FileAge(FilePath); Except End;
-    Try ServerDoc.SetModified(True); Except { the file age below decides } End;
-    Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
+    If Not Locked Then
+    Begin
+        Try ServerDoc.SetModified(True); Except { the file age below decides } End;
+        Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
+    End;
     AgeAfter := -1;
     Try If FileExists(FilePath) Then AgeAfter := FileAge(FilePath); Except End;
     Saved := (AgeAfter >= 0) And (AgeAfter > AgeBefore);
@@ -1324,7 +1328,10 @@ Begin
     If Saved Then EdForget(FilePath, 'S');
 
     Reason := '';
-    If Not Saved Then
+    If Locked Then
+        Reason := 'The file is marked read-only on disk, so no save was tried. '
+            + 'Check it out or clear its read-only attribute, then save again.'
+    Else If Not Saved Then
         Reason := 'The file did not get newer. Altium declines a save while a '
             + 'command is active in the editor, which an abandoned edit can '
             + 'leave behind with nothing on screen, and a read-only folder '
@@ -1425,6 +1432,13 @@ Begin
                 + 'workspace lookup, so when it comes back empty both report '
                 + 'zero. Use proj_save, which resolves the focused project '
                 + 'directly."}')
+        Else If (SaveAttempts = 0) And (ReadOnlyUnsaved > 0) Then
+            Result := BuildSuccessResponse(RequestId,
+                '{"saved":false,"documents_seen":' + IntToStr(Seen)
+                + ',"documents_attempted":0,"documents_written":0'
+                + ',"still_dirty":' + IntToStr(StillDirty) + Skipped
+                + ',"reason":"the edited documents are read-only on disk, so '
+                + 'nothing was written: see read_only_not_saved."}')
         Else If SaveAttempts = 0 Then
             Result := BuildSuccessResponse(RequestId,
                 '{"saved":true,"documents_seen":' + IntToStr(Seen)
@@ -1448,7 +1462,8 @@ Begin
                 + 'Unwind the active command and retry, or use proj_save."}')
         Else
             Result := BuildSuccessResponse(RequestId,
-                '{"saved":true,"documents_seen":' + IntToStr(Seen)
+                '{"saved":' + BoolToJsonStr(ReadOnlyUnsaved = 0)
+                + ',"documents_seen":' + IntToStr(Seen)
                 + ',"documents_attempted":' + IntToStr(SaveAttempts)
                 + ',"documents_written":' + IntToStr(Written)
                 + ',"still_dirty":' + IntToStr(StillDirty) + Skipped + '}');

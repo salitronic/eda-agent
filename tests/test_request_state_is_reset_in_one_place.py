@@ -44,7 +44,7 @@ SESSION = {
     # dispatcher itself).
     "EdRecord", "EdPending", "EdNoteSerial", "EdSeq", "EdJournalFailed",
     "EdQuiet",
-    "RunOutJobsOpened", "SavePassSeen", "SaveScope", "CleanLeftAlone",
+    "RemovedProjectDocs", "RunOutJobsOpened", "SavePassSeen", "SaveScope", "CleanLeftAlone",
     # Caches and counters kept across requests.
     "LastCompileTick", "LastCompiledProject", "WriteSerial", "CompiledAtSerial",
     "CommandSerial", "LoopStartTick", "DocOwners", "CastErrorCount",

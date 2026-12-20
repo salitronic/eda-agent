@@ -441,8 +441,16 @@ Begin
         ServerDoc := Client.GetDocumentByPath(LibPath);
         If ServerDoc <> Nil Then
         Begin
-            Try ServerDoc.SetModified(True); Except NoteWriteFailed('mark library modified before reload'); End;
-            Try ServerDoc.DoFileSave(''); Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
+            If ReadOnlyHeld(LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then
+            Begin
+                { Edits that cannot be written would be dropped by the reopen. }
+                If ServerDoc.Modified Or DocWasEdited(LibPath) Then Exit;
+            End
+            Else
+            Begin
+                Try ServerDoc.SetModified(True); Except NoteWriteFailed('mark library modified before reload'); End;
+                Try ServerDoc.DoFileSave(''); Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
+            End;
         End;
     Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
 
@@ -1813,6 +1821,62 @@ Begin
         <> UpperCase(StringReplace(LibPath, '/', '\', -1)) Then
         Result := 'The focused PCB library is ' + Focused + ', not ' + LibPath
             + '. Focus the library you named and retry; nothing was changed.';
+End;
+
+{ Why LibPath names no library, or '': neither open in Altium nor on disk.   }
+Function MissingLibraryProblem(LibPath : String) : String;
+Var
+    Open : IServerDocument;
+Begin
+    Result := '';
+    Open := Nil;
+    Try Open := Client.GetDocumentByPath(LibPath); Except Open := Nil; End;
+    If Open <> Nil Then Exit;
+    If FileExists(LibPath) And LooksAbsolutePath(LibPath) Then Exit;
+    Result := 'No library is open at ' + LibPath + ' and there is no such file. '
+        + 'Give library_path in full, folder included.';
+End;
+
+{ True when the current PCB or schematic library is the one at LibPath.      }
+Function LibraryIsCurrent(LibPath : String) : Boolean;
+Var
+    PcbLib : IPCB_Library;
+    SchLib : ISch_Lib;
+Begin
+    Result := False;
+    If LowerCase(ExtractFileExt(LibPath)) = '.pcblib' Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then Result := (PcbLibPathProblem(PcbLib, LibPath) = '');
+    End
+    Else
+    Begin
+        SchLib := Nil;
+        Try SchLib := SchServer.GetCurrentSchDocument; Except SchLib := Nil; End;
+        If SchLib <> Nil Then Result := SchLibIsAtPath(SchLib, LibPath);
+    End;
+End;
+
+{ Open LibPath, and show its own document when that left another in front.    }
+{ False when it is still not the current library.                            }
+Function BringLibraryForward(LibPath : String) : Boolean;
+Var
+    ServerDoc : IServerDocument;
+Begin
+    Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    ResetParameters;
+    AddStringParameter('ObjectKind', 'Document');
+    AddStringParameter('FileName', LibPath);
+    RunProcess('WorkspaceManager:OpenObject');
+    Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    ServerDoc := Nil;
+    Try ServerDoc := Client.GetDocumentByPath(LibPath); Except ServerDoc := Nil; End;
+    If ServerDoc = Nil Then Exit;
+    Try Client.ShowDocument(ServerDoc); Except End;
+    Result := LibraryIsCurrent(LibPath);
 End;
 
 { Modify one via inside a footprint (issue #84). The via is addressed by its }
@@ -23885,8 +23949,72 @@ Begin
     Try PcbLib.SetState_CurrentComponent(Cur); Except NoteWriteFailed('settle current footprint (a later walk may meet a primitive twice)'); End;
 End;
 
+{ The commands that open library_path and then work on whichever library    }
+{ Altium has current. The rest resolve the library by path or check it       }
+{ themselves.                                                                }
+Function LibActionOpensNamedLibrary(Action : String) : Boolean;
+Begin
+    Result := (Action = 'get_mech_layers')
+           Or (Action = 'add_footprint_text')
+           Or (Action = 'get_footprints')
+           Or (Action = 'bodies_to_generic')
+           Or (Action = 'get_footprint_pads')
+           Or (Action = 'get_library_geometry')
+           Or (Action = 'set_designator')
+           Or (Action = 'set_designators')
+           Or (Action = 'convert_designators_to_stroke')
+           Or (Action = 'probe_designator')
+           Or (Action = 'delete_footprint')
+           Or (Action = 'rename_footprint')
+           Or (Action = 'set_footprint_description')
+           Or (Action = 'probe_footprint')
+           Or (Action = 'get_pad_geometry')
+           Or (Action = 'set_pad_properties')
+           Or (Action = 'set_pad_geometry')
+           Or (Action = 'get_footprint_primitives')
+           Or (Action = 'delete_footprint_primitives')
+           Or (Action = 'set_3d_body')
+           Or (Action = 'export_model_step')
+           Or (Action = 'set_mech_layers')
+           Or (Action = 'batch_set_params')
+           Or (Action = 'batch_rename')
+           Or (Action = 'delete_component')
+           Or (Action = 'rename_component');
+End;
+
+{ The error to answer with when library_path cannot be worked on, or ''.     }
+{ A path that is neither open nor on disk is refused before anything opens   }
+{ it: OpenObject makes a new, empty library of that name (AD 26.12). Then,   }
+{ for the commands above, the named library is brought forward here and must }
+{ be the one Altium has current, or the command would read or write another. }
+Function NamedLibraryProblem(Action : String; Params : String; RequestId : String) : String;
+Var
+    LibPath, Ext, Problem : String;
+Begin
+    Result := '';
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    If LibPath = '' Then Exit;
+    Ext := LowerCase(ExtractFileExt(LibPath));
+    If (Ext <> '.pcblib') And (Ext <> '.schlib') Then Exit;
+    { A library whose file is gone can still be taken off the installed list. }
+    If Action = 'uninstall_library' Then Exit;
+    Problem := MissingLibraryProblem(LibPath);
+    If Problem <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_NOT_FOUND', Problem);
+        Exit;
+    End;
+    If Not LibActionOpensNamedLibrary(Action) Then Exit;
+    If Not BringLibraryForward(LibPath) Then
+        Result := BuildErrorResponse(RequestId, 'WRONG_LIBRARY',
+            'Altium did not bring ' + LibPath + ' forward: the active document is "'
+            + CurrentFocusedDocPath(0) + '". Nothing was read or changed. '
+            + 'Focus the library with app_set_active_document and retry.');
+End;
+
 Function HandleLibraryCommand(Action : String; Params : String; RequestId : String) : String;
 Var
+    LibraryProblem : String;
     SweepLibs, SweepAction, OnePath, OneParams, OneReply : String;
     ItemsJson, DataJson, ErrJson, OkStr : String;
     SavedFocus : String;
@@ -24024,6 +24152,14 @@ Begin
       the calls that already went wrong. }
     SavedFocus := '';
     If LibActionIsReadOnly(Action) Then SavedFocus := CurrentFocusedDocPath(0);
+
+    LibraryProblem := NamedLibraryProblem(Action, Params, RequestId);
+    If LibraryProblem <> '' Then
+    Begin
+        RestoreFocusedDoc(SavedFocus);
+        Result := LibraryProblem;
+        Exit;
+    End;
 
     Case Action Of
         'create_symbol':        Result := Lib_CreateSymbol(Params, RequestId);

@@ -18046,6 +18046,12 @@ Begin
     Done := False;
     If Mode = 'save' Then
     Begin
+        If ReadOnlyHeld(FilePath, True) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'READ_ONLY',
+                FilePath + ' is marked read-only on disk, so it was not saved');
+            Exit;
+        End;
         Try
             ServerDoc.SetModified(True);
             ServerDoc.DoFileSave('');

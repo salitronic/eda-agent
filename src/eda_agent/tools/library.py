@@ -613,7 +613,8 @@ def _unchecked_lands(footprint_name: str, count: int,
 async def _footprint_pads(bridge, footprint_name: str, near: str = "",
                           docs: Any = None) -> tuple[Optional[list[dict[str, Any]]], str]:
     """The pads of ``footprint_name`` from the first open .PcbLib that
-    holds it, and that library; ``(None, "")`` when none does. Libraries
+    holds it, and that library. When none does, ``None`` and why each open
+    library that could not be read was not ("" when all were). Libraries
     in the folder of ``near`` (the symbol's SchLib) are tried first, so
     other open libraries are only read when the footprint is not there.
     ``docs`` is the open-document list when the caller has read it."""
@@ -630,17 +631,20 @@ async def _footprint_pads(bridge, footprint_name: str, near: str = "",
                    if isinstance(d, dict)
                    and str(d.get("file_path") or "").lower().endswith(".pcblib")},
                   key=lambda f: (os.path.dirname(f).lower() != folder, f.lower()))
+    unread = []
     for lib in libs:
         try:
             got = await bridge.send_command_async(
                 "library.get_pad_geometry",
                 {"footprint_name": footprint_name, "library_path": lib})
-        except AltiumError:
+        except AltiumError as exc:
+            if getattr(exc, "code", "") != "NO_FOOTPRINT":
+                unread.append(f"{lib} ({exc})")
             continue
         if isinstance(got, dict) and isinstance(got.get("pads"), list) and (
                 str(got.get("name") or footprint_name).lower() == footprint_name.lower()):
             return got["pads"], lib
-    return None, ""
+    return None, "; ".join(unread)
 
 
 async def _link_footprint(component_name: str, footprint_name: str, replace: bool,
@@ -668,7 +672,8 @@ async def _link_footprint(component_name: str, footprint_name: str, replace: boo
                 "if_the_user_insists": if_the_user_insists("pins_pads"), "reason": (
                 f"no open .PcbLib holds {footprint_name!r}, so its pads "
                 "cannot be compared with the symbol's pins: open the "
-                "library that holds it and link again")}
+                "library that holds it and link again"
+                + (f". Not read: {where}" if where else ""))}
         await _bring_schlib_forward(bridge)
         pins = await bridge.send_command_async(
             "library.get_pin_list",

@@ -1,4 +1,4 @@
-# Release verification: 2026.12.18.1
+# Release verification: 2026.12.20.3
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -272,6 +272,9 @@ works elsewhere cannot be an undeclared identifier:
 | 98, via IPC-4761 type | `ViaStructureType` written on a board via and a footprint via, read back through `ViaStructure.StructureType` | no, new (the read members were already used by pcb.via_structures) | medium, a new member; ran live on AD 26.12 on scratch copies (rows, set_via_properties, add_footprint_vias), kept after save and reopen; not tried on AD 25 |
 | 99, directive names | `Name` on a parameter set and a probe, through the generic writer | yes, `NewParamSet` writes it on a parameter set | low; ran live on AD 26.12, read back; not run on AD 25 |
 | 101, pad mask and paste shape | `SetState_StackShapeOnLayer` with eNoShape on a pad's mask and paste layers, read back through `StackShapeOnLayer` | yes, `Library.pas` and `PCB.pas` write it on copper layers (roundrect pads) | low; ran live on AD 26.11 on a scratch PcbLib, kept after save and reopen |
+| 102, read-only files are not saved | `FileGetAttr` on a document before it is saved | no | low; a misread attribute leaves a file unsaved and names it |
+| 103, a named library is the one worked on | `NamedLibraryProblem` before the commands that use the current library | no | low; a library Altium will not bring forward is refused and nothing is changed |
+| 104, reading a saved project file leaves the open sheets alone | `DropStandIns` and the stand-in files under the workspace | no | medium; a project with documents on another drive still shares those with the copy |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -446,7 +449,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.18.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.20.3`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.
@@ -4981,3 +4984,45 @@ the expansion, so no expansion value changes the opening.
    and reopen the library: it still reads `expansion`.
 3. **Refusal.** `mask_shape=rectangular` is refused before anything is
    sent.
+
+## 102. Read-only files are not saved
+
+New: a save asks first whether the file is marked read-only on disk. One
+that is gets no save, so Altium raises no "Access to the path ... is denied"
+box, and the reply names it in `read_only_not_saved`.
+
+1. **Save all.** Open a scratch project with two sheets, mark one file
+   read-only, draw a wire on it, `app_save_all`: no dialog, `saved` false,
+   the sheet under `read_only_not_saved`, `read_only_unsaved` 1.
+2. **Close.** `proj_close` with save is refused, the project stays open and
+   the wire is still on the sheet.
+3. **Writable again.** Clear the attribute, `app_save_all`: `saved` true.
+   Close and reopen: the wire is there.
+
+## 103. A named library is the one worked on
+
+New: a command given `library_path` refuses a path that is neither open nor
+on disk (`LIBRARY_NOT_FOUND`), and one whose library Altium does not bring
+forward (`WRONG_LIBRARY`, naming the active document).
+
+1. **No such file.** `lib_get_footprints` with a path that does not exist, and
+   with a bare file name: refused, and `app_list_documents` lists no new
+   library.
+2. **The right one.** With two PcbLibs open and a schematic in front,
+   `lib_get_footprints` on each lists that library's own footprints.
+3. **Symbols too.** `lib_delete_component` with a SchLib path that does not
+   exist is refused and opens nothing.
+
+## 104. Reading a saved project file leaves the open sheets alone
+
+Changed: after a document is removed from a project, the copy of the project
+file Altium loads to check it stands among stand-in files under the
+workspace, so it no longer shares the project's open sheets.
+
+1. **Exports.** Open a scratch project with all its sheets, export three of
+   them with `proj_export_image`, then `proj_get_differences`: as many
+   matched components as before.
+2. **Unsaved edits.** Put a net label on an open sheet, remove an OutJob from
+   the project with `proj_remove_document`: `success` true, the label is
+   still there, and the same sheet is in front.
+3. **Nothing left.** The workspace has no `project_read` folder afterwards.

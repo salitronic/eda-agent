@@ -81,8 +81,8 @@ type
   end;
 
 var
-  SavePassSeen, SkippedLibNames, SaveScope, HeldFiles, WritesFailedAt : String;
-  LibsSkippedClean, CleanLeftAlone, SaveAttempts, SavesHeld, WritesFailed : Integer;
+  SavePassSeen, SkippedLibNames, SaveScope, HeldFiles, WritesFailedAt, ReadOnlyFiles : String;
+  LibsSkippedClean, CleanLeftAlone, SaveAttempts, SavesHeld, WritesFailed, ReadOnlyUnsaved : Integer;
   SavingOff : Boolean;
   Client : TClient;
   Edited : TStringList;
@@ -231,7 +231,7 @@ def _run_save_pass(tmp_path: Path) -> dict[str, dict[str, str]]:
     if not fpc:
         pytest.skip("Free Pascal Compiler (fpc) is not installed or not on PATH")
     routines = [_whole("Main.pas", n) for n in (
-        "NoteWriteFailed", "SaveHeldBack", "SaveOneDocByDocRef", "SaveProjectSheets")]
+        "NoteWriteFailed", "SaveHeldBack", "ReadOnlyHeld", "SaveOneDocByDocRef", "SaveProjectSheets")]
     # DelphiScript builds a set with MkSet; Free Pascal writes it literally.
     routines = [r.replace("MkSet(rfReplaceAll)", "[rfReplaceAll]") for r in routines]
     program = "\n".join(["program saves;", "{$mode delphi}{$H+}",

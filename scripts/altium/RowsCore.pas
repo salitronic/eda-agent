@@ -1486,12 +1486,21 @@ Begin
         Problem := 'No library is active and library_path was not supplied';
         Exit;
     End;
-    If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(UsedPath)) Then
+    If LibPath <> '' Then
     Begin
-        ResetParameters;
-        AddStringParameter('ObjectKind', 'Document');
-        AddStringParameter('FileName', UsedPath);
-        RunProcess('WorkspaceManager:OpenObject');
+        Problem := MissingLibraryProblem(LibPath);
+        If Problem <> '' Then Exit;
+        If LowerCase(ExtractFileExt(LibPath)) <> '.pcblib' Then
+        Begin
+            Problem := LibPath + ' is not a .PcbLib';
+            Exit;
+        End;
+        If Not BringLibraryForward(LibPath) Then
+        Begin
+            Problem := 'Altium did not bring ' + LibPath + ' forward: the active document is "'
+                + CurrentFocusedDocPath(0) + '"';
+            Exit;
+        End;
     End;
     Result := PCBServer.GetCurrentPCBLibrary;
     If Result = Nil Then Problem := 'No PCB library open at ' + UsedPath;

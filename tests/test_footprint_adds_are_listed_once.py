@@ -79,7 +79,7 @@ def test_the_settled_actions_are_real_writers():
 def test_the_dispatcher_settles_after_the_handler_runs():
     body = _body(_text(), "HandleLibraryCommand")
     settle = body.index("If LibActionAddsToFootprint(Action) Then SettleCurrentFootprint(0);")
-    assert body.rindex("Else") < settle < body.index("RestoreFocusedDoc(SavedFocus);")
+    assert body.rindex("Else") < settle < body.rindex("RestoreFocusedDoc(SavedFocus);")
 
 
 def test_settling_makes_the_same_footprint_current_again():

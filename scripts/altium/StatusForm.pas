@@ -2063,6 +2063,29 @@ Begin
     Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
 End;
 
+{ ReadOnlyNote - names the files this command did not write because they are }
+{ marked read-only on disk. See ReadOnlyHeld.                               }
+Function ReadOnlyNote(Response : String) : String;
+Var
+    Marker, Added : String;
+    P : Integer;
+Begin
+    Result := Response;
+    If ReadOnlyFiles = '' Then Exit;
+    Marker := '"success":true,"data":' + Chr(123);
+    P := Pos(Marker, Response);
+    If P = 0 Then Exit;
+    P := P + Length(Marker);
+    Added := '"read_only_not_saved":' + PipePathsToJsonArray(ReadOnlyFiles)
+        + ',"read_only_unsaved":' + IntToStr(ReadOnlyUnsaved)
+        + ',"read_only_note":"These files are marked read-only on disk, so '
+        + 'they were not written. read_only_unsaved of them hold edits that '
+        + 'are in Altium only: check the file out or clear its read-only '
+        + 'attribute, then save again."';
+    If Copy(Response, P, 1) <> Chr(125) Then Added := Added + ',';
+    Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
+End;
+
 {..............................................................................}
 { Per-request state, set back to its starting value in one place.             }
 {                                                                              }
@@ -2089,6 +2112,8 @@ Begin
     BoardMissWhy := '';
     SavesHeld := 0;
     HeldFiles := '';
+    ReadOnlyFiles := '';
+    ReadOnlyUnsaved := 0;
 End;
 
 Procedure ResetRequestState(Dummy : Integer);
@@ -2152,6 +2177,7 @@ Begin
     Result := WriteFailures(Result);
     Result := BoardFallbackNote(Result);
     Result := SavingNote(Result);
+    Result := ReadOnlyNote(Result);
 End;
 
 {..............................................................................}

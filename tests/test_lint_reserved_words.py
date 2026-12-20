@@ -52,6 +52,8 @@ def test_reserved_set_matches_memory(lint):
         "As", "Of", "Out", "Index", "Reference",
         # Not a keyword: as a local name it stopped PCB.pas loading (AD 26.11).
         "DrcOn",
+        # Stopped the compile at its first assignment (AD 26.12).
+        "ReadOnly",
     }
     missing = expected - lint.RESERVED_AS_NAME
     extra = lint.RESERVED_AS_NAME - expected

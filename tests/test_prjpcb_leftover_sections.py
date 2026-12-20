@@ -206,9 +206,9 @@ def test_altium_loads_the_project_file_and_nothing_opens_it():
     copied = body.index("CopyFile(ProjPath, CopyPath, False)")
     loaded = body.index("Workspace.DM_LoadProjectHidden(CopyPath)", copied)
     closed = body.index("Workspace.DM_CloseProject(CopyPath)", loaded)
-    gone = body.index("DeleteFile(CopyPath);", closed)
+    gone = body.index("DropStandIns(Made, Base);", closed)
     assert copied < loaded < closed < gone
-    assert "If (Not HadSide) And FileExists(SidePath) Then DeleteFile(SidePath);" in body
+    assert "Made := CopyPath + #9 + CopyPath + 'Structure' + #9;" in body
     assert "If (DocPath <> '') And FileExists(DocPath) Then" in body
     for name in ("ProjectFileDocumentList", "ProjectFileDocumentsJson", "Proj_FileDocuments",
                  "Proj_RewriteFile", "Proj_RemoveDocument"):
@@ -216,23 +216,67 @@ def test_altium_loads_the_project_file_and_nothing_opens_it():
     assert "ProjectFileEntryFor" not in fns
 
 
-def test_the_hidden_project_lets_go_of_its_documents_before_it_closes():
-    """The copy's documents are the open project's own files. Closing the
-    hidden project closed the sheet in front and dropped its unsaved edits
-    (AD 23.3.1, through a removal and through the document export). With
-    the documents taken out of the hidden project first, the sheet stayed
-    loaded, modified and in front."""
-    body = functions(strip_comments(_PAS.read_text(encoding="utf-8")))[
-        "ProjectFileDocumentList"]
-    listed = body.index("List := List + DocPath + #9;")
-    let_go = body.index("Hidden.DM_RemoveSourceDocument(DocPath)", listed)
-    closed = body.index("Workspace.DM_CloseProject(CopyPath)", let_go)
-    assert listed < let_go < closed
-    loop = body[listed:let_go]
-    assert "For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do" in loop
-    # Only the hidden copy lets go of anything: never the open project.
+def test_the_hidden_project_never_holds_the_open_projects_documents():
+    """Beside the original, the copy's documents were the open project's
+    own: closing it closed the sheet in front and dropped its unsaved edits
+    (AD 23.3.1), and taking them out of it first left every open sheet
+    compiling as empty from the next change to the project on (AD 26.12).
+    The copy is loaded among stand-ins under the workspace instead."""
+    fns = functions(strip_comments(_PAS.read_text(encoding="utf-8")))
+    body = fns["ProjectFileDocumentList"]
+    assert "Base := WorkspaceDir + 'project_read\\';" in body
+    assert "CopyPath := Base + " in body and "StandIn := Base + " in body
+    # One that could not be made would be missing from the answer.
+    assert "Ready := CopyFile(ProjPath, StandIn, False);" in body
+    load = body.index("DM_LoadProjectHidden")
+    assert body.rindex("If Ready Then", 0, load) > body.index("StandIn := ")
+    # Only a document without a stand-in is let go of, and only by the copy.
+    let_go = body.index("Hidden.DM_RemoveSourceDocument(DocPath)")
+    assert "<> UpperCase(Base)" in body[body.rindex("DownTo 0 Do", 0, let_go):let_go]
     assert body.count("DM_RemoveSourceDocument") == 1
     assert "SaveProjectFile" not in body and "DM_SaveProject" not in body
+
+
+def test_a_removed_document_still_gets_a_stand_in():
+    """Without one Altium does not list it, and a file that still names it
+    would read as clean."""
+    fns = functions(strip_comments(_PAS.read_text(encoding="utf-8")))
+    body = fns["Proj_RemoveDocument"]
+    assert (body.index("Project.DM_RemoveSourceDocument(DocumentPath)")
+            < body.index("RemovedProjectDocs := RemovedProjectDocs")
+            < body.index("ProjectFileDocumentList("))
+    assert "Rest := RemovedProjectDocs;" in fns["ProjectFolderDocuments"]
+
+
+_FOLDERS = r"""
+program folders;
+{$mode delphi}{$H+}
+uses SysUtils;
+%s
+const T = #9;
+begin
+  WriteLn(CommonRootFolder('C:\w\p\', 'C:\w\p\A.SchDoc' + T + 'c:\W\P\sub\B.SchDoc' + T));
+  WriteLn(CommonRootFolder('C:\w\p\', 'C:\w\lib\L.PcbLib' + T + 'C:\w\p\A.SchDoc' + T));
+  WriteLn(CommonRootFolder('C:\w\p\', 'D:\x\L.PcbLib' + T));
+  WriteLn(CommonRootFolder('C:\w\p\', ''));
+end.
+"""
+
+
+def test_the_stand_ins_are_laid_out_from_the_folder_that_holds_them_all(tmp_path):
+    import shutil
+    import subprocess
+    fpc = shutil.which("fpc")
+    if not fpc:
+        pytest.skip("Free Pascal Compiler (fpc) is not installed or not on PATH")
+    body = functions(strip_comments(_PAS.read_text(encoding="utf-8")))["CommonRootFolder"]
+    src = tmp_path / "folders.pas"
+    src.write_text(_FOLDERS.replace("%s", body), encoding="utf-8")
+    built = subprocess.run([fpc, "-v0", str(src)], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    exe = next(x for x in (tmp_path / "folders.exe", tmp_path / "folders") if x.exists())
+    out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60).stdout
+    assert out.splitlines() == ["C:\\w\\p\\", "C:\\w\\", "C:\\w\\p\\", "C:\\w\\p\\"]
 
 
 def test_a_file_altium_could_not_load_is_not_an_empty_one():

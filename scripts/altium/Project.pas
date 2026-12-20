@@ -625,6 +625,22 @@ Begin
                 SavePassSeen := '';
                 SaveProjectMembers(Project);
                 SaveProjectFile(Project);
+                { Still holding edits, the close raises a save prompt that }
+                { can only fail, or drops them.                            }
+                If ReadOnlyUnsaved > 0 Then
+                Begin
+                    Result := BuildSuccessResponse(RequestId,
+                        '{"success":false,"closed":false,"project_path":"'
+                        + EscapeJsonString(ProjectPath) + '"'
+                        + ',"saved":false,"discarded":[],"attempts":0'
+                        + ',"closed_instead":[]'
+                        + ',"reason":"Documents with unsaved edits are '
+                        + 'read-only on disk (read_only_not_saved), so they '
+                        + 'could not be saved and nothing was closed. Make '
+                        + 'them writable and close again, or pass save=false '
+                        + 'to discard the edits."}');
+                    Exit;
+                End;
             End
             Else
             Begin
@@ -849,23 +865,122 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace available');
 End;
 
+{ The documents a project file in Folder can name, each followed by a tab:   }
+{ those of the open projects in that folder, those taken out of one of them  }
+{ since the bridge started, and the sheets and boards lying in the folder.    }
+Function ProjectFolderDocuments(Folder : String) : String;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Found : TStringList;
+    List, Rest, One, DocPath, ProjPath : String;
+    P, I : Integer;
+Begin
+    List := '';
+    Workspace := GetWorkspace;
+    For P := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Project := Workspace.DM_Projects(P);
+        If Project = Nil Then Continue;
+        ProjPath := '';
+        Try ProjPath := Project.DM_ProjectFullPath; Except ProjPath := ''; End;
+        If UpperCase(ExtractFilePath(ProjPath)) <> UpperCase(Folder) Then Continue;
+        For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+        Begin
+            DocPath := '';
+            Doc := Project.DM_LogicalDocuments(I);
+            If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+            If DocPath <> '' Then List := List + DocPath + #9;
+        End;
+    End;
+    Rest := RemovedProjectDocs;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := Copy(Rest, 1, Pos(#9, Rest) - 1);
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        P := Pos('*', One);
+        If UpperCase(Copy(One, 1, P - 1)) = UpperCase(Folder) Then
+            List := List + Copy(One, P + 1, Length(One)) + #9;
+    End;
+    Found := TStringList.Create;
+    Try
+        Try FindFiles(Folder, '*.SchDoc', 63, False, Found); Except End;
+        Try FindFiles(Folder, '*.PcbDoc', 63, False, Found); Except End;
+        For I := 0 To Found.Count - 1 Do
+            List := List + Folder + ExtractFileName(Found[I]) + #9;
+    Finally
+        Found.Free;
+    End;
+    Result := List;
+End;
+
+{ The deepest folder holding Folder and every document of List on its drive. }
+Function CommonRootFolder(Folder, List : String) : String;
+Var
+    Root, Wider, Rest, One : String;
+Begin
+    Root := Folder;
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := UpperCase(Copy(Rest, 1, Pos(#9, Rest) - 1));
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        Wider := Root;
+        While (Length(Wider) > 2) And (Copy(One, 1, Length(Wider)) <> UpperCase(Wider)) Do
+            Wider := ExtractFilePath(Copy(Wider, 1, Length(Wider) - 1));
+        If Length(Wider) > 2 Then Root := Wider;
+    End;
+    Result := Root;
+End;
+
+{ Delete the files of List and the folders they left empty under Base. A     }
+{ harness file can still be held by Altium just after the close, so a delete  }
+{ that did not take is tried again.                                          }
+Procedure DropStandIns(List, Base : String);
+Var
+    Rest, One : String;
+    Tries : Integer;
+Begin
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := Copy(Rest, 1, Pos(#9, Rest) - 1);
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        Tries := 0;
+        While FileExists(One) And (Tries < 10) Do
+        Begin
+            If Tries > 0 Then Sleep(30);
+            DeleteFile(One);
+            Tries := Tries + 1;
+        End;
+    End;
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := ExtractFilePath(Copy(Rest, 1, Pos(#9, Rest) - 1));
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        While Length(One) >= Length(Base) Do
+        Begin
+            One := Copy(One, 1, Length(One) - 1);
+            Try RemoveDir(One); Except End;
+            One := ExtractFilePath(One);
+        End;
+    End;
+End;
+
 { WHAT A SAVED PROJECT FILE HOLDS IS ASKED OF ALTIUM. The file is never     }
-{ opened here. A copy of it is made beside it, Altium loads the copy as a    }
-{ hidden project (IWorkspace.DM_LoadProjectHidden), its documents are read   }
-{ off that project, and the copy is closed and deleted. Measured on AD       }
-{ 26.11.1.5: under a second, the Projects panel and the focused project      }
-{ unchanged, and the only thing left behind was the copy's .PrjPcbStructure, }
-{ deleted here. A copy in another folder listed nothing, because Altium      }
-{ lists only the documents whose files it finds, so the copy has to sit      }
-{ beside the original.                                                       }
+{ opened here. Altium loads a copy of it as a hidden project                 }
+{ (IWorkspace.DM_LoadProjectHidden), its documents are read off that project, }
+{ and the copy is closed and deleted.                                        }
 {                                                                             }
-{ THE COPY'S DOCUMENTS ARE THE OPEN PROJECT'S OWN FILES, and closing the     }
-{ hidden project closes them: the sheet in front went, and its unsaved edits }
-{ with it, without a word (AD 23.3.1; a removal with save_project false, as  }
-{ the document export does for its OutJob, lost a moved object). With every  }
-{ document taken out of the hidden project first, the close left the open    }
-{ sheet loaded, modified and in front. The copy is never saved, so taking    }
-{ them out writes nothing.                                                   }
+{ THE COPY IS LOADED AMONG STAND-INS, never beside the original. Altium lists }
+{ only the documents whose files it finds, and beside the original those are }
+{ the open project's own: closing the hidden project then closed the open    }
+{ sheets, unsaved edits with them, and taking them out of it first left them }
+{ compiling as empty from the next change to the project on (AD 26.12). So   }
+{ every document the file can name gets a stand-in, laid out under the       }
+{ workspace as the originals lie, and the paths are put back in the answer.  }
 {                                                                             }
 { ProjectFileDocumentList gives the full path of each document with a file,  }
 { each followed by a tab. Loaded is False when Altium could not load the     }
@@ -875,50 +990,68 @@ Var
     Workspace : IWorkspace;
     Hidden : IProject;
     Doc : IDocument;
-    Ext, CopyPath, SidePath, DocPath, List : String;
+    Folder, Root, Base, CopyPath, DocPath, List, Known, One, StandIn, Made : String;
     I : Integer;
-    HadSide : Boolean;
+    Ready : Boolean;
 Begin
     List := '';
     Loaded := False;
     Workspace := GetWorkspace;
     If (ProjPath <> '') And FileExists(ProjPath) And (Workspace <> Nil) Then
     Begin
-        Ext := ExtractFileExt(ProjPath);
-        CopyPath := Copy(ProjPath, 1, Length(ProjPath) - Length(Ext)) + '.eda-read' + Ext;
-        SidePath := CopyPath + 'Structure';
-        HadSide := FileExists(SidePath);
-        If FileExists(CopyPath) Then DeleteFile(CopyPath);
-        If (Not FileExists(CopyPath)) And CopyFile(ProjPath, CopyPath, False) Then
-        Begin
-            Try
-                Hidden := Nil;
-                Try Hidden := Workspace.DM_LoadProjectHidden(CopyPath); Except Hidden := Nil; End;
-                If Hidden <> Nil Then
-                Begin
-                    Loaded := True;
-                    For I := 0 To Hidden.DM_LogicalDocumentCount - 1 Do
-                    Begin
-                        DocPath := '';
-                        Doc := Hidden.DM_LogicalDocuments(I);
-                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
-                        If (DocPath <> '') And FileExists(DocPath) Then
-                            List := List + DocPath + #9;
-                    End;
-                    For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
-                    Begin
-                        DocPath := '';
-                        Doc := Hidden.DM_LogicalDocuments(I);
-                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
-                        If DocPath <> '' Then
-                            Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
-                    End;
-                    Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
-                End;
-            Finally
-                DeleteFile(CopyPath);
-                If (Not HadSide) And FileExists(SidePath) Then DeleteFile(SidePath);
+        Folder := ExtractFilePath(ProjPath);
+        Known := ProjectFolderDocuments(Folder);
+        Root := CommonRootFolder(Folder, Known);
+        Base := WorkspaceDir + 'project_read\';
+        CopyPath := Base + Copy(ProjPath, Length(Root) + 1, Length(ProjPath));
+        Made := CopyPath + #9 + CopyPath + 'Structure' + #9;
+        Try
+            Try ForceDirectories(ExtractFilePath(CopyPath)); Except End;
+            Ready := CopyFile(ProjPath, CopyPath, False);
+            While Ready And (Pos(#9, Known) > 0) Do
+            Begin
+                One := Copy(Known, 1, Pos(#9, Known) - 1);
+                Known := Copy(Known, Pos(#9, Known) + 1, Length(Known));
+                If UpperCase(Copy(One, 1, Length(Root))) <> UpperCase(Root) Then Continue;
+                If Not FileExists(One) Then Continue;
+                StandIn := Base + Copy(One, Length(Root) + 1, Length(One));
+                { One an earlier read could not delete is taken as it is, and }
+                { deleted with the rest.                                       }
+                Made := Made + StandIn + #9;
+                If FileExists(StandIn) Then Continue;
+                Try ForceDirectories(ExtractFilePath(StandIn)); Except End;
+                Ready := CopyFile(ProjPath, StandIn, False);
             End;
+            Hidden := Nil;
+            If Ready Then
+                Try Hidden := Workspace.DM_LoadProjectHidden(CopyPath); Except Hidden := Nil; End;
+            If Hidden <> Nil Then
+            Begin
+                Loaded := True;
+                For I := 0 To Hidden.DM_LogicalDocumentCount - 1 Do
+                Begin
+                    DocPath := '';
+                    Doc := Hidden.DM_LogicalDocuments(I);
+                    If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                    If UpperCase(Copy(DocPath, 1, Length(Base))) = UpperCase(Base) Then
+                        DocPath := Root + Copy(DocPath, Length(Base) + 1, Length(DocPath));
+                    If (DocPath <> '') And FileExists(DocPath) Then
+                        List := List + DocPath + #9;
+                End;
+                { A document on another drive has no stand-in and is the open }
+                { project's own: out of the copy before it closes.            }
+                For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
+                Begin
+                    DocPath := '';
+                    Doc := Hidden.DM_LogicalDocuments(I);
+                    If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                    If (DocPath <> '') And (UpperCase(Copy(DocPath, 1, Length(Base))) <> UpperCase(Base)) Then
+                        Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
+                End;
+                Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
+            End;
+        Finally
+            DropStandIns(Made, Base);
         End;
     End;
     Result := List;
@@ -1188,6 +1321,8 @@ Begin
             Else
             Begin
                 Try Project.DM_RemoveSourceDocument(DocumentPath); Except End;
+                RemovedProjectDocs := RemovedProjectDocs
+                    + ExtractFilePath(Project.DM_ProjectFullPath) + '*' + DocumentPath + #9;
 
                 { Members as Altium holds them now. The reply carries them so }
                 { the server can tell whether the file lists more than these  }
@@ -4799,6 +4934,7 @@ Begin
     Begin
         Held := SaveHeldBack(Path);
         If Not Held Then
+        If Not ReadOnlyHeld(Path, True) Then
         Begin
             Try Saved := SDoc.DoFileSave(''); Except Saved := False; End;
         End;
@@ -4964,6 +5100,7 @@ Begin
     Begin
         Held := SaveHeldBack(Path);
         If Not Held Then
+        If Not ReadOnlyHeld(Path, True) Then
         Begin
             Try Saved := Doc.DoFileSave(''); Except Saved := False; End;
         End;
