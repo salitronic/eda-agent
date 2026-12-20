@@ -23,7 +23,7 @@ covered without editing this file.
 from __future__ import annotations
 
 import asyncio
-import inspect
+import re
 
 import pytest
 
@@ -59,31 +59,39 @@ def registries():
     for backend in _BACKENDS:
         reg = ToolRegistry()
         register_backend(reg, backend, "full")
+        # Each backend advertises the family and keeps its individual members.
+        assert "pcb_calc" in reg.names, f"{backend} is missing pcb_calc"
+        missing = _CASES.keys() - reg.hidden.keys()
+        assert not missing, f"{backend} is missing calculators: {sorted(missing)}"
         out[backend] = reg
     return out
 
 
 def _call(registry, name, kwargs):
-    return asyncio.run(registry.get(name).fn(**kwargs))
+    return asyncio.run(registry.call_tool("pcb_calc", {
+        "kind": name.removeprefix("pcb_calc_"), "args": kwargs,
+    }))
 
 
 def _comparable(reply):
-    """Drop the fields that legitimately differ between builds.
-
-    The two implementations word their summary differently and echo
-    their own spelling back, neither of which says the physics
-    disagrees. The numbers are what must match.
-    """
-    return {k: v for k, v in reply.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    """Keep numerical results, including nested termination calculations."""
+    numbers = {}
+    for key, value in reply.items():
+        if key.startswith("_"):  # Dispatcher hints can vary between calls.
+            continue
+        if isinstance(value, dict):
+            nested = _comparable(value)
+            if nested:
+                numbers[key] = nested
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            numbers[key] = value
+    return numbers
 
 
 @pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("name", sorted(_CASES))
 def test_both_spellings_are_accepted(backend, name, registries):
     registry = registries[backend]
-    if name not in set(registry.names):
-        pytest.skip(f"{name} is not registered on {backend}")
 
     canonical, aliases = _CASES[name]
     swapped = {aliases.get(k, k): v for k, v in canonical.items()}
@@ -98,6 +106,7 @@ def test_both_spellings_are_accepted(backend, name, registries):
         f"{name} refused {sorted(aliases.values())} on {backend}, so a "
         f"client written for another backend cannot call it: "
         f"{second.get('reason')}")
+    assert _comparable(first), f"{name} on {backend} returned no numbers"
     assert _comparable(first) == _comparable(second), (
         f"{name} on {backend} returns different numbers for the same "
         f"quantity depending on which spelling was used, so these are "
@@ -116,8 +125,6 @@ def test_omitting_the_quantity_entirely_is_a_clean_refusal(
     only the canonical form sends them to the wrong fix.
     """
     registry = registries[backend]
-    if name not in set(registry.names):
-        pytest.skip(f"{name} is not registered on {backend}")
 
     canonical, aliases = _CASES[name]
     aliased_key = sorted(aliases)[0]
@@ -148,6 +155,8 @@ def test_omitting_the_quantity_entirely_is_a_clean_refusal(
         return
 
     explicit = _call(registry, name, canonical)
+    assert reply.get("ok") is True and explicit.get("ok") is True
+    assert _comparable(explicit), f"{name} on {backend} returned no numbers"
     assert _comparable(reply) == _comparable(explicit), (
         f"{name} on {backend} accepted a call with neither {aliased_key} "
         f"nor {aliases[aliased_key]} and did NOT fall back to the "
@@ -160,8 +169,6 @@ def test_two_spellings_that_disagree_are_refused(backend, name, registries):
     """Silently preferring one would compute with a number the caller
     did not intend, and report success."""
     registry = registries[backend]
-    if name not in set(registry.names):
-        pytest.skip(f"{name} is not registered on {backend}")
 
     canonical, aliases = _CASES[name]
     key = sorted(aliases)[0]
@@ -188,10 +195,13 @@ def test_every_shared_calculator_is_covered_or_known_different(registries):
                       "pcb_calc_trace_width_for_impedance",
                       "pcb_calc_length_match"}
 
-    shared = set.intersection(*(set(registries[b].names) for b in _BACKENDS))
+    shared = set.intersection(*(set(reg.names) | set(reg.hidden)
+                                for reg in registries.values()))
     calculators = {n for n in shared if "_calc_" in n}
-    unexamined = (calculators - set(_CASES) - known_different - already_agreed
-                  - _defined_once())
+    expected = set(_CASES) | known_different | already_agreed
+    missing = expected - calculators
+    assert not missing, f"missing shared calculators: {sorted(missing)}"
+    unexamined = calculators - expected - _defined_once()
     assert not unexamined, (
         f"these shared calculators have never been checked for spelling "
         f"parity: {sorted(unexamined)}")
@@ -213,7 +223,6 @@ def _defined_once() -> set[str]:
 
 
 def test_the_defined_once_exemption_is_real():
-    import re
     from pathlib import Path
 
     once = _defined_once()
@@ -230,11 +239,9 @@ def test_the_aliases_are_documented(name, registries):
     """An alias a caller cannot discover is not much of an alias."""
     for backend in _BACKENDS:
         registry = registries[backend]
-        if name not in set(registry.names):
-            continue
-        doc = inspect.getdoc(registry.get(name).fn) or ""
+        doc = registry.hidden[name].description
         for alias in _CASES[name][1].values():
-            assert alias in doc, (
+            assert re.search(rf"\b{re.escape(alias)}\b", doc), (
                 f"{name} on {backend} accepts {alias} but its docstring "
                 f"never mentions it, so an MCP client reading the schema "
                 f"cannot find it")
