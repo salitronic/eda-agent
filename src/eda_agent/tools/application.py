@@ -1129,7 +1129,10 @@ def register_application_tools(mcp):
         While the loop runs it holds Altium's scripting engine, so some of
         Altium's own script-backed commands may not respond. This saves
         edited and modified documents, leaves clean ones alone, and stops
-        the loop. A later live request can start a configured bridge again.
+        the loop, so detach only when done. With
+        EDA_AGENT_ALTIUM_SCRIPT_PROJECT set, the next command starts it
+        again. Without it the user must run StartMCPServer (File > Run
+        Script) before any more tools work.
 
         Returns:
             attached False always; stopped True only when Altium answered
@@ -1867,6 +1870,12 @@ def register_application_tools(mcp):
     @mcp.tool()
     async def app_run_menu(menu_path: str, expect_dialog: str = "") -> dict[str, Any]:
         """Dispatch a menu command by path using the focused editor.
+
+        Dispatch is not execution: Altium accepts an unknown or
+        unavailable process in silence, so the reply says ``dispatched``
+        with ``outcome_verified: false``. Use app_click_menu when the
+        command must actually run; it clicks the real menu and fails on a
+        path that does not exist.
 
         Resolves built-in paths and Altium's installed menu definitions,
         including translated captions. Use app_find_menu_command to search.

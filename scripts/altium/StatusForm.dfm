@@ -4,11 +4,11 @@ object StatusForm: TStatusForm
   BorderIcons = [biSystemMenu, biMinimize, biMaximize]
   BorderStyle = bsSizeable
   Caption = 'EDA Agent MCP'
-  ClientHeight = 640
-  ClientWidth = 520
+  ClientHeight = 600
+  ClientWidth = 380
   Color = $00353535
-  Constraints.MinHeight = 440
-  Constraints.MinWidth = 500
+  Constraints.MinHeight = 400
+  Constraints.MinWidth = 396
   Font.Charset = DEFAULT_CHARSET
   Font.Color = $00E5E5E5
   Font.Height = -11
@@ -778,16 +778,16 @@ object StatusForm: TStatusForm
     object btn_CopyLog: TPanel
       Left = 344
       Top = 3
-      Width = 42
+      Width = 28
       Height = 18
       BevelOuter = bvNone
-      Caption = 'Copy'
+      Caption = #59592
       Color = $00545454
       Cursor = crHandPoint
       Font.Charset = DEFAULT_CHARSET
       Font.Color = $00E5E5E5
       Font.Height = -12
-      Font.Name = 'Segoe UI'
+      Font.Name = 'Segoe MDL2 Assets'
       Font.Style = []
       ParentFont = False
       TabOrder = 2
@@ -2396,16 +2396,16 @@ object StatusForm: TStatusForm
     object btn_CopyCmd: TPanel
       Left = 344
       Top = 3
-      Width = 42
+      Width = 28
       Height = 18
       BevelOuter = bvNone
-      Caption = 'Copy'
+      Caption = #59592
       Color = $00545454
       Cursor = crHandPoint
       Font.Charset = DEFAULT_CHARSET
       Font.Color = $00E5E5E5
       Font.Height = -12
-      Font.Name = 'Segoe UI'
+      Font.Name = 'Segoe MDL2 Assets'
       Font.Style = []
       ParentFont = False
       TabOrder = 0

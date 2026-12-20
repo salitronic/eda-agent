@@ -128,7 +128,7 @@ Begin
     Else If Text = 'Dashboard' Then Result := #20202#34920#26495
     Else If Text = 'Pause' Then Result := #26242#20572
     Else If Text = 'Resume' Then Result := #32487#32493
-    Else If Text = 'Renew' Then Result := #37325#32622#20498#35745#26102
+    Else If Text = 'Renew' Then Result := #37325#26032#35745#26102
     Else If Text = 'Clear log' Then Result := #28165#31354#26085#24535
     Else If Text = 'Saving on' Then Result := #20801#35768#20445#23384
     Else If Text = 'Saving OFF' Then Result := #31105#27490#20445#23384
@@ -177,7 +177,6 @@ Begin
     Else If Text = '3D MODELS' Then Result := '3D '#27169#22411
     Else If Text = 'Basic 3D models' Then Result := #22522#30784' 3D '#27169#22411
     Else If Text = 'Copied' Then Result := #24050#22797#21046
-    Else If Text = 'Copy' Then Result := #22797#21046
     Else If Text = 'no dashboard running - copy the command below' Then Result := #20202#34920#26495#23578#26410#36816#34892#65292#35831#22797#21046#19979#26041#21629#20196#21551#21160#12290
     Else If Text = 'Window language. Click to cycle Follow Altium, Simplified Chinese and English.' Then Result := #31383#21475#35821#35328#12290#28857#20987#20381#27425#20999#25442#36319#38543' Altium'#12289#31616#20307#20013#25991#21644#33521#25991#12290
     Else If Text = 'a newer eda-agent is out: ask your AI assistant to update it' Then Result := #26377#26032#29256' eda-agent '#21487#29992#65292#35831#35753' AI '#21161#25163#26816#26597#24182#26356#26032#12290
@@ -232,7 +231,7 @@ Begin
     Else If Text = 'A decimal point and an SI prefix, with the unit: 4.7k, 2.2uF, 100nF, 10uH, 3.3V. Resistors carry no unit.' Then Result := #20351#29992#23567#25968#28857#12289'SI '#35789#22836#21644#21333#20301#65292#20363#22914' 4.7k'#12289'2.2uF'#12289'100nF'#12289'10uH'#12289'3.3V'#12290#30005#38459#20540#30465#30053#21333#20301#12290
     Else If Text = 'A decimal point and an SI prefix: 4.7k, 2.2u, 100n, 3.3V, 0.1.' Then Result := #20351#29992#23567#25968#28857#21644' SI '#35789#22836#65292#20363#22914' 4.7k'#12289'2.2u'#12289'100n'#12289'3.3V'#12289'0.1'#12290
     Else If Text = 'Values are left as they are written. Nothing is reformatted.' Then Result := #20445#30041#20803#20214#20540#30340#21407#26377#20889#27861#12290
-    Else If Text = '. Those run without checking.' Then Result := #12290#36825#20123#39033#30446#23558#36339#36807#26816#26597#12290
+    Else If Text = '. Those run without the check, and each result says it was skipped.' Then Result := #12290#36825#20123#25805#20316#19981#32463#26816#26597#30452#25509#36816#34892#65292#27599#20010#32467#26524#37117#20250#27880#26126#26816#26597#24050#36339#36807#12290
     Else If Text = ', ' Then Result := #12289
     Else If Text = 'footprints vs drawing' Then Result := #23553#35013#19982#25968#25454#25163#20876#22270
     Else If Text = 'symbols vs pin table' Then Result := #31526#21495#19982#24341#33050#34920
@@ -1189,7 +1188,8 @@ Begin
             lbl_CfgChecksHint.Caption := UiText('Every check runs before a part is '
                 + 'built or fab files are written.')
         Else
-            lbl_CfgChecksHint.Caption := UiText('Off: ') + Off + UiText('. Those run without checking.');
+            lbl_CfgChecksHint.Caption := UiText('Off: ') + Off + UiText('. Those run without '
+                + 'the check, and each result says it was skipped.');
     Except End;
 End;
 
@@ -1394,8 +1394,6 @@ Begin
     lbl_LblUp.Caption := UiText('UPTIME'); lbl_LblReq.Caption := UiText('REQUESTS');
     lbl_LblMs.Caption := UiText('BUSY TIME'); lbl_LblStop.Caption := UiText('AUTO-OFF IN');
     btn_Help.Caption := UiText('Help');
-    btn_CopyLog.Caption := UiText('Copy');
-    btn_CopyCmd.Caption := UiText('Copy');
     btn_OpenWeb.Caption := UiText('Dashboard'); btn_Renew.Caption := UiText('Renew');
     btn_ClearLog.Caption := UiText('Clear log'); btn_Detach.Caption := UiText('Detach');
     SetCheckCaption(chk_HidePings, HidePingsFlag, 'Hide pings');
