@@ -2,6 +2,7 @@
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Application-level tools for Altium Designer MCP Server."""
 
+import asyncio
 import functools
 import os
 import re
@@ -702,30 +703,40 @@ def register_application_tools(mcp):
 
     @mcp.tool()
     async def app_attach() -> dict[str, Any]:
-        """Connect to a running Altium Designer instance.
+        """Connect to a running Altium Designer instance and verify the bridge.
 
-        This verifies Altium is running and the polling script is responding.
-        The Altium_API.PrjScr script must be running (StartMCPServer) in Altium.
+        When EDA_AGENT_ALTIUM_SCRIPT_PROJECT is configured, starts that
+        polling script on demand. Open Altium before calling this tool.
 
         Returns:
             Dictionary with attachment status
         """
         bridge = get_bridge()
         try:
-            bridge.attach()
-            script_loaded = bridge.ping()
+            await asyncio.to_thread(bridge.attach)
+            script_loaded = await asyncio.to_thread(bridge.ping)
             return _with_session_reminder({
-                "attached": True,
+                "attached": script_loaded,
                 "script_loaded": script_loaded,
                 "message": "Connected to Altium Designer, script is responding"
                 if script_loaded
-                else "Altium is running but script is not responding. Run StartMCPServer in Altium_API.PrjScr.",
+                else ("The Altium bridge is not responding. Set "
+                      "EDA_AGENT_ALTIUM_SCRIPT_PROJECT for on-demand startup "
+                      "or run StartMCPServer in Altium."),
             })
         except AltiumNotRunningError as e:
             return _with_session_reminder({
                 "attached": False,
                 "script_loaded": False,
                 "message": str(e),
+            })
+        except AltiumCommandError as e:
+            return _with_session_reminder({
+                "attached": False,
+                "script_loaded": False,
+                "error": e.code,
+                "message": str(e),
+                "details": e.details,
             })
 
     @mcp.tool()
@@ -1086,8 +1097,7 @@ def register_application_tools(mcp):
         While the loop runs it holds Altium's scripting engine, so some of
         Altium's own script-backed commands may not respond. This saves
         edited and modified documents, leaves clean ones alone, and stops
-        the loop. Afterwards the user must run StartMCPServer again (File
-        > Run Script) before any more tools work, so detach only when done.
+        the loop. A later live request can start a configured bridge again.
 
         Returns:
             attached False always; stopped True only when Altium answered
