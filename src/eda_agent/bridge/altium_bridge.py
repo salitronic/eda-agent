@@ -1247,11 +1247,26 @@ class AltiumBridge:
         if not self.is_altium_running():
             raise AltiumNotRunningError()
         self.ensure_workspace()
+        self._start_configured_bridge()
         self._attached = True
         self._attach_time = time.monotonic()
         self._start_keepalive()
         logger.info("Attached to Altium Designer (file-based IPC, protocol v%d)", PROTOCOL_VERSION)
         return True
+
+    def _start_configured_bridge(self) -> None:
+        """Start a configured polling loop before publishing a design command."""
+        project_file = os.environ.get("EDA_AGENT_ALTIUM_SCRIPT_PROJECT")
+        if not project_file or sys.platform != "win32":
+            return
+        target = self._wake_target
+        title = self.process_manager.STATUS_FORM_TITLE
+        if target and _is_valid_wake_target(target[0], target[1], title):
+            return
+        if maintenance_in_progress(self.config.workspace_dir):
+            return
+        from .altium_startup import ensure_started
+        ensure_started(self, Path(project_file).expanduser())
 
     def detach(self) -> None:
         self._stop_keepalive()
@@ -1568,13 +1583,14 @@ class AltiumBridge:
             if first_appearance is None and now >= next_dialog_probe:
                 next_dialog_probe = now + _DIALOG_PROBE_EVERY
                 early = self._dialog_probe()
-                if early and early.get("blocked") and self._recover_script_crash(
+                startup_probe = getattr(_CALL, "startup_probe", False)
+                if not startup_probe and early and early.get("blocked") and self._recover_script_crash(
                         request_id, response_path, early) == "continue":
                     continue
                 # A box the crashed call is no longer there to answer: this
                 # call answers it rather than failing on it (see
                 # _clear_orphan_crash).
-                if early and early.get("blocked") and self._clear_orphan_crash(
+                if not startup_probe and early and early.get("blocked") and self._clear_orphan_crash(
                         request_id, early) == "continue":
                     continue
                 # Another session is clearing a crash or restarting the
@@ -1685,6 +1701,10 @@ class AltiumBridge:
                     return CommandResponse.from_dict(data)
 
             if time.monotonic() >= deadline:
+                # A failed cold launch may have opened the script compiler.
+                # Return its state without triggering the ordinary restart.
+                if getattr(_CALL, "startup_probe", False):
+                    break
                 # A handler can halt with no box on screen, the box answered
                 # already: its progress file stays, so without this the
                 # wait below ran out every extension first.
@@ -2130,6 +2150,8 @@ class AltiumBridge:
 
     def _execute_command(self, command: str, params: dict[str, Any], timeout: float) -> Any:
         """Execute a command synchronously (blocking)."""
+        if command not in ("application.ping", "application.stop_server"):
+            self._start_configured_bridge()
         if not _unpinned(command, params):
             self._load_session_doc()
         request = CommandRequest(

@@ -159,6 +159,25 @@ python -m eda_agent install-scripts
 
 Default destination: wherever Altium already loads the script project from (its Global Projects list, for every Altium version installed), or `%USERPROFILE%\EDA Agent\scripts\` the first time. Use `--dest PATH` to put it elsewhere; Altium still talks to the same workspace either way. `eda-agent health` reports a registration that points at a missing file.
 
+#### Start the bridge on demand
+
+For on-demand startup on Windows, set `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` in
+the MCP client's server environment to the absolute path of the installed
+`Altium_API.PrjScr`. Open Altium as usual and call `app_attach` or a tool that
+sends a design command. The first such call starts the polling script if needed and waits
+for a reply before sending the design command. Subsequent calls use the same
+polling loop. `app_get_report` can check an existing connection without
+starting the script.
+
+If Altium already has an EDA Agent script project registered, deploy the
+scripts to that directory or replace the old Global Projects entry before
+switching the configured path. Altium can otherwise load the registered
+copy when asked to run another.
+
+For a dedicated workspace, set both `EDA_AGENT_POINTER_FILE` and
+`EDA_AGENT_WORKSPACE` when installing the scripts and when starting the
+MCP server. Use a separate script directory for that workspace.
+
 #### Start the bridge without global registration
 
 With Altium Designer running, run `eda-agent relaunch` from a Windows
