@@ -54,7 +54,8 @@ def _tool(monkeypatch, bridge):
 
     app.register_application_tools(DummyMcp())
 
-    async def declared(b, path):
+    async def declared(b, path, expect_dialog):
+        assert expect_dialog == ""
         return {"success": True, "menu_path": path, "command": "PCB:Zoom"}
     monkeypatch.setattr(app, "_run_declared_menu", declared)
     return captured["app_run_menu"]

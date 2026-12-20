@@ -564,7 +564,7 @@ os.environ[SESSION_ENV] = _SESSION_TAG
 _SEQUENCE = itertools.count(1)
 
 
-def dialog_owner(workspace_dir: Path) -> Optional[dict[str, Any]]:
+def dialog_owner(workspace_dir: Path, *, include_request_id: bool = False) -> Optional[dict[str, Any]]:
     """Whose call raised the dialog Altium is showing, from what is on disk.
 
     The handler that raised a modal is still running, so its progress
@@ -594,7 +594,10 @@ def dialog_owner(workspace_dir: Path) -> Optional[dict[str, Any]]:
                 break
     except OSError:
         pass
-    return {"session": tag, "yours": tag == _SESSION_TAG.lower(), "command": command}
+    owner = {"session": tag, "yours": tag == _SESSION_TAG.lower(), "command": command}
+    if include_request_id:
+        owner["request_id"] = request_id
+    return owner
 
 
 def _queue_is_alive(workspace_dir: Path) -> bool:
@@ -1610,13 +1613,16 @@ class AltiumBridge:
                         f"after={waited:.1f}s "
                         f"summary={early.get('summary', '')[:120]}",
                     )
-                    owner = dialog_owner(workspace_dir)
+                    owner = dialog_owner(workspace_dir, include_request_id=True)
+                    owner_id = owner.pop("request_id", None) if owner else None
                     raise AltiumTimeoutError(
                         f"Altium is showing a modal dialog {waited:.0f}s into "
                         f"this call, so the handler cannot run and waiting for "
                         f"the timeout would tell you nothing more."
                         + self._dialog_suffix(early, owner),
                         details={"dialogs": early, "raised_by": owner,
+                                 "dialog_for_request": (
+                                     owner_id == request_id and progress_path.exists()),
                                  "blocked_after_seconds": round(waited, 1)},
                     )
             # DO NOT OPEN AN EMPTY RESPONSE. SaveToFile creates the file

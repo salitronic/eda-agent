@@ -19,9 +19,9 @@ Most of this project talks to Altium through the scripting bridge, which
 is precise, addressable and has no side effects on focus. UI automation
 exists for the parts of Altium the bridge cannot reach at all.
 
-- **`application.execute_menu` reports success and invokes nothing.**
-  `RunProcess` ignores ids it does not know and cannot report failure,
-  so a caller is told the command ran when nothing happened.
+- **Native dispatch has limited read-back.** `app_run_menu` resolves
+  built-in and installed menu commands. It can confirm an open Component
+  Links dialog. For other commands, verify the result after dispatch.
 - **`GetMenu` on the main frame returns 0.** Altium draws its menus with
   DevExpress bars: no menu ids and no `WM_COMMAND` route.
 - **Whole dialogs have no scripting API.** Update From Libraries,

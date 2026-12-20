@@ -61,6 +61,8 @@ PY_DIR = REPO / "src" / "eda_agent"
 #: Keys the handler deliberately does not read, with the reason. An
 #: entry here is a decision, not an exemption to be added casually.
 INTENTIONALLY_UNREAD: dict[tuple[str, str], str] = {
+    ("generic.run_process", "target_document"):
+        "StatusForm.EnsureTarget verifies and focuses the PCB before executing the menu process",
     # Read before the handler, by the document-ownership check in
     # StatusForm.ProcessSingleRequest (OwnTarget), not by App_RunProcess.
     ("application.run_process", "file_path"):

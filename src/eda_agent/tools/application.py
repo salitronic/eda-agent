@@ -404,7 +404,7 @@ def register_meta_tools(mcp):
         return out
 
 
-async def _run_declared_menu(bridge, menu_path: str) -> dict:
+async def _run_declared_menu(bridge, menu_path: str, expect_dialog: str = "") -> dict:
     """Run a menu path through the command Altium's menu files give it.
 
     The focused document picks the menu bar, because "Tools|Teardrops"
@@ -440,15 +440,43 @@ async def _run_declared_menu(bridge, menu_path: str) -> dict:
     params = "|".join(p.strip() for p in item.params.split("|") if p.strip())
     params = "|".join("=".join(s.strip() for s in p.split("=", 1))
                       for p in params.split("|") if p)
-    result = await bridge.send_command_async(
-        "generic.run_process", {"process": item.command, "params": params})
+    component_links = (
+        item.command.casefold() == "workspacemanager:documentoptions"
+        and "action=componentlinking" in params.casefold().split("|")
+    )
+    if component_links and editor != "PCB":
+        return {"success": False, "dispatched": False, "error": "FOCUS_PCB_REQUIRED",
+                "menu_path": menu_path, "next_tool": "pcb_focus_board"}
     out = {"success": True, "dispatched": True, "outcome_verified": False,
            "menu_path": "|".join(item.path), "editor": editor,
            "command": item.command, "params": params,
-           "shortcut": item.shortcut or None,
-           "note": ("run through the command behind the menu item, with no "
-                    "menu walk; Altium does not report whether a process "
-                    "did anything, so read the result back")}
+           "shortcut": item.shortcut or None}
+    arguments = {"process": item.command, "params": params}
+    if component_links and active.get("file_path"):
+        arguments["target_document"] = active["file_path"]
+    try:
+        result = await bridge.send_command_async("generic.run_process", arguments)
+    except AltiumTimeoutError as exc:
+        # An explicit title takes precedence over automatic recognition.
+        # The caller checks it for both built-in and installed menu paths.
+        if expect_dialog:
+            raise
+        details = exc.details or {}
+        report = details.get("dialogs") or {}
+        dialogs = report.get("dialogs") or []
+        if not (component_links and details.get("dialog_for_request")
+                and report.get("blocked") and len(dialogs) == 1):
+            raise
+        title = dialogs[0].get("title") or ""
+        if not title.casefold().startswith("edit component links"):
+            raise
+        return {**out, "status": "awaiting_dialog", "dialog_title": title,
+                "awaiting_dialog": True, "dialog": title,
+                "next_tool": "app_list_open_dialogs"}
+    if isinstance(result, dict) and result.get("success") is False:
+        return result
+    out["note"] = ("Altium does not report whether a dispatched process "
+                   "took effect. Read the result back.")
     if isinstance(result, dict):
         out["bridge"] = result
     return out
@@ -1824,7 +1852,12 @@ def register_application_tools(mcp):
         wanted = (wanted or "").strip().lower()
         if not wanted:
             return ""
-        probe = (getattr(exc, "details", None) or {}).get("dialogs") or {}
+        details = getattr(exc, "details", None) or {}
+        if details.get("dialog_for_request") is False:
+            return ""
+        probe = details.get("dialogs") or {}
+        if probe.get("blocked") is False:
+            return ""
         for d in probe.get("dialogs") or []:
             title = str((d or {}).get("title") or "")
             if wanted in title.lower():
@@ -1833,26 +1866,18 @@ def register_application_tools(mcp):
 
     @mcp.tool()
     async def app_run_menu(menu_path: str, expect_dialog: str = "") -> dict[str, Any]:
-        """Dispatch a menu command by path. Dispatch is not execution:
-        Altium accepts an unknown or unavailable process in silence, so
-        the reply says ``dispatched`` with ``outcome_verified: false``.
-        Use ``app_click_menu`` when the command must actually run; it
-        clicks the real menu and fails on a path that does not exist.
+        """Dispatch a menu command by path using the focused editor.
 
-        Any path in the focused editor's menu bar works, in English or
-        in any language Altium ships: it is looked up in Altium's own
-        menu definitions (``app_find_menu_command`` searches them) and
-        the command behind it is run, with no menu walk and no focus
-        taken. The reply names the ``command`` and ``params`` used. A
-        path the install does not declare is refused with
-        UNMAPPED_MENU_PATH and the nearest matches.
+        Resolves built-in paths and Altium's installed menu definitions,
+        including translated captions. Use app_find_menu_command to search.
+        UNMAPPED_MENU_PATH includes nearby matches. Use app_click_menu for
+        a custom menu path visible in Altium.
 
-        A command whose job is to open a dialog (Project|Component Links
-        opens Edit Component Links) holds the bridge while it is up: name
-        part of its title in ``expect_dialog`` and its appearing is the
-        answer, ``awaiting_dialog`` with the title, rather than a timeout.
-        Then read it with ``app_list_open_dialogs`` and answer it with the
-        dialog tools.
+        For Project|Component Links, focus the intended PCB first. Its
+        Edit Component Links dialog is recognized automatically. Supply
+        ``expect_dialog`` to match a specific title for any menu command.
+        A match verifies only that the requested dialog opened. Inspect
+        it with ``app_list_open_dialogs`` before applying an update.
 
         Args:
             menu_path: Menu path using pipe separators (e.g., "File|Save All")
@@ -1860,16 +1885,13 @@ def register_application_tools(mcp):
                 opens.
 
         Returns:
-            Dictionary with dispatched, outcome_verified (always false),
-            menu_path, and the process used. A reply the bridge could not
-            parse is reported as a failure, not smoothed into a success.
+            Dictionary with dispatched, outcome_verified, menu_path, and
+            the process used. Verify the effect before repeating a command.
         """
         bridge = get_bridge()
+        expect_dialog = (expect_dialog or "").strip()
         try:
             try:
-                # unmapped_ok: a path the bridge does not map comes back as
-                # mapped false, not an error, since the installed menus are
-                # asked next; an older script still raises the error.
                 result = await bridge.send_command_async(
                     "application.execute_menu",
                     {"menu_path": menu_path, "unmapped_ok": True}
@@ -1877,15 +1899,17 @@ def register_application_tools(mcp):
             except AltiumCommandError as exc:
                 if getattr(exc, "code", "") != "UNMAPPED_MENU_PATH":
                     raise
-                return await _run_declared_menu(bridge, menu_path)
+                result = {"mapped": False}
             if isinstance(result, dict) and result.get("mapped") is False:
-                return await _run_declared_menu(bridge, menu_path)
+                return await _run_declared_menu(bridge, menu_path, expect_dialog)
         except AltiumTimeoutError as exc:
             opened = _expected_dialog(exc, expect_dialog)
             if not opened:
                 raise
             return {"success": True, "dispatched": True, "menu_path": menu_path,
                     "awaiting_dialog": True, "dialog": opened,
+                    "status": "awaiting_dialog", "dialog_title": opened,
+                    "next_tool": "app_list_open_dialogs",
                     "outcome_verified": True,
                     "next_step": ("the dialog is open and holds Altium: read it with "
                                   "app_list_open_dialogs, then set and press what "
