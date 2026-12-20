@@ -74,6 +74,11 @@ Var
     { Altium's own tooltip timeout, put back when the form is hidden. Its  }
     { 2.5 s default hid a tip while the pointer was still on the button.  }
     SavedHintHidePause : Integer;
+    AltiumUiLanguage : String;
+    CurrentUiLanguage : String;
+    LanguageMode : Integer;
+    LastNoticeText : String;
+    CopyCommandDone : Boolean;
 
 
 { Static UI constants: Altium's dark theme, read off AD 26.11's own      }
@@ -106,11 +111,170 @@ Const
     STATS_REFRESH_MS    = 2000;
 
 
+Function UiText(Text : String) : String;
+Begin
+    Result := Text;
+    If CurrentUiLanguage <> 'zh' Then Exit;
+    { AD 24 interprets deployed DelphiScript source in its ANSI code page. }
+    If Text = 'Auto' Then Result := #36319#38543
+    Else If Text = 'Help' Then Result := #24110#21161
+    Else If Text = 'idle' Then Result := #31354#38386
+    Else If Text = 'poll timer did not start' Then Result := #36718#35810#35745#26102#22120#21551#21160#22833#36133
+    Else If Text = 'paused' Then Result := #24050#26242#20572
+    Else If Text = 'UPTIME' Then Result := #36816#34892#26102#38388
+    Else If Text = 'REQUESTS' Then Result := #35831#27714#25968
+    Else If Text = 'BUSY TIME' Then Result := #24037#20316#26102#38388
+    Else If Text = 'AUTO-OFF IN' Then Result := #33258#21160#20851#38381#20498#35745#26102
+    Else If Text = 'Dashboard' Then Result := #20202#34920#26495
+    Else If Text = 'Pause' Then Result := #26242#20572
+    Else If Text = 'Resume' Then Result := #32487#32493
+    Else If Text = 'Renew' Then Result := #37325#32622#20498#35745#26102
+    Else If Text = 'Clear log' Then Result := #28165#31354#26085#24535
+    Else If Text = 'Saving on' Then Result := #20801#35768#20445#23384
+    Else If Text = 'Saving OFF' Then Result := #31105#27490#20445#23384
+    Else If Text = 'Detach' Then Result := #26029#24320#36830#25509
+    Else If Text = 'Hide pings' Then Result := #38544#34255#24515#36339
+    Else If Text = 'Slow only' Then Result := #20165#24930#21629#20196
+    Else If Text = 'On top' Then Result := #31383#21475#32622#39030
+    Else If Text = 'Log' Then Result := #26085#24535
+    Else If Text = 'Perf' Then Result := #24615#33021
+    Else If Text = 'Config' Then Result := #35774#32622
+    Else If Text = 'newest at top' Then Result := #26368#26032#35760#24405#22312#19978#26041
+    Else If Text = 'Standalone:' Then Result := #29420#31435#21551#21160':'
+    Else If Text = 'Finding eda-agent useful?' Then Result := #35273#24471' eda-agent '#26377#24110#21161#21527#65311
+    Else If Text = 'Building it takes many hours of development and testing. Sponsoring helps fund new features and ongoing maintenance.' Then Result := #24320#21457#21644#27979#35797#38656#35201#25237#20837#22823#37327#26102#38388#12290#36190#21161#23558#29992#20110#26032#21151#33021#24320#21457#21644#25345#32493#32500#25252#12290
+    Else If Text = 'PERMISSIONS' Then Result := #25805#20316#26435#38480
+    Else If Text = 'Edits to designs' Then Result := #20462#25913#35774#35745
+    Else If Text = 'Deleting' Then Result := #21024#38500#23545#35937
+    Else If Text = 'Closing documents' Then Result := #20851#38381#25991#26723
+    Else If Text = 'Menus, dialogs, keys' Then Result := #33756#21333#12289#23545#35805#26694#19982#25353#38190
+    Else If Text = 'VIEW' Then Result := #35270#22270
+    Else If Text = 'Keep board in view' Then Result := #32534#36753#21518#23450#20301#21040#26495#26694
+    Else If Text = 'Lengths in' Then Result := #38271#24230#21333#20301
+    Else If Text = 'VALUES' Then Result := #20803#20214#20540
+    Else If Text = 'Component value format' Then Result := #20803#20214#20540#26684#24335
+    Else If Text = 'None' Then Result := #19981#36716#25442
+    Else If Text = 'DIALOGS' Then Result := #23545#35805#26694
+    Else If Text = 'Tool dialogs' Then Result := #24037#20855#23545#35805#26694
+    Else If Text = 'Automatic' Then Result := #33258#21160#22788#29702
+    Else If Text = 'Manual' Then Result := #25163#21160#22788#29702
+    Else If Text = 'CHECKS' Then Result := #26816#26597#39033
+    Else If Text = 'Footprint vs drawing' Then Result := #23553#35013#19982#25968#25454#25163#20876#22270
+    Else If Text = 'Symbol vs pin table' Then Result := #31526#21495#19982#24341#33050#34920
+    Else If Text = 'Symbol pins vs pads' Then Result := #31526#21495#24341#33050#19982#28938#30424
+    Else If Text = '3D body vs drawing' Then Result := '3D '#27169#22411#19982#25968#25454#25163#20876#22270
+    Else If Text = 'SPICE model file' Then Result := 'SPICE '#27169#22411#25991#20214
+    Else If Text = 'Fab export' Then Result := #29983#20135#25991#20214#23548#20986
+    Else If Text = 'DIAGNOSTICS' Then Result := #35786#26029
+    Else If Text = 'Token count' Then Result := 'Token '#29992#37327#32479#35745
+    Else If Text = 'ROUTING' Then Result := #24067#32447
+    Else If Text = 'Routing discipline' Then Result := #24067#32447#35268#33539
+    Else If Text = 'Enforced' Then Result := #24378#21046#25191#34892
+    Else If Text = 'Advisory' Then Result := #25552#31034
+    Else If Text = 'Altium autorouter' Then Result := 'Altium '#33258#21160#24067#32447#22120
+    Else If Text = 'Not allowed' Then Result := #31105#27490
+    Else If Text = 'Allowed' Then Result := #20801#35768
+    Else If Text = '3D MODELS' Then Result := '3D '#27169#22411
+    Else If Text = 'Basic 3D models' Then Result := #22522#30784' 3D '#27169#22411
+    Else If Text = 'Copied' Then Result := #24050#22797#21046
+    Else If Text = 'Copy' Then Result := #22797#21046
+    Else If Text = 'no dashboard running - copy the command below' Then Result := #20202#34920#26495#23578#26410#36816#34892#65292#35831#22797#21046#19979#26041#21629#20196#21551#21160#12290
+    Else If Text = 'Window language. Click to cycle Follow Altium, Simplified Chinese and English.' Then Result := #31383#21475#35821#35328#12290#28857#20987#20381#27425#20999#25442#36319#38543' Altium'#12289#31616#20307#20013#25991#21644#33521#25991#12290
+    Else If Text = 'a newer eda-agent is out: ask your AI assistant to update it' Then Result := #26377#26032#29256' eda-agent '#21487#29992#65292#35831#35753' AI '#21161#25163#26816#26597#24182#26356#26032#12290
+    Else If Text = 'Sponsor' Then Result := #36190#21161
+    Else If Text = 'Open github.com/sponsors/salitronic in your browser.' Then Result := #22312#27983#35272#22120#20013#25171#24320#21407#20316#32773#30340#36190#21161#39029#38754#12290
+    Else If Text = 'Sponsor eda-agent on GitHub.' Then Result := #22312#32#71#105#116#72#117#98#32#19978#36190#21161#32#101#100#97#45#97#103#101#110#116#12290
+    Else If Text = 'Close this note. It stays closed; the heart above the log keeps the link.' Then Result := #20851#38381#21518#19981#20877#26174#31034#27492#25552#31034#12290#21487#36890#36807#26085#24535#19978#26041#30340#24515#24418#25353#38062#25171#24320#36190#21161#39029#38754#12290
+    Else If Text = 'Saving is allowed: the bridge saves documents when a command asks it to. Click to turn saving off, so edits stay unsaved in Altium until you save them yourself. Kept across restarts.' Then Result := #20801#35768#20445#23384': '#21629#20196#35201#27714#26102#26725#25509#20250#20445#23384#25991#26723#12290#28857#20987#21518#31105#27490#33258#21160#20445#23384#65292#20462#25913#30041#22312' Altium '#20013#65292#30452#21040#20320#25163#21160#20445#23384#12290#35774#32622#22312#37325#21551#21518#20445#30041#12290
+    Else If Text = 'Saving is off: the bridge refuses every save, and its edits stay unsaved in Altium until you save them yourself. Click to allow saving again. Kept across restarts.' Then Result := #31105#27490#20445#23384': '#26725#25509#25298#32477#25152#26377#20445#23384#25805#20316#65292#20462#25913#30041#22312' Altium '#20013#65292#30452#21040#20320#25163#21160#20445#23384#12290#28857#20987#21487#37325#26032#20801#35768#20445#23384#12290#35774#32622#22312#37325#21551#21518#20445#30041#12290
+    Else If Text = 'Stop handling commands from the AI. New requests wait until you resume (the AI may give up on them if the pause is long), and the bridge does not switch itself off while paused.' Then Result := #26242#20572#22788#29702' AI '#21629#20196#12290#26032#35831#27714#20250#31561#24453#24674#22797#65292#31561#24453#36807#20037#26102' AI '#21487#33021#25918#24323#35831#27714#12290#26242#20572#26399#38388#26725#25509#19981#20250#33258#21160#20851#38381#12290
+    Else If Text = 'Start handling commands from the AI again.' Then Result := #24674#22797#22788#29702' AI '#21629#20196#12290
+    Else If Text = 'Start the auto-off countdown again, so the bridge stays connected for another full period.' Then Result := #37325#26032#24320#22987#23436#25972#30340#33258#21160#20851#38381#20498#35745#26102#65292#35753#26725#25509#32487#32493#20445#25345#36830#25509#12290
+    Else If Text = 'Disconnect the AI from Altium: the bridge stops and this window closes. Nothing is saved, so unsaved edits stay open in Altium.' Then Result := #26029#24320' AI '#19982' Altium '#30340#36830#25509#24182#20572#27490#26725#25509#65292#38543#21518#20851#38381#27492#31383#21475#12290#19981#20250#33258#21160#20445#23384#65292#26410#20445#23384#30340#20462#25913#20173#30041#22312' Altium '#20013#12290
+    Else If Text = 'Open the web dashboard in your browser: design review, components, nets, libraries and the plan for the open project.' Then Result := #22312#27983#35272#22120#20013#25171#24320' Web '#20202#34920#26495#65292#26597#30475#24403#21069#39033#30446#30340#35774#35745#23457#26597#12289#20803#20214#12289#32593#32476#12289#24211#21644#35745#21010#12290
+    Else If Text = 'The web dashboard is not running. Start it with the command at the bottom of this window, then this button opens it.' Then Result := 'Web '#20202#34920#26495#23578#26410#36816#34892#12290#35831#20351#29992#31383#21475#24213#37096#30340#21629#20196#21551#21160#65292#20043#21518#27492#25353#38062#21363#21487#25171#24320#20202#34920#26495#12290
+    Else If Text = 'The view stays where you put it.' Then Result := #35270#22270#20445#25345#22312#24403#21069#20301#32622#12290
+    Else If Text = 'Tool calls are not counted.' Then Result := #19981#32479#35745#24037#20855#35843#29992#30340' Token '#29992#37327#12290
+    Else If Text = 'Keep this window in front of Altium''s other windows.' Then Result := #35753#27492#31383#21475#26174#31034#22312' Altium '#30340#20854#20182#31383#21475#21069#26041#12290
+    Else If Text = 'What the bridge is doing now. Green: idle and ready. Amber: running a command, shown with its name and elapsed time. Grey: paused.' Then Result := #32511#33394#34920#31034#26725#25509#31354#38386#65292#29733#29632#33394#34920#31034#27491#22312#25191#34892#21629#20196#24182#26174#31034#21517#31216#19982#29992#26102#65292#28784#33394#34920#31034#24050#26242#20572#12290
+    Else If Text = 'Version of the eda-agent scripts loaded in Altium.' Then Result := 'Altium '#24403#21069#21152#36733#30340' eda-agent '#26725#25509#33050#26412#29256#26412#12290
+    Else If Text = 'How long this bridge session has been running in Altium.' Then Result := #26412#27425#26725#25509#20250#35805#22312' Altium '#20013#30340#36816#34892#26102#38388#12290
+    Else If Text = 'Commands handled in this session, keep-alive pings included.' Then Result := #26412#27425#20250#35805#22788#29702#30340#21629#20196#25968#65292#21547#20445#27963#25506#27979#12290
+    Else If Text = 'Total time Altium has spent running commands in this session. The rest of the time it is free for you to work.' Then Result := 'Altium '#22312#26412#27425#20250#35805#20013#22788#29702#21629#20196#30340#32047#35745#29992#26102#12290#20854#20313#26102#38388#21487#27491#24120#25805#20316' Altium'#12290
+    Else If Text = 'Time left before the bridge stops on its own when no commands arrive. Every command starts the countdown again, and so does Renew. Amber under two minutes, red under 30 seconds; it does not run while paused. Double-click to switch auto-off off ("always on") or back on for this session; the config file is not changed.' Then Result := #26080#26032#21629#20196#26102#65292#20498#35745#26102#32467#26463#21363#20572#27490#26725#25509#12290#25910#21040#21629#20196#25110#28857#20987#37325#32622#37117#20250#37325#26032#35745#26102#12290#21097#20313#19981#36275#20004#20998#38047#26174#31034#29733#29632#33394#65292#19981#36275#19977#21313#31186#26174#31034#32418#33394#12290#26242#20572#26399#38388#20572#27490#35745#26102#12290#21452#20987#21487#22312#26412#27425#20250#35805#20999#25442#22987#32456#36816#34892#25110#20498#35745#26102#12290
+    Else If Text = 'The latest error or notice from the bridge.' Then Result := #26725#25509#26368#36817#19968#26465#38169#35823#25110#36890#30693#12290
+    Else If Text = 'Empty the command log below. Altium, the Perf tab and the session totals are not affected.' Then Result := #28165#31354#19979#26041#21629#20196#26085#24535#12290#24615#33021#32479#35745#21644#20250#35805#35745#25968#32487#32493#20445#30041#12290
+    Else If Text = 'Show only new log lines that contain this text (any case). Changing it clears the log.' Then Result := #20165#26174#31034#21253#21547#27492#25991#26412#30340#26032#26085#24535#34892#65292#24573#30053#22823#23567#20889#12290#20462#25913#31579#36873#26465#20214#20250#28165#31354#26085#24535#12290
+    Else If Text = 'Leave out the keep-alive pings the AI client sends every 30 seconds, so the log shows real work. Changing it clears the log.' Then Result := #38544#34255' AI '#23458#25143#31471#27599' 30 '#31186#21457#36865#30340#20445#27963#25506#27979#12290#20462#25913#27492#35774#32622#20250#28165#31354#26085#24535#12290
+    Else If Text = 'Show only commands that took 100 ms or more, and every error. Changing it clears the log.' Then Result := #20165#26174#31034#32791#26102#33267#23569' 100 ms '#30340#21629#20196#20197#21450#25152#26377#38169#35823#12290#20462#25913#27492#35774#32622#20250#28165#31354#26085#24535#12290
+    Else If Text = 'Commands as they run, newest at the top: time taken in ms, request id and command.' Then Result := #26597#30475#21629#20196#25191#34892#35760#24405#65292#26368#36817#19968#26465#22312#26368#19978#26041#12290#26174#31034#27627#31186#29992#26102#12289#35831#27714' ID '#21644#21629#20196#21517#12290
+    Else If Text = 'Totals per command for this session: how many times it ran, and its average and longest time in ms.' Then Result := #25353#21629#20196#26174#31034#26412#27425#20250#35805#30340#25191#34892#27425#25968#12289#24179#22343#29992#26102#21644#26368#38271#29992#26102#65292#21333#20301#20026#27627#31186#12290
+    Else If Text = 'Your choices for how the bridge works. Kept across restarts.' Then Result := #35774#32622#26725#25509#24037#20316#26041#24335#12290#35774#32622#22312#37325#21551#21518#20445#30041#12290
+    Else If Text = 'How a component value is written when it is cleaned up. Kept across restarts.' Then Result := #25972#29702#20803#20214#20540#26102#37319#29992#30340#26684#24335#12290#35774#32622#22312#37325#21551#21518#20445#30041#12290
+    Else If Text = 'Leave every value as it is written.' Then Result := #20445#30041#20803#20214#20540#30340#21407#26377#20889#27861#12290
+    Else If Text = 'RKM code of IEC 60062: the letter in place of the decimal point, so a lost point cannot change the value. No unit.' Then Result := 'IEC 60062 '#30340' RKM '#20195#30721#65292#29992#23383#27597#20195#26367#23567#25968#28857#65292#30465#30053#21333#20301#12290
+    Else If Text = 'A decimal point and an SI prefix, without the unit.' Then Result := #20351#29992#23567#25968#28857#21644' SI '#35789#22836#65292#30465#30053#21333#20301#12290
+    Else If Text = 'A decimal point and an SI prefix, with the unit symbol. Resistors carry no unit, since the ohm sign cannot pass through the bridge.' Then Result := #20351#29992#23567#25968#28857#12289'SI '#35789#22836#21644#21333#20301#31526#21495#12290#26725#25509#26080#27861#20256#36882#27431#22982#31526#21495#65292#25152#20197#30005#38459#20540#30465#30053#21333#20301#12290
+    Else If Text = 'Whether the AI may change designs. Read-only refuses every command that is not a read. EDA_AGENT_READONLY in the AI client''s config also makes it read-only, whatever this says.' Then Result := #25511#21046' AI '#33021#21542#20462#25913#35774#35745#12290#21482#35835#27169#24335#20250#25298#32477#25152#26377#38750#35835#21462#21629#20196#12290'AI '#23458#25143#31471#37197#32622#20013#30340' EDA_AGENT_READONLY '#20063#21487#24378#21046#21482#35835#12290
+    Else If Text = 'Whether the AI may delete or remove anything: objects, parts, footprints, nets, sheets, rules, variants, layers, documents from a project, routing. Other edits still run.' Then Result := #25511#21046' AI '#33021#21542#20174#39033#30446#21024#38500#23545#35937#12289#20803#20214#12289#23553#35013#12289#32593#32476#12289#22270#32440#12289#35268#21017#12289#21464#20307#12289#23618#12289#25991#26723#25110#24067#32447#12290#20854#20182#32534#36753#25805#20316#20173#21487#25191#34892#12290
+    Else If Text = 'Whether the AI may close a document or a project.' Then Result := #25511#21046' AI '#33021#21542#20851#38381#25991#26723#25110#39033#30446#12290
+    Else If Text = 'Whether the AI may pick menus, press dialog buttons and type into Altium. EDA_AGENT_UI_AUTOMATION=0 in the AI client''s config also turns it off, whatever this says.' Then Result := #25511#21046' AI '#33021#21542#25805#20316' Altium '#33756#21333#12289#23545#35805#26694#21644#38190#30424#36755#20837#12290'AI '#23458#25143#31471#37197#32622#20013#30340' EDA_AGENT_UI_AUTOMATION=0 '#20063#20250#31105#29992#27492#21151#33021#12290
+    Else If Text = 'Fit the board outline, with a margin, or the sheet in the window after each edit the AI makes. Parts parked off the board do not zoom the view out. EDA_AGENT_KEEP_BOARD_IN_VIEW=1 in the AI client''s config also turns it on.' Then Result := 'AI '#27599#27425#32534#36753#21518#23558#26495#26694#25110#22270#32440#36866#37197#33267#31383#21475#65292#26495#26694#30041#26377#36793#36317#12290#26495#22806#26242#25918#20803#20214#19981#20250#20351#35270#22270#32553#23567#12290'AI '#23458#25143#31471#20063#21487#29992' EDA_AGENT_KEEP_BOARD_IN_VIEW=1 '#21551#29992#27492#21151#33021#12290
+    Else If Text = 'The unit the AI gives and reads lengths in: coordinates, widths, clearances, thicknesses. Each AI session starts in this unit and may change its own; every reply says which unit it is in.' Then Result := 'AI '#35835#21462#21644#25351#23450#22352#26631#12289#23485#24230#12289#38388#36317#21450#21402#24230#26102#20351#29992#30340#40664#35748#21333#20301#12290#21508#20250#35805#21487#33258#34892#35843#25972#65292#22238#22797#20250#27880#26126#20351#29992#30340#21333#20301#12290
+    Else If Text = 'What happens to a dialog a tool opens, such as the Engineering Change Order or the Teardrops options. Automatic: the AI answers it as the tool was asked, then reads the result back. Manual: the dialog waits for you.' Then Result := #22788#29702#24037#20855#25171#24320#30340#23545#35805#26694#65292#20363#22914#24037#31243#21464#26356#25351#20196#21644#27882#28404#36873#39033#12290#33258#21160#27169#24335#25353#35831#27714#20316#31572#24182#35835#22238#32467#26524#65292#25163#21160#27169#24335#31561#24453#20320#25805#20316#12290
+    Else If Text = 'Count the tokens each AI tool call costs, as an estimate from the size of its text and pictures. The totals show on the dashboard''s Tools panel and with eda-agent usage. Nothing is added to what the AI reads.' Then Result := #26681#25454#25991#26412#21644#22270#29255#22823#23567#20272#31639#27599#27425#35843#29992#30340' Token '#29992#37327#12290#24635#37327#21487#22312#20202#34920#26495#24037#20855#38754#26495#25110' eda-agent usage '#20013#26597#30475#12290
+    Else If Text = 'How strictly the router holds the AI to routing discipline. Enforced: a critical net (pair, clock, switching node, antenna feed) needs a sourced routing brief first, and a round is written only once the AI has answered every finding. Advisory: findings are reported but nothing waits. Off: neither. The rules the AI gives are obeyed at every level, and your own routing is never blocked.' Then Result := #25511#21046' AI '#24067#32447#26102#25191#34892#24067#32447#35268#33539#30340#20005#26684#31243#24230#12290#24378#21046#27169#24335#35201#27714#20808#20026#20851#38190#32593#32476#25552#20379#26377#26469#28304#30340#24067#32447#26041#26696#65292#24182#22312#27599#36718#20889#20837#21069#22788#29702#20840#37096#21457#29616#12290#25552#31034#27169#24335#21482#25253#21578#21457#29616#12290#20851#38381#21518#20572#29992#19978#36848#27969#31243#12290#21508#27169#24335#20173#25191#34892' AI '#25351#23450#30340#35268#21017#65292#20320#33258#24049#30340#24067#32447#19981#21463#38480#21046#12290
+    Else If Text = 'Whether the AI may start Altium''s own autorouter. Not allowed: the AI routes with the EDA Agent router, which follows its routing brief and stops for review after each round. Allowed: the AI may start Altium''s autorouter when you ask for it; the AI cannot work or stop it until it ends. Your own use of it is never blocked.' Then Result := #25511#21046' AI '#33021#21542#21551#21160' Altium '#33258#24102#30340#33258#21160#24067#32447#22120#12290#31105#27490#26102#20351#29992' EDA Agent '#24067#32447#22120#65292#25353#26041#26696#25191#34892#24182#22312#27599#36718#21518#31561#24453#23457#26597#12290#20801#35768#26102#21487#24212#35831#27714#21551#21160' Altium '#24067#32447#22120#65292#36816#34892#32467#26463#21069' AI '#26080#27861#25805#20316#25110#20572#27490#23427#12290#20320#20173#21487#33258#34892#20351#29992#23427#12290
+    Else If Text = 'Whether a footprint may keep a basic 3D model: extruded boxes, cylinders or spheres instead of a STEP model of the part. Not allowed: the AI reports each footprint that has one, asks you whether to replace it, and builds the replacement from the datasheet drawing.' Then Result := #25511#21046#23553#35013#33021#21542#20197#25289#20280#26041#20307#12289#22278#26609#25110#29699#20307#20316#20026#22522#30784' 3D '#27169#22411#12290#31105#27490#26102#65292'AI '#20250#25253#21578#36825#20123#23553#35013#65292#24449#27714#26367#25442#24847#35265#21518#25353#25968#25454#25163#20876#22270#32440#24314#31435' STEP '#27169#22411#12290
+    Else If Text = 'Open the help page in your browser: labelled pictures of each part of this window, then every setting on the Config tab explained.' Then Result := #22312#27983#35272#22120#25171#24320#24110#21161#39029#38754#65292#26597#30475#31383#21475#21508#37096#20998#30340#22270#35299#21644#35774#32622#39029#35828#26126#12290
+    Else If Text = 'A newer eda-agent is out. Ask your AI assistant to update it; it tells you what is new first.' Then Result := #26377#26032#29256' eda-agent '#21487#29992#12290#35831#35753' AI '#21161#25163#26816#26597#26356#26032#20869#23481#24182#26356#26032#12290
+    Else If Text = 'RKM code of IEC 60062, the letter in place of the decimal point: 4K7, 2u2, 100n, 3V3, 0R1.' Then Result := #25353' IEC 60062 '#20351#29992#23383#27597#20195#26367#23567#25968#28857#65292#20363#22914' 4K7'#12289'2u2'#12289'100n'#12289'3V3'#12289'0R1'#12290
+    Else If Text = 'A decimal point and an SI prefix, with the unit: 4.7k, 2.2uF, 100nF, 10uH, 3.3V. Resistors carry no unit.' Then Result := #20351#29992#23567#25968#28857#12289'SI '#35789#22836#21644#21333#20301#65292#20363#22914' 4.7k'#12289'2.2uF'#12289'100nF'#12289'10uH'#12289'3.3V'#12290#30005#38459#20540#30465#30053#21333#20301#12290
+    Else If Text = 'A decimal point and an SI prefix: 4.7k, 2.2u, 100n, 3.3V, 0.1.' Then Result := #20351#29992#23567#25968#28857#21644' SI '#35789#22836#65292#20363#22914' 4.7k'#12289'2.2u'#12289'100n'#12289'3.3V'#12289'0.1'#12290
+    Else If Text = 'Values are left as they are written. Nothing is reformatted.' Then Result := #20445#30041#20803#20214#20540#30340#21407#26377#20889#27861#12290
+    Else If Text = '. Those run without checking.' Then Result := #12290#36825#20123#39033#30446#23558#36339#36807#26816#26597#12290
+    Else If Text = ', ' Then Result := #12289
+    Else If Text = 'footprints vs drawing' Then Result := #23553#35013#19982#25968#25454#25163#20876#22270
+    Else If Text = 'symbols vs pin table' Then Result := #31526#21495#19982#24341#33050#34920
+    Else If Text = 'pins vs pads' Then Result := #24341#33050#19982#28938#30424
+    Else If Text = '3D bodies vs drawing' Then Result := '3D '#27169#22411#19982#25968#25454#25163#20876#22270
+    Else If Text = 'SPICE model files' Then Result := 'SPICE '#27169#22411#25991#20214
+    Else If Text = 'fab exports' Then Result := #29983#20135#25991#20214#23548#20986
+    Else If Text = 'Every check runs before a part is built or fab files are written.' Then Result := #29983#25104#20803#20214#25110#20889#20837#29983#20135#25991#20214#21069#25191#34892#20840#37096#26816#26597#12290
+    Else If Text = 'Off: ' Then Result := #24050#31105#29992#65306
+    Else If Text = 'Read-only: every command that changes a design is refused. Reads, checks and exports still run.' Then Result := #21482#35835#27169#24335#25298#32477#20462#25913#35774#35745#30340#21629#20196#12290#35835#21462#12289#26816#26597#21644#23548#20986#20173#21487#25191#34892#12290
+    Else If Text = 'The AI may change the open designs.' Then Result := 'AI '#21487#20197#20462#25913#24050#25171#24320#30340#35774#35745#12290
+    Else If Text = 'Refused: nothing is deleted or removed. Other edits still run.' Then Result := #31105#27490#21024#38500#25110#31227#38500#23545#35937#12290#20854#20182#32534#36753#20173#21487#25191#34892#12290
+    Else If Text = 'The AI may delete objects, parts, nets, rules and the like.' Then Result := 'AI '#21487#20197#21024#38500#23545#35937#12289#20803#20214#12289#32593#32476#21644#35268#21017#31561#12290
+    Else If Text = 'Refused: the AI cannot close a document or a project.' Then Result := #31105#27490' AI '#20851#38381#25991#26723#25110#39033#30446#12290
+    Else If Text = 'The AI may close documents and projects.' Then Result := 'AI '#21487#20197#20851#38381#25991#26723#21644#39033#30446#12290
+    Else If Text = 'Off: the AI cannot pick menus, press dialog buttons or type. Some tasks have no other route.' Then Result := #31105#27490' AI '#25805#20316#33756#21333#12289#23545#35805#26694#25110#38190#30424#36755#20837#12290#37096#20998#20219#21153#38656#35201#36825#20123#25805#20316#12290
+    Else If Text = 'The AI may pick menus, press dialog buttons and type where there is no API route.' Then Result := #27809#26377' API '#21487#29992#26102#65292'AI '#21487#20197#25805#20316#33756#21333#12289#23545#35805#26694#24182#36755#20837#25991#26412#12290
+    Else If Text = 'After each edit the window is fitted to the board outline or the sheet, at most every 2 seconds.' Then Result := #32534#36753#21518#23558#26495#26694#25110#22270#32440#36866#37197#33267#31383#21475#65292#26368#22810#27599#20004#31186#35843#25972#19968#27425#12290
+    Else If Text = 'New AI sessions give and read lengths in millimetres.' Then Result := #26032' AI '#20250#35805#25353#27627#31859#35835#21462#21644#25351#23450#38271#24230#12290
+    Else If Text = 'New AI sessions give and read lengths in mils.' Then Result := #26032' AI '#20250#35805#25353' mil '#35835#21462#21644#25351#23450#38271#24230#12290
+    Else If Text = 'A dialog a tool opens waits for you to answer it.' Then Result := #24037#20855#25171#24320#30340#23545#35805#26694#20250#31561#24453#20320#25805#20316#12290
+    Else If Text = 'The AI answers the dialogs its tools open: change orders, teardrops.' Then Result := 'AI '#33258#21160#22788#29702#24037#20855#25171#24320#30340#23545#35805#26694#65292#20363#22914#24037#31243#21464#26356#21644#27882#28404#35774#32622#12290
+    Else If Text = 'Each tool call''s token cost is counted, for the dashboard and eda-agent usage.' Then Result := #32479#35745#27599#27425#24037#20855#35843#29992#30340' Token '#29992#37327#65292#20379#20202#34920#26495#21644' eda-agent usage '#26597#30475#12290
+    Else If Text = 'No brief is asked for and nothing waits on findings. The AI''s rules are still obeyed.' Then Result := #26080#38656#24067#32447#26041#26696#65292#20063#26080#38656#31561#24453#21457#29616#39033#22788#29702#23436#27605#12290#20173#25191#34892' AI '#25351#23450#30340#35268#21017#12290
+    Else If Text = 'Findings are reported; nothing waits for the AI to answer them.' Then Result := #25253#21578#21457#29616#39033#65292#24067#32447#27969#31243#32487#32493#25191#34892#12290
+    Else If Text = 'Critical nets need a sourced brief; each finding is answered before a round is written.' Then Result := #20851#38190#32593#32476#38656#35201#26377#20381#25454#30340#24067#32447#26041#26696#65292#27599#36718#20889#20837#21069#39035#22788#29702#20840#37096#21457#29616#39033#12290
+    Else If Text = 'The AI may start Altium''s autorouter when you ask for it.' Then Result := 'AI '#21487#24212#35831#27714#21551#21160' Altium '#33258#21160#24067#32447#22120#12290
+    Else If Text = 'The AI routes with the EDA Agent router and cannot start Altium''s autorouter.' Then Result := 'AI '#20351#29992' EDA Agent '#24067#32447#22120#65292#31105#27490#21551#21160' Altium '#33258#21160#24067#32447#22120#12290
+    Else If Text = 'A footprint may keep extruded boxes, cylinders or spheres as its 3D model.' Then Result := #23553#35013#21487#20197#20351#29992#25289#20280#26041#20307#12289#22278#26609#25110#29699#20307#20316#20026' 3D '#27169#22411#12290
+    Else If Text = 'Footprints with only extruded boxes, cylinders or spheres are reported, and you are asked before each is replaced with a STEP model from its drawing.' Then Result := #25253#21578#20165#21547#25289#20280#26041#20307#12289#22278#26609#25110#29699#20307#30340#23553#35013#65292#25353#22270#32440#26367#25442#20026' STEP '#27169#22411#21069#24449#27714#30830#35748#12290
+    Else If Text = 'Read-only' Then Result := #21482#35835
+    Else If Text = 'Refused' Then Result := #31105#27490
+    Else If Text = 'On' Then Result := #21551#29992
+    Else If Text = 'Off' Then Result := #20851#38381
+    Else If Text = 'always on' Then Result := #22987#32456#36816#34892;
+End;
 { The notice line under the figures takes no room until there is something }
 { to say: the last error, or why Dashboard did nothing.                     }
 Procedure ShowNotice(Text : String);
 Begin
-    Try lbl_LastErr.Caption := Text; Except End;
+    LastNoticeText := Text;
+    Try lbl_LastErr.Caption := UiText(Text); Except End;
     Try
         If Text = '' Then pnl_ErrBar.Height := 0
         Else pnl_ErrBar.Height := 16;
@@ -400,13 +564,13 @@ Begin
             If PausedFlag Then
             Begin
                 pnl_StatusDot.Color := COLOR_TEXT_FAINT;
-                lbl_Status.Caption := 'paused';
+                lbl_Status.Caption := UiText('paused');
                 lbl_Status.Font.Color := COLOR_TEXT_MUTED;
             End
             Else
             Begin
                 pnl_StatusDot.Color := COLOR_ACCENT_GREEN;
-                lbl_Status.Caption := 'idle';
+                lbl_Status.Caption := UiText('idle');
                 lbl_Status.Font.Color := COLOR_TEXT_BODY;
             End;
         Except End;
@@ -446,7 +610,7 @@ End;
 Procedure SetTip(Ctl : TControl; Text : String);
 Begin
     Try
-        Ctl.Hint := WrapTip(Text);
+        Ctl.Hint := WrapTip(UiText(Text));
         Ctl.ShowHint := True;
     Except End;
 End;
@@ -597,6 +761,7 @@ Begin
         + 'of each part of this window, then every setting on the Config tab explained.');
     SetTip(btn_Update, 'A newer eda-agent is out. Ask your AI assistant to '
         + 'update it; it tells you what is new first.');
+    SetTip(btn_Language, 'Window language. Click to cycle Follow Altium, Simplified Chinese and English.');
     SetTip(btn_Sponsor, 'Open github.com/sponsors/salitronic in your browser.');
     SetTip(btn_SponsorHeart, 'Sponsor eda-agent on GitHub.');
     SetTip(btn_SponsorClose, 'Close this note. It stays closed; the heart '
@@ -704,7 +869,7 @@ Begin
     Begin
         Try
             lbl_ValStop.Font.Color := COLOR_ACCENT_GREEN;
-            lbl_ValStop.Caption := 'always on';
+            lbl_ValStop.Caption := UiText('always on');
         Except End;
         Exit;
     End;
@@ -730,7 +895,7 @@ Begin
     Try
         If Not InFlightActive Then
         Begin
-            lbl_Status.Caption := StatusStr;
+            lbl_Status.Caption := UiText(StatusStr);
             lbl_Status.Font.Color := COLOR_TEXT_BODY;
         End;
     Except End;
@@ -802,7 +967,7 @@ End;
 Procedure SetCheckCaption(Pnl : TPanel; Checked : Boolean; LabelText : String);
 Begin
     Try
-        Pnl.Caption := LabelText;
+        Pnl.Caption := UiText(LabelText);
         If Checked Then
         Begin
             Pnl.Color := COLOR_BG_ELEVATED;
@@ -885,7 +1050,7 @@ Begin
     Try
         If SavingOff Then
         Begin
-            btn_Saving.Caption := 'Saving OFF';
+            btn_Saving.Caption := UiText('Saving OFF');
             btn_Saving.Color := COLOR_ACCENT_AMBER;
             btn_Saving.Font.Color := $00111111;
             ico_Saving.Font.Color := $00111111;
@@ -894,7 +1059,7 @@ Begin
         End
         Else
         Begin
-            btn_Saving.Caption := 'Saving on';
+            btn_Saving.Caption := UiText('Saving on');
             btn_Saving.Color := COLOR_BG_ELEVATED;
             btn_Saving.Font.Color := COLOR_TEXT_BODY;
             ico_Saving.Font.Color := COLOR_TEXT_BODY;
@@ -948,18 +1113,18 @@ Begin
         PaintOption(opt_FmtSi, (ValueFormat = 'si') And (ValueUnit <> 'with'));
         PaintOption(opt_FmtSiUnit, (ValueFormat = 'si') And (ValueUnit = 'with'));
         If ValueFormat = 'rkm' Then
-            lbl_CfgValueHint.Caption := 'RKM code of IEC 60062, the letter in '
-                + 'place of the decimal point: 4K7, 2u2, 100n, 3V3, 0R1.'
+            lbl_CfgValueHint.Caption := UiText('RKM code of IEC 60062, the letter in '
+                + 'place of the decimal point: 4K7, 2u2, 100n, 3V3, 0R1.')
         Else If (ValueFormat = 'si') And (ValueUnit = 'with') Then
-            lbl_CfgValueHint.Caption := 'A decimal point and an SI prefix, '
+            lbl_CfgValueHint.Caption := UiText('A decimal point and an SI prefix, '
                 + 'with the unit: 4.7k, 2.2uF, 100nF, 10uH, 3.3V. Resistors '
-                + 'carry no unit.'
+                + 'carry no unit.')
         Else If ValueFormat = 'si' Then
-            lbl_CfgValueHint.Caption := 'A decimal point and an SI prefix: '
-                + '4.7k, 2.2u, 100n, 3.3V, 0.1.'
+            lbl_CfgValueHint.Caption := UiText('A decimal point and an SI prefix: '
+                + '4.7k, 2.2u, 100n, 3.3V, 0.1.')
         Else
-            lbl_CfgValueHint.Caption := 'Values are left as they are written. '
-                + 'Nothing is reformatted.';
+            lbl_CfgValueHint.Caption := UiText('Values are left as they are written. '
+                + 'Nothing is reformatted.');
     Except End;
 End;
 
@@ -982,50 +1147,49 @@ Begin
         PaintWarnOption(opt_ChkFpOff, CheckIsOff('footprint_drawing'));
         If CheckIsOff('footprint_drawing') Then
         Begin
-            If Off <> '' Then Off := Off + ', ';
-            Off := Off + 'footprints vs drawing';
+            If Off <> '' Then Off := Off + UiText(', ');
+            Off := Off + UiText('footprints vs drawing');
         End;
         PaintOption(opt_ChkSymOn, Not CheckIsOff('symbol_pins'));
         PaintWarnOption(opt_ChkSymOff, CheckIsOff('symbol_pins'));
         If CheckIsOff('symbol_pins') Then
         Begin
-            If Off <> '' Then Off := Off + ', ';
-            Off := Off + 'symbols vs pin table';
+            If Off <> '' Then Off := Off + UiText(', ');
+            Off := Off + UiText('symbols vs pin table');
         End;
         PaintOption(opt_ChkPadOn, Not CheckIsOff('pins_pads'));
         PaintWarnOption(opt_ChkPadOff, CheckIsOff('pins_pads'));
         If CheckIsOff('pins_pads') Then
         Begin
-            If Off <> '' Then Off := Off + ', ';
-            Off := Off + 'pins vs pads';
+            If Off <> '' Then Off := Off + UiText(', ');
+            Off := Off + UiText('pins vs pads');
         End;
         PaintOption(opt_ChkBodyOn, Not CheckIsOff('model_body'));
         PaintWarnOption(opt_ChkBodyOff, CheckIsOff('model_body'));
         If CheckIsOff('model_body') Then
         Begin
-            If Off <> '' Then Off := Off + ', ';
-            Off := Off + '3D bodies vs drawing';
+            If Off <> '' Then Off := Off + UiText(', ');
+            Off := Off + UiText('3D bodies vs drawing');
         End;
         PaintOption(opt_ChkSpiceOn, Not CheckIsOff('spice_model'));
         PaintWarnOption(opt_ChkSpiceOff, CheckIsOff('spice_model'));
         If CheckIsOff('spice_model') Then
         Begin
-            If Off <> '' Then Off := Off + ', ';
-            Off := Off + 'SPICE model files';
+            If Off <> '' Then Off := Off + UiText(', ');
+            Off := Off + UiText('SPICE model files');
         End;
         PaintOption(opt_ChkFabOn, Not CheckIsOff('fab_export'));
         PaintWarnOption(opt_ChkFabOff, CheckIsOff('fab_export'));
         If CheckIsOff('fab_export') Then
         Begin
-            If Off <> '' Then Off := Off + ', ';
-            Off := Off + 'fab exports';
+            If Off <> '' Then Off := Off + UiText(', ');
+            Off := Off + UiText('fab exports');
         End;
         If Off = '' Then
-            lbl_CfgChecksHint.Caption := 'Every check runs before a part is '
-                + 'built or fab files are written.'
+            lbl_CfgChecksHint.Caption := UiText('Every check runs before a part is '
+                + 'built or fab files are written.')
         Else
-            lbl_CfgChecksHint.Caption := 'Off: ' + Off + '. Those run without '
-                + 'the check, and each result says it was skipped.';
+            lbl_CfgChecksHint.Caption := UiText('Off: ') + Off + UiText('. Those run without checking.');
     Except End;
 End;
 
@@ -1036,96 +1200,290 @@ Begin
         PaintOption(opt_EditsAllowed, EditsMode <> 'readonly');
         PaintWarnOption(opt_EditsReadOnly, EditsMode = 'readonly');
         If EditsMode = 'readonly' Then
-            lbl_CfgEditsHint.Caption := 'Read-only: every command that changes '
-                + 'a design is refused. Reads, checks and exports still run.'
+            lbl_CfgEditsHint.Caption := UiText('Read-only: every command that changes '
+                + 'a design is refused. Reads, checks and exports still run.')
         Else
-            lbl_CfgEditsHint.Caption := 'The AI may change the open designs.';
+            lbl_CfgEditsHint.Caption := UiText('The AI may change the open designs.');
         PaintOption(opt_DeleteAllowed, DeletingMode <> 'refused');
         PaintWarnOption(opt_DeleteRefused, DeletingMode = 'refused');
         If DeletingMode = 'refused' Then
-            lbl_CfgDeleteHint.Caption := 'Refused: nothing is deleted or '
-                + 'removed. Other edits still run.'
+            lbl_CfgDeleteHint.Caption := UiText('Refused: nothing is deleted or '
+                + 'removed. Other edits still run.')
         Else
-            lbl_CfgDeleteHint.Caption := 'The AI may delete objects, parts, '
-                + 'nets, rules and the like.';
+            lbl_CfgDeleteHint.Caption := UiText('The AI may delete objects, parts, '
+                + 'nets, rules and the like.');
         PaintOption(opt_CloseAllowed, ClosingMode <> 'refused');
         PaintWarnOption(opt_CloseRefused, ClosingMode = 'refused');
         If ClosingMode = 'refused' Then
-            lbl_CfgCloseHint.Caption := 'Refused: the AI cannot close a '
-                + 'document or a project.'
+            lbl_CfgCloseHint.Caption := UiText('Refused: the AI cannot close a '
+                + 'document or a project.')
         Else
-            lbl_CfgCloseHint.Caption := 'The AI may close documents and projects.';
+            lbl_CfgCloseHint.Caption := UiText('The AI may close documents and projects.');
         PaintOption(opt_AutoOn, UiAutomationMode <> 'off');
         PaintWarnOption(opt_AutoOff, UiAutomationMode = 'off');
         If UiAutomationMode = 'off' Then
-            lbl_CfgAutoHint.Caption := 'Off: the AI cannot pick menus, press '
-                + 'dialog buttons or type. Some tasks have no other route.'
+            lbl_CfgAutoHint.Caption := UiText('Off: the AI cannot pick menus, press '
+                + 'dialog buttons or type. Some tasks have no other route.')
         Else
-            lbl_CfgAutoHint.Caption := 'The AI may pick menus, press dialog '
-                + 'buttons and type where there is no API route.';
+            lbl_CfgAutoHint.Caption := UiText('The AI may pick menus, press dialog '
+                + 'buttons and type where there is no API route.');
         PaintOption(opt_ViewOff, KeepInViewMode <> 'on');
         PaintOption(opt_ViewOn, KeepInViewMode = 'on');
         If KeepInViewMode = 'on' Then
-            lbl_CfgViewHint.Caption := 'After each edit the window is fitted '
-                + 'to the board outline or the sheet, at most every 2 seconds.'
+            lbl_CfgViewHint.Caption := UiText('After each edit the window is fitted '
+                + 'to the board outline or the sheet, at most every 2 seconds.')
         Else
-            lbl_CfgViewHint.Caption := 'The view stays where you put it.';
+            lbl_CfgViewHint.Caption := UiText('The view stays where you put it.');
         PaintOption(opt_UnitsMil, LengthUnits <> 'mm');
         PaintOption(opt_UnitsMm, LengthUnits = 'mm');
         If LengthUnits = 'mm' Then
-            lbl_CfgUnitsHint.Caption := 'New AI sessions give and read lengths '
-                + 'in millimetres.'
+            lbl_CfgUnitsHint.Caption := UiText('New AI sessions give and read lengths '
+                + 'in millimetres.')
         Else
-            lbl_CfgUnitsHint.Caption := 'New AI sessions give and read lengths '
-                + 'in mils.';
+            lbl_CfgUnitsHint.Caption := UiText('New AI sessions give and read lengths '
+                + 'in mils.');
         PaintOption(opt_EcoAuto, DialogMode <> 'manual');
         PaintOption(opt_EcoManual, DialogMode = 'manual');
         If DialogMode = 'manual' Then
-            lbl_CfgEcoHint.Caption := 'A dialog a tool opens waits for you '
-                + 'to answer it.'
+            lbl_CfgEcoHint.Caption := UiText('A dialog a tool opens waits for you '
+                + 'to answer it.')
         Else
-            lbl_CfgEcoHint.Caption := 'The AI answers the dialogs its tools '
-                + 'open: change orders, teardrops.';
+            lbl_CfgEcoHint.Caption := UiText('The AI answers the dialogs its tools '
+                + 'open: change orders, teardrops.');
         PaintOption(opt_UsageOff, UsageMode <> 'on');
         PaintOption(opt_UsageOn, UsageMode = 'on');
         If UsageMode = 'on' Then
-            lbl_CfgUsageHint.Caption := 'Each tool call''s token cost is '
-                + 'counted, for the dashboard and eda-agent usage.'
+            lbl_CfgUsageHint.Caption := UiText('Each tool call''s token cost is '
+                + 'counted, for the dashboard and eda-agent usage.')
         Else
-            lbl_CfgUsageHint.Caption := 'Tool calls are not counted.';
+            lbl_CfgUsageHint.Caption := UiText('Tool calls are not counted.');
         PaintOption(opt_RouteEnforced, (RoutingMode <> 'advisory') And (RoutingMode <> 'off'));
         PaintOption(opt_RouteAdvisory, RoutingMode = 'advisory');
         PaintOption(opt_RouteOff, RoutingMode = 'off');
         If RoutingMode = 'off' Then
-            lbl_CfgRoutingHint.Caption := 'No brief is asked for and nothing '
-                + 'waits on findings. The AI''s rules are still obeyed.'
+            lbl_CfgRoutingHint.Caption := UiText('No brief is asked for and nothing '
+                + 'waits on findings. The AI''s rules are still obeyed.')
         Else If RoutingMode = 'advisory' Then
-            lbl_CfgRoutingHint.Caption := 'Findings are reported; nothing waits '
-                + 'for the AI to answer them.'
+            lbl_CfgRoutingHint.Caption := UiText('Findings are reported; nothing waits '
+                + 'for the AI to answer them.')
         Else
-            lbl_CfgRoutingHint.Caption := 'Critical nets need a sourced brief; '
-                + 'each finding is answered before a round is written.';
+            lbl_CfgRoutingHint.Caption := UiText('Critical nets need a sourced brief; '
+                + 'each finding is answered before a round is written.');
         PaintOption(opt_AutorouterNotAllowed, AutorouterMode <> 'allowed');
         PaintOption(opt_AutorouterAllowed, AutorouterMode = 'allowed');
         If AutorouterMode = 'allowed' Then
-            lbl_CfgAutorouterHint.Caption := 'The AI may start Altium''s '
-                + 'autorouter when you ask for it.'
+            lbl_CfgAutorouterHint.Caption := UiText('The AI may start Altium''s '
+                + 'autorouter when you ask for it.')
         Else
-            lbl_CfgAutorouterHint.Caption := 'The AI routes with the EDA '
-                + 'Agent router and cannot start Altium''s autorouter.';
+            lbl_CfgAutorouterHint.Caption := UiText('The AI routes with the EDA '
+                + 'Agent router and cannot start Altium''s autorouter.');
         PaintOption(opt_Basic3dNotAllowed, Basic3dMode <> 'allowed');
         PaintOption(opt_Basic3dAllowed, Basic3dMode = 'allowed');
         If Basic3dMode = 'allowed' Then
-            lbl_CfgBasic3dHint.Caption := 'A footprint may keep extruded boxes, '
-                + 'cylinders or spheres as its 3D model.'
+            lbl_CfgBasic3dHint.Caption := UiText('A footprint may keep extruded boxes, '
+                + 'cylinders or spheres as its 3D model.')
         Else
-            lbl_CfgBasic3dHint.Caption := 'Footprints with only extruded boxes, '
+            lbl_CfgBasic3dHint.Caption := UiText('Footprints with only extruded boxes, '
                 + 'cylinders or spheres are reported, and you are asked before '
-                + 'each is replaced with a STEP model from its drawing.';
+                + 'each is replaced with a STEP model from its drawing.');
         PaintChecks(0);
     Except End;
 End;
 
+
+Procedure pnl_KPIsResize(Sender : TObject);
+Var
+    CardWidth : Integer;
+Begin
+    CardWidth := (pnl_KPIs.ClientWidth - 34) Div 4;
+    If CardWidth < 80 Then CardWidth := 80;
+    pnl_K1.Left := 8; pnl_K1.Width := CardWidth;
+    pnl_K2.Left := 14 + CardWidth; pnl_K2.Width := CardWidth;
+    pnl_K3.Left := 20 + (CardWidth * 2); pnl_K3.Width := CardWidth;
+    pnl_K4.Left := 26 + (CardWidth * 3); pnl_K4.Width := CardWidth;
+    lbl_LblUp.Width := CardWidth; lbl_ValUp.Width := CardWidth;
+    lbl_LblReq.Width := CardWidth; lbl_ValReq.Width := CardWidth;
+    lbl_LblMs.Width := CardWidth; lbl_ValMs.Width := CardWidth;
+    lbl_LblStop.Width := CardWidth; lbl_ValStop.Width := CardWidth;
+End;
+
+Procedure pnl_ControlsResize(Sender : TObject);
+Var
+    ColWidth, HideWidth, SlowWidth, TopWidth, RightPos : Integer;
+Begin
+    ColWidth := (pnl_Controls.ClientWidth - 22) Div 3;
+    btn_OpenWeb.Left := 8; btn_OpenWeb.Width := ColWidth;
+    btn_Pause.Left := 11 + ColWidth; btn_Pause.Width := ColWidth;
+    btn_Renew.Left := 14 + (ColWidth * 2); btn_Renew.Width := ColWidth;
+    btn_ClearLog.Left := 8; btn_ClearLog.Width := ColWidth;
+    btn_Saving.Left := 11 + ColWidth; btn_Saving.Width := ColWidth;
+    btn_Detach.Left := 14 + (ColWidth * 2); btn_Detach.Width := ColWidth;
+    HideWidth := 78; SlowWidth := 72; TopWidth := 70;
+    RightPos := pnl_Controls.ClientWidth - 8;
+    chk_OnTop.Width := TopWidth; chk_OnTop.Left := RightPos - TopWidth;
+    RightPos := chk_OnTop.Left - 6;
+    chk_OnlySlow.Width := SlowWidth; chk_OnlySlow.Left := RightPos - SlowWidth;
+    RightPos := chk_OnlySlow.Left - 6;
+    chk_HidePings.Width := HideWidth; chk_HidePings.Left := RightPos - HideWidth;
+    edt_Filter.Left := 30; edt_Filter.Width := chk_HidePings.Left - 38;
+    If edt_Filter.Width < 40 Then edt_Filter.Width := 40;
+End;
+
+Procedure pnl_TabBarResize(Sender : TObject);
+Begin
+    btn_CopyLog.Left := pnl_TabBar.ClientWidth - btn_CopyLog.Width - 8;
+    btn_SponsorHeart.Left := btn_CopyLog.Left - btn_SponsorHeart.Width - 4;
+    tab_Log.Width := (btn_SponsorHeart.Left - 126) Div 3;
+    tab_Perf.Width := tab_Log.Width;
+    tab_Config.Width := tab_Log.Width;
+    tab_Perf.Left := tab_Log.Left + tab_Log.Width + 4;
+    tab_Config.Left := tab_Perf.Left + tab_Perf.Width + 4;
+    lbl_LogHint.Left := tab_Config.Left + tab_Config.Width + 6;
+    lbl_LogHint.Width := btn_SponsorHeart.Left - lbl_LogHint.Left - 6;
+End;
+
+Procedure pnl_SponsorResize(Sender : TObject);
+Begin
+    btn_SponsorClose.Left := pnl_Sponsor.ClientWidth - btn_SponsorClose.Width - 6;
+    btn_Sponsor.Left := btn_SponsorClose.Left - btn_Sponsor.Width - 8;
+    lbl_SponsorTitle.Width := btn_Sponsor.Left - lbl_SponsorTitle.Left - 6;
+    lbl_Sponsor.Width := btn_Sponsor.Left - lbl_Sponsor.Left - 6;
+End;
+
+Procedure pnl_FooterResize(Sender : TObject);
+Begin
+    btn_CopyCmd.Left := pnl_Footer.ClientWidth - btn_CopyCmd.Width - 8;
+    lbl_FooterHint.Width := 70;
+    lbl_LaunchCmd.Left := 78;
+    lbl_LaunchCmd.Width := btn_CopyCmd.Left - lbl_LaunchCmd.Left - 6;
+End;
+
+Procedure scr_ConfigResize(Sender : TObject);
+Var
+    W : Integer;
+Begin
+    W := scr_Config.ClientWidth - 24;
+    If W < 200 Then W := 200;
+    lbl_CfgGrpPerm.Width := W; lbl_CfgGrpView.Width := W;
+    lbl_CfgGrpValues.Width := W; lbl_CfgGrpEco.Width := W;
+    lbl_CfgGrpChecks.Width := W; lbl_CfgGrpUsage.Width := W;
+    lbl_CfgGrpRouting.Width := W; lbl_CfgGrpModels.Width := W;
+    lbl_CfgEditsHint.Width := W; lbl_CfgDeleteHint.Width := W;
+    lbl_CfgCloseHint.Width := W; lbl_CfgAutoHint.Width := W;
+    lbl_CfgViewHint.Width := W; lbl_CfgUnitsHint.Width := W;
+    lbl_CfgValueHint.Width := W; lbl_CfgEcoHint.Width := W;
+    lbl_CfgChecksHint.Width := W; lbl_CfgUsageHint.Width := W;
+    lbl_CfgRoutingHint.Width := W; lbl_CfgAutorouterHint.Width := W;
+    lbl_CfgBasic3dHint.Width := W;
+    sep_Cfg1.Width := W; sep_Cfg2.Width := W; sep_Cfg3.Width := W;
+    sep_Cfg4.Width := W; sep_Cfg5.Width := W; sep_Cfg6.Width := W;
+    sep_Cfg7.Width := W; sep_Cfg8.Width := W; sep_Cfg9.Width := W;
+    sep_Cfg10.Width := W;
+End;
+
+Procedure StatusFormResize(Sender : TObject);
+Begin
+    btn_Help.Left := pnl_Header.ClientWidth - btn_Help.Width - 6;
+    btn_Language.Left := btn_Help.Left - btn_Language.Width - 4;
+    lbl_Version.Left := btn_Language.Left - lbl_Version.Width - 4;
+    btn_Update.Left := lbl_Version.Left - btn_Update.Width - 2;
+    lbl_Status.Width := btn_Update.Left - lbl_Status.Left - 4;
+End;
+Procedure ApplyStaticCaptions(Dummy : Integer);
+Begin
+    lbl_LblUp.Caption := UiText('UPTIME'); lbl_LblReq.Caption := UiText('REQUESTS');
+    lbl_LblMs.Caption := UiText('BUSY TIME'); lbl_LblStop.Caption := UiText('AUTO-OFF IN');
+    btn_Help.Caption := UiText('Help');
+    btn_CopyLog.Caption := UiText('Copy');
+    btn_CopyCmd.Caption := UiText('Copy');
+    btn_OpenWeb.Caption := UiText('Dashboard'); btn_Renew.Caption := UiText('Renew');
+    btn_ClearLog.Caption := UiText('Clear log'); btn_Detach.Caption := UiText('Detach');
+    SetCheckCaption(chk_HidePings, HidePingsFlag, 'Hide pings');
+    SetCheckCaption(chk_OnlySlow, OnlySlowFlag, 'Slow only');
+    SetCheckCaption(chk_OnTop, AlwaysOnTopFlag, 'On top');
+    tab_Log.Caption := UiText('Log'); tab_Perf.Caption := UiText('Perf');
+    tab_Config.Caption := UiText('Config'); lbl_LogHint.Caption := UiText('newest at top');
+    lbl_FooterHint.Caption := UiText('Standalone:');
+    btn_Sponsor.Caption := UiText('Sponsor');
+    lbl_SponsorTitle.Caption := UiText('Finding eda-agent useful?');
+    lbl_Sponsor.Caption := UiText('Building it takes many hours of development and testing. Sponsoring helps fund new features and ongoing maintenance.');
+    lbl_CfgGrpPerm.Caption := UiText('PERMISSIONS'); lbl_CfgEdits.Caption := UiText('Edits to designs');
+    opt_EditsAllowed.Caption := UiText('Allowed'); opt_EditsReadOnly.Caption := UiText('Read-only');
+    lbl_CfgDelete.Caption := UiText('Deleting'); opt_DeleteAllowed.Caption := UiText('Allowed');
+    opt_DeleteRefused.Caption := UiText('Refused'); lbl_CfgClose.Caption := UiText('Closing documents');
+    opt_CloseAllowed.Caption := UiText('Allowed'); opt_CloseRefused.Caption := UiText('Refused');
+    lbl_CfgAuto.Caption := UiText('Menus, dialogs, keys'); opt_AutoOn.Caption := UiText('On');
+    opt_AutoOff.Caption := UiText('Off'); lbl_CfgGrpView.Caption := UiText('VIEW');
+    lbl_CfgView.Caption := UiText('Keep board in view'); opt_ViewOff.Caption := UiText('Off');
+    opt_ViewOn.Caption := UiText('On'); lbl_CfgUnits.Caption := UiText('Lengths in');
+    opt_UnitsMil.Caption := 'mil'; opt_UnitsMm.Caption := 'mm';
+    lbl_CfgGrpValues.Caption := UiText('VALUES'); lbl_CfgValue.Caption := UiText('Component value format');
+    opt_FmtNone.Caption := UiText('None'); opt_FmtRkm.Caption := '4K7  2u2';
+    opt_FmtSi.Caption := '4.7k  2.2u'; opt_FmtSiUnit.Caption := '4.7k  2.2uF';
+    lbl_CfgGrpEco.Caption := UiText('DIALOGS'); lbl_CfgEco.Caption := UiText('Tool dialogs');
+    opt_EcoAuto.Caption := UiText('Automatic'); opt_EcoManual.Caption := UiText('Manual');
+    lbl_CfgGrpChecks.Caption := UiText('CHECKS'); lbl_CfgChkFp.Caption := UiText('Footprint vs drawing');
+    lbl_CfgChkSym.Caption := UiText('Symbol vs pin table'); lbl_CfgChkPad.Caption := UiText('Symbol pins vs pads');
+    lbl_CfgChkBody.Caption := UiText('3D body vs drawing'); lbl_CfgChkSpice.Caption := UiText('SPICE model file');
+    lbl_CfgChkFab.Caption := UiText('Fab export');
+    opt_ChkFpOn.Caption := UiText('On'); opt_ChkFpOff.Caption := UiText('Off');
+    opt_ChkSymOn.Caption := UiText('On'); opt_ChkSymOff.Caption := UiText('Off');
+    opt_ChkPadOn.Caption := UiText('On'); opt_ChkPadOff.Caption := UiText('Off');
+    opt_ChkBodyOn.Caption := UiText('On'); opt_ChkBodyOff.Caption := UiText('Off');
+    opt_ChkSpiceOn.Caption := UiText('On'); opt_ChkSpiceOff.Caption := UiText('Off');
+    opt_ChkFabOn.Caption := UiText('On'); opt_ChkFabOff.Caption := UiText('Off');
+    lbl_CfgGrpUsage.Caption := UiText('DIAGNOSTICS'); lbl_CfgUsage.Caption := UiText('Token count');
+    opt_UsageOn.Caption := UiText('On'); opt_UsageOff.Caption := UiText('Off');
+    lbl_CfgGrpRouting.Caption := UiText('ROUTING'); lbl_CfgRouting.Caption := UiText('Routing discipline');
+    opt_RouteEnforced.Caption := UiText('Enforced'); opt_RouteAdvisory.Caption := UiText('Advisory');
+    opt_RouteOff.Caption := UiText('Off'); lbl_CfgAutorouter.Caption := UiText('Altium autorouter');
+    opt_AutorouterNotAllowed.Caption := UiText('Not allowed'); opt_AutorouterAllowed.Caption := UiText('Allowed');
+    lbl_CfgGrpModels.Caption := UiText('3D MODELS'); lbl_CfgBasic3d.Caption := UiText('Basic 3D models');
+    opt_Basic3dNotAllowed.Caption := UiText('Not allowed'); opt_Basic3dAllowed.Caption := UiText('Allowed');
+    If LanguageMode = 0 Then btn_Language.Caption := UiText('Auto')
+    Else If CurrentUiLanguage = 'zh' Then btn_Language.Caption := #20013#25991
+    Else btn_Language.Caption := 'EN';
+End;
+
+Procedure ApplyWindowLanguage(Dummy : Integer);
+Begin
+    ApplyStaticCaptions(0);
+    ApplyTips(0);
+    If PausedFlag Then
+    Begin
+        btn_Pause.Caption := UiText('Resume');
+        SetTip(btn_Pause, TIP_RESUME);
+    End
+    Else btn_Pause.Caption := UiText('Pause');
+    If OpenWebEnabled Then
+    Begin
+        SetTip(btn_OpenWeb, TIP_OPENWEB_ON);
+        SetTip(ico_OpenWeb, TIP_OPENWEB_ON);
+    End;
+    PaintSavingSwitch(0);
+    PaintValueFormat(0);
+    PaintAgentSettings(0);
+    PaintChecks(0);
+    StatusFormResize(StatusForm);
+    If Not InFlightActive Then
+    Begin
+        If PausedFlag Then lbl_Status.Caption := UiText('paused')
+        Else lbl_Status.Caption := UiText('idle');
+    End;
+    If CopyCommandDone Then SetTip(btn_CopyCmd, 'Copied');
+    If LastNoticeText <> '' Then
+        Try lbl_LastErr.Caption := UiText(LastNoticeText); Except End;
+End;
+
+Procedure btn_LanguageClick(Sender : TObject);
+Begin
+    LanguageMode := LanguageMode + 1;
+    If LanguageMode > 2 Then LanguageMode := 0;
+    If LanguageMode = 0 Then CurrentUiLanguage := AltiumUiLanguage
+    Else If LanguageMode = 1 Then CurrentUiLanguage := 'zh'
+    Else CurrentUiLanguage := 'en';
+    ApplyWindowLanguage(0);
+End;
 
 { Sponsor note ============================================================= }
 { A tinted strip under the log asks for sponsorship. Closing it writes a    }
@@ -1199,6 +1557,16 @@ Begin
         FilterText      := '';
         LastPingMs      := 0;
         OpenWebEnabled  := False;
+        CopyCommandDone := False;
+        LastNoticeText := '';
+        LanguageMode := 0;
+        AltiumUiLanguage := 'en';
+        Try
+            If FileExists(WorkspaceDir + 'mcp_config.json') Then
+                If LowerCase(ExtractJsonValue(ReadFileContent(WorkspaceDir + 'mcp_config.json'), 'ui_language')) = 'zh' Then
+                    AltiumUiLanguage := 'zh';
+        Except AltiumUiLanguage := 'en'; End;
+        CurrentUiLanguage := AltiumUiLanguage;
 
         OwnAllPanelColours(0);
         Try
@@ -1208,13 +1576,7 @@ Begin
                 Application.HintHidePause := 30000;
             End;
         Except End;
-        SetCheckCaption(chk_HidePings, HidePingsFlag, 'Hide pings');
-        SetCheckCaption(chk_OnlySlow,  OnlySlowFlag,  'Slow only');
-        SetCheckCaption(chk_OnTop,     AlwaysOnTopFlag, 'On top');
-        ApplyTips(0);
-        PaintSavingSwitch(0);
-        PaintValueFormat(0);
-        PaintAgentSettings(0);
+        ApplyWindowLanguage(0);
         ApplyAlwaysOnTop(0);
 
         ResetPerfStats(0);
@@ -1249,10 +1611,10 @@ Begin
         Try StatusForm.Top  := NewTop;  Except End;
 
         If Not StatusForm.Visible Then StatusForm.Show;
-        Try StatusForm.Caption := 'EDA Agent MCP'; Except End;
+        StatusFormResize(StatusForm);
         Try lbl_Version.Caption := 'v' + SCRIPT_VERSION; Except End;
         Try pnl_StatusDot.Color := COLOR_ACCENT_GREEN; Except End;
-        Try lbl_Status.Caption := 'idle'; Except End;
+        Try lbl_Status.Caption := UiText('idle'); Except End;
         ShowNotice('');
         { Button is always enabled: dashboard can run standalone. }
         UpdateOpenWebState(0);
@@ -1296,19 +1658,19 @@ Begin
         PausedFlag := Not PausedFlag;
         If PausedFlag Then
         Begin
-            btn_Pause.Caption := 'Resume';
+            btn_Pause.Caption := UiText('Resume');
             btn_Pause.Color := COLOR_ACCENT_AMBER;
             btn_Pause.Font.Color := $00111111;
             Try ico_Pause.Visible := False; Except End;
             Try ico_Resume.Visible := True; Except End;
             SetTip(btn_Pause, TIP_RESUME);
             pnl_StatusDot.Color := COLOR_TEXT_FAINT;
-            lbl_Status.Caption := 'paused';
+            lbl_Status.Caption := UiText('paused');
             lbl_Status.Font.Color := COLOR_TEXT_MUTED;
         End
         Else
         Begin
-            btn_Pause.Caption := 'Pause';
+            btn_Pause.Caption := UiText('Pause');
             btn_Pause.Color := COLOR_BG_ELEVATED;
             btn_Pause.Font.Color := COLOR_TEXT_BODY;
             Try ico_Resume.Visible := False; Except End;
@@ -1317,7 +1679,7 @@ Begin
             If Not InFlightActive Then
             Begin
                 pnl_StatusDot.Color := COLOR_ACCENT_GREEN;
-                lbl_Status.Caption := 'idle';
+                lbl_Status.Caption := UiText('idle');
                 lbl_Status.Font.Color := COLOR_TEXT_BODY;
             End;
         End;
@@ -1387,7 +1749,8 @@ Begin
         { `eda-agent` console script is installed there by pip but the }
         { directory isn't on PATH by default on Windows.                }
         Clipboard.AsText := 'python -m eda_agent.server dashboard --port 8766';
-        Try btn_CopyCmd.Caption := 'Copied'; Except End;
+        CopyCommandDone := True;
+        SetTip(btn_CopyCmd, 'Copied');
     Except End;
 End;
 
@@ -3783,7 +4146,7 @@ Begin
                     PumpInterval := TargetMs;
                     Try tmr_Poll.Interval := PumpInterval; Except { only the poll rate } End;
                 End;
-                UpdateStatusHeader('MCP: idle');
+                UpdateStatusHeader('idle');
                 UpdateStatsLine(
                     (NowMs - StatusStartTick) Div 1000,
                     StatusRequestCount,
@@ -3954,7 +4317,7 @@ Begin
         WriteFileContent(WorkspaceDir + WAKE_READY_FILE,
             '{"caption":"EDA Agent MCP","button":"eda_wake"}');
     Except { fallback timer still serves requests if marker cannot be written } End;
-    UpdateStatusHeader('MCP: idle');
+    UpdateStatusHeader('idle');
     UpdateStatsLine(0, 0, 0, AutoShutdownMs Div 1000);
     AppendLog(FormatLogStamp(0) + ',0,_session_start,version=' + SCRIPT_VERSION
               + ',protocol=' + IntToStr(PROTOCOL_VERSION));
@@ -3971,7 +4334,7 @@ Begin
     If Not Armed Then
     Begin
         AppendLog(FormatLogStamp(0) + ',0,_arm_failed,the poll timer did not start');
-        UpdateStatusHeader('MCP: poll timer did not start');
+        UpdateStatusHeader('poll timer did not start');
     End;
 End;
 

@@ -401,12 +401,13 @@ def test_port_fields_that_do_not_survive_a_save_are_pointed_out(monkeypatch):
     assert "note" not in quiet
 
 
-def test_a_reply_written_in_the_windows_codepage_still_reads(tmp_path):
+@pytest.mark.parametrize("codepage,value", [("cp1252", "10 \u00b5F"), ("cp936", "电容")])
+def test_a_reply_written_in_the_windows_codepage_still_reads(tmp_path, monkeypatch,
+                                                              codepage, value):
+    monkeypatch.setattr(altium_bridge.locale, "getencoding", lambda: codepage)
     reply = tmp_path / "r.json"
-    reply.write_bytes('{"text": "10 \u00b5F"}'.encode("cp1252"))
-    if altium_bridge.locale.getencoding().lower().replace("-", "") in ("utf8", "utf8sig"):
-        pytest.skip("this system's codepage is UTF-8")
-    assert altium_bridge._read_response_json(reply) == {"text": "10 \u00b5F"}
+    reply.write_bytes(('{"text": "' + value + '"}').encode(codepage))
+    assert altium_bridge._read_response_json(reply) == {"text": value}
     reply.write_bytes(b'\xef\xbb\xbf{"a": 1}')
     assert altium_bridge._read_response_json(reply) == {"a": 1}
 

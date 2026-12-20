@@ -244,7 +244,9 @@ def test_the_dashboard_button_is_wired_and_painted_at_start():
         assert f"= {handler}" in dfm
         assert handler in form
     assert "StoreSavingSwitch(0)" in form["btn_SavingClick"]
-    assert "PaintSavingSwitch(0)" in form["ShowStatusForm"]
+    show = form["ShowStatusForm"]
+    assert show.index("ApplyWindowLanguage(0)") < show.index("StatusForm.Show")
+    assert "PaintSavingSwitch(0)" in form["ApplyWindowLanguage"]
     assert "LoadSavingSwitch(0)" in form["StartMCPPump"]
     # Loaded before the form is shown, so the first paint is the stored state.
     pump = form["StartMCPPump"]

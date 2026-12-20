@@ -60,13 +60,16 @@ def install_dir() -> Optional[Path]:
     """Altium's install folder: the override, the running X2.EXE, or the
     newest one under Program Files.
 
-    Found once per process: the process scan behind it takes seconds,
-    and translation lookups ask for it per caption.
+    Cache a found installation for per-caption lookups. Altium can open
+    after the MCP server, including from a custom installation directory.
     """
     forced = os.environ.get(INSTALL_ENV, "").strip()
     if forced:
         return Path(forced)
-    return _found_install()
+    install = _found_install()
+    if install is None:
+        _found_install.cache_clear()
+    return install
 
 
 @lru_cache(maxsize=1)

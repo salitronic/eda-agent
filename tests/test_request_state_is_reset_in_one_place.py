@@ -60,6 +60,8 @@ SESSION = {
     # The tool call holding the turn, and when its last command finished.
     "HoldCall", "HoldStartTick", "LastDoneTick", "JustPicked",
     # Dashboard.
+    "AltiumUiLanguage", "CurrentUiLanguage", "LanguageMode", "LastNoticeText",
+    "CopyCommandDone",
     "HidePingsFlag", "OnlySlowFlag", "AlwaysOnTopFlag", "PausedFlag",
     "RenewRequested", "SpinnerFrame", "InFlightCommand", "InFlightStartMs",
     "InFlightActive", "FilterText", "PerfNames", "PerfCountStrs",
