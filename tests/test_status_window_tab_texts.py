@@ -31,6 +31,16 @@ def test_every_copy_button_has_a_tip_before_the_first_click():
     assert "SetTip(btn_CopyLog, 'Copy log')" in tab
 
 
+def test_the_sponsor_and_copy_buttons_restore_the_icon_font_after_show():
+    restore = _body("RestoreActionIconFont")
+    assert "Btn.Font.Name := 'Segoe MDL2 Assets';" in restore
+    assert "Btn.Font.Charset := 0;" in restore
+
+    _, shown = _body("ShowStatusForm").split("StatusForm.Show;", 1)
+    for button in ("btn_SponsorHeart", "btn_CopyLog", "btn_CopyCmd"):
+        assert f"RestoreActionIconFont({button});" in shown
+
+
 def test_perf_tab_has_its_own_hint():
     tab = _body("ApplyTabTexts")
     assert "UiText('in order first run')" in tab
