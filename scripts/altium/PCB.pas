@@ -19833,7 +19833,9 @@ Begin
         BoardA := 0;
     End;
 
-    { Layer count -- walk the IPCB_LayerStack and count signal layers.       }
+    { Layer count -- walk the IPCB_LayerStack and count every copper layer,  }
+    { signal and internal plane alike. The fab export check compares this    }
+    { with the layer counts a fab builds, so a plane must count.             }
     NumCopper := 0;
     Try
         LayerStack := Board.LayerStack_V7;
@@ -19845,7 +19847,9 @@ Begin
                     If (LayerObj.LayerID = eTopLayer)
                        Or (LayerObj.LayerID = eBottomLayer)
                        Or ((LayerObj.LayerID >= eMidLayer1)
-                            And (LayerObj.LayerID <= eMidLayer30)) Then
+                            And (LayerObj.LayerID <= eMidLayer30))
+                       Or ((LayerObj.LayerID >= eInternalPlane1)
+                            And (LayerObj.LayerID <= eInternalPlane16)) Then
                         Inc(NumCopper);
             Except End;
             LayerObj := LayerStack.NextLayer(LayerObj);
