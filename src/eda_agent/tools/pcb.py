@@ -9965,25 +9965,28 @@ def register_pcb_tools(mcp):
     async def pcb_get_pad_properties(
         net: str = "",
         designator: str = "",
+        limit: int = 500,
     ) -> dict[str, Any]:
         """Get detailed pad information filtered by net or component.
 
         Returns pad shape, size, hole, thermal relief, and solder/paste
         mask expansion details. Provide at least one filter (net or
-        designator) to avoid returning all pads on the board. AT MOST 500
-        pads come back, with nothing to say more were left, and every pad
-        is looked at: for one part ``pcb_get_component_pads``; for one net
-        ``obj_query("ePadObject", ..., filter="Net=GND")``.
+        designator) to avoid returning all pads on the board. At most
+        ``limit`` pads come back (``truncated`` says more were left), and
+        every pad is looked at: for one part ``pcb_get_component_pads``;
+        for one net ``obj_query("ePadObject", ..., filter="Net=GND")``.
 
         Args:
             net: Filter by net name (e.g., "GND", "VCC"). Optional.
             designator: Filter by component designator (e.g., "U1"). Optional.
+            limit: The most pads to return (default 500).
 
         Returns:
             Dictionary with "pads" array (each with name, component, x, y,
             net, layer, shape, top_x_size, top_y_size, hole_size, rotation,
             is_smd, solder_mask_expansion, solder_mask_bottom_expansion,
-            solder_mask_separate, paste_mask_expansion) and "count".
+            solder_mask_separate, paste_mask_expansion), "count" and
+            "truncated".
             solder_mask_expansion is the TOP side when
             solder_mask_separate is true and both sides when it is false;
             the bottom value is stored either way and takes effect once
@@ -9996,6 +9999,10 @@ def register_pcb_tools(mcp):
             params["net"] = net
         if designator:
             params["designator"] = designator
+        if type(limit) is not int or limit < 1:
+            return {"ok": False, "reason": "limit is a whole number of 1 or more"}
+        if limit != 500:
+            params["limit"] = str(limit)
         result = await bridge.send_command_async("pcb.get_pad_properties", params)
         return result
 

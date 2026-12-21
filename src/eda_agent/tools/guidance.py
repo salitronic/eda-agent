@@ -2127,8 +2127,8 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "use": ["obj_query", "pcb_get_component_pads", "obj_count"],
         "avoid": [
             ("pcb_get_vias", "net= still looks at every via on the board"),
-            ("pcb_get_pad_properties", "looks at every pad and stops at 500 "
-                                       "without saying so"),
+            ("pcb_get_pad_properties", "looks at every pad and stops at its "
+                                       "limit (500), with truncated set"),
         ],
         "note": (
             "On a board only an exact Net=, Component=, Layer= or "
