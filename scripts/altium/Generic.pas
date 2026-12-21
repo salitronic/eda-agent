@@ -18624,6 +18624,7 @@ Var
     ResolvedLib, LibReason, FpBefore, FpAfter, FpIssues : String;
     FpChosen, FpChoice, SheetDesFont : Integer;
     LibFileName, MatchedRows, PlacedBoxes, BBoxJson, DesigBack : String;
+    UnsavedLibs : String;
     MatchSheet : Boolean;
     X, Y : Double;
     SchDoc : ISch_Document;
@@ -18652,6 +18653,7 @@ Begin
     FpChosen := 0;
     MatchedRows := '';
     PlacedBoxes := '';
+    UnsavedLibs := '';
     { Taken before the new parts exist, so they do not count towards it. }
     MatchSheet := Not SameText(ExtractJsonValue(Params, 'tidy'), 'false');
     SheetDesFont := 0;
@@ -18775,6 +18777,17 @@ Begin
             { the compiled netlist listing every pin of the symbol on every   }
             { part, with the hidden pins joined into nets. Part 1 is written  }
             { too when it is asked for, never assumed.                         }
+            { A library with unsaved edits: on AD 23.3 the symbol placed is }
+            { the one last saved, so pins or graphics added since are not   }
+            { on the part. Named once in the reply; nothing is refused.     }
+            If (LibPath <> '') And DocIsModified(LibPath) Then
+            Begin
+                If Pos('"' + EscapeJsonString(LibPath) + '"', UnsavedLibs) = 0 Then
+                Begin
+                    If UnsavedLibs <> '' Then UnsavedLibs := UnsavedLibs + ',';
+                    UnsavedLibs := UnsavedLibs + '"' + EscapeJsonString(LibPath) + '"';
+                End;
+            End;
             If PartId >= 1 Then
             Begin
                 Try Comp.SetState_CurrentPartID(PartId); Except { written and checked again on the sheet below } End;
@@ -18855,6 +18868,8 @@ Begin
     If FailedRefdes <> '' Then
         ResponseBody := ResponseBody + ',"failed_refdes":"'
             + EscapeJsonString(FailedRefdes) + '"';
+    If UnsavedLibs <> '' Then
+        ResponseBody := ResponseBody + ',"libraries_unsaved":[' + UnsavedLibs + ']';
     ResponseBody := ResponseBody + '}';
     { A WRITE THAT DOES NOT DIRTY THE DOCUMENT DID NOT HAPPEN, as far as
       the rest of Altium is concerned. SmartCompile skips its recompile

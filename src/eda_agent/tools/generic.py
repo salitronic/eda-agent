@@ -5764,6 +5764,9 @@ def register_generic_tools(mcp):
             footprint_issues lists a part whose symbol has no model of
             that name (with the models it has) or whose choice did not
             take. Such a part is placed on its library's model.
+            ``libraries_unsaved`` lists a library that had unsaved edits:
+            on AD 23.3 its parts are placed as last SAVED, without pins or
+            graphics added since. Save it and place again.
         """
         refusal = _unknown_keys_refusal(
             placements, PLACEMENT_KEYS,
