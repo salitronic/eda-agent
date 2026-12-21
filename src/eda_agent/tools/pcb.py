@@ -3731,10 +3731,13 @@ def register_pcb_tools(mcp):
     async def pcb_board_options(
         polygon_name_template: Optional[int] = None,
         display_unit: Optional[str] = None,
+        origin_x: Optional[float] = None,
+        origin_y: Optional[float] = None,
     ) -> dict[str, Any]:
         """Read, or set, settings saved in the active board: the template
         new pours are named from, (read only) whether split planes are
-        made automatically, and the unit Altium shows coordinates in.
+        made automatically, the unit Altium shows coordinates in, and
+        the board's origin (Edit > Origin > Set).
 
         Also acts on a .PcbLib in front (its own board, never another):
         there only the display unit, the pour settings read null.
@@ -3746,11 +3749,19 @@ def register_pcb_tools(mcp):
             display_unit: "mil", "mm" or "toggle" (the other one, as
                 Ctrl+Q): the unit of the status bar and dialogs. Not the
                 session's length unit, which length_units sets.
+            origin_x, origin_y: Where the origin goes, as an ABSOLUTE
+                position (from the workspace's own corner, not from the
+                origin as it is now); both or neither. The new point is
+                the old ``origin_x`` / ``origin_y`` plus its x, y as read
+                from the old origin. No object moves; every position a
+                tool reads or takes afterwards is from the new origin.
+                Boards only.
 
         Returns:
             ``polygon_name_template``, ``automatic_split_planes``,
             ``display_unit`` ("mil" or "mm"), ``display_unit_raw``
-            (Altium's number: 0 mm, 1 mil), ``changed`` and ``not_applied``.
+            (Altium's number: 0 mm, 1 mil), ``origin_x``, ``origin_y``
+            (absolute; null on a library), ``changed`` and ``not_applied``.
         """
         params: dict[str, Any] = {}
         if polygon_name_template is not None:
@@ -3762,6 +3773,14 @@ def register_pcb_tools(mcp):
             if unit not in _DISPLAY_UNITS:
                 return {"ok": False, "reason": "display_unit is mil, mm or toggle"}
             params["display_unit"] = unit
+        if origin_x is not None or origin_y is not None:
+            pair = (origin_x, origin_y)
+            if any(v is None or isinstance(v, bool) or not isinstance(v, (int, float))
+                   or v != v or v in (float("inf"), float("-inf")) for v in pair):
+                return {"ok": False, "reason": "origin_x and origin_y are given "
+                        "together, each a number"}
+            params["origin_x"] = repr(float(origin_x))
+            params["origin_y"] = repr(float(origin_y))
         return await get_bridge().send_command_async("pcb.board_options", params)
 
     @mcp.tool()
