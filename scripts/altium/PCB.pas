@@ -13859,8 +13859,8 @@ Var
     PadCache : TPadCache;
     SolderMask, SolderMaskBottom, PasteMask : Double;
     MaskSeparateFlag : Boolean;
-    First : Boolean;
-    Count : Integer;
+    First, Truncated : Boolean;
+    Count, Limit : Integer;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -13871,6 +13871,12 @@ Begin
 
     FilterNet := ExtractJsonValue(Params, 'net');
     FilterDesig := ExtractJsonValue(Params, 'designator');
+    { The most pads returned: 500 unless the caller asks for more. A pad }
+    { that matches and is left out sets truncated, so a reader that needs }
+    { every pad knows it did not get them.                                }
+    Limit := StrToIntDef(ExtractJsonValue(Params, 'limit'), 500);
+    If Limit < 1 Then Limit := 500;
+    Truncated := False;
 
     JsonItems := '';
     First := True;
@@ -13906,6 +13912,11 @@ Begin
         Begin
             Pad := Iterator.NextPCBObject;
             Continue;
+        End;
+        If Count >= Limit Then
+        Begin
+            Truncated := True;
+            Break;
         End;
 
         If Not First Then JsonItems := JsonItems + ',';
@@ -13961,13 +13972,13 @@ Begin
             + '"paste_mask_expansion":' + FloatToJsonStr(PasteMask) + '}';
         Inc(Count);
 
-        If Count >= 500 Then Break;  // Limit output size
         Pad := Iterator.NextPCBObject;
     End;
     Board.BoardIterator_Destroy(Iterator);
 
     Result := BuildSuccessResponse(RequestId,
-        '{"pads":[' + JsonItems + '],"count":' + IntToStr(Count) + '}');
+        '{"pads":[' + JsonItems + '],"count":' + IntToStr(Count)
+        + ',"truncated":' + BoolToJsonStr(Truncated) + '}');
 End;
 
 {..............................................................................}

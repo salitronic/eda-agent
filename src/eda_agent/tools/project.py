@@ -306,6 +306,23 @@ def hierarchy_problems(sheets: list, top: str = "") -> list[dict]:
     return problems
 
 
+#: The most pads the after-sync check asks for: every pad of any board.
+_EVERY_PAD = 1_000_000
+
+#: What a pad read returned at before it could say it was cut short.
+_OLD_PAD_CAP = 500
+
+
+def _pads_cut_short(reply: Any) -> bool:
+    """Whether a pcb.get_pad_properties reply left pads out: it says so, or
+    it comes from a script that stopped at 500 without a word."""
+    if not isinstance(reply, dict):
+        return False
+    if "truncated" in reply:
+        return bool(reply["truncated"])
+    return len(reply.get("pads") or []) >= _OLD_PAD_CAP
+
+
 async def _after_sync(bridge, pairs_before: set, failed: list[str] = ()) -> dict:
     """What a schematic-to-board sync left undone, read from both sides."""
     bom = await bridge.send_command_async("project.get_bom", {"limit": "100000"})
@@ -334,8 +351,20 @@ async def _after_sync(bridge, pairs_before: set, failed: list[str] = ()) -> dict
         from ..core.eco_verify import verify_eco
         pins = await bridge.send_command_async(
             "project.get_connectivity_batch", {"designators": "~~".join(on_both)})
-        pads = await bridge.send_command_async("pcb.get_pad_properties", {})
+        pads = await bridge.send_command_async(
+            "pcb.get_pad_properties", {"limit": str(_EVERY_PAD)})
         nets = verify_eco(_rows(pins, "components"), _rows(pads, "pads"))
+        if _pads_cut_short(pads):
+            # Not every pad was read, so a pin whose pad was not among them
+            # is not a pin without a pad: the list would name pads that exist.
+            nets["pads_truncated"] = True
+            nets["complete"] = False
+            for key in ("pins_without_pad", "pins_without_pad_count",
+                        "pins_without_pad_truncated"):
+                nets.pop(key, None)
+            nets["note"] = ("the board's pads were not all read (pads_checked of "
+                            "them), so pins_without_pad is left out; unbound and "
+                            "mismatched cover only the pads read")
         out["pad_nets"] = nets
         if nets["unbound_count"] or nets["mismatched_count"]:
             problems.append(
