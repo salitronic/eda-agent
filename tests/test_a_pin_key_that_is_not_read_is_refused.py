@@ -57,7 +57,7 @@ def test_every_key_it_documents_is_taken(add):
     pin = dict(designator="1", name="A", x=0, y=0, length=200, rotation=180,
                electrical_type="input", hidden=False, owner_part_id=1,
                symbol_outer_edge="dot", symbol_inner_edge="clock",
-               show_name=True, show_designator=True)
+               show_name=True, show_designator=True, display_mode=0)
     assert set(pin) == lib._PIN_KEYS
     call([pin])
     assert sent and "rotation=180" in sent[0][1]["pins"]
