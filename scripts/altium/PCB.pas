@@ -603,6 +603,208 @@ Begin
 End;
 
 {..............................................................................}
+{ PCB_GetComponentClasses - Get all component classes with their parts       }
+{ Params: members (default true; false returns names only, which is faster). }
+{ A probe that raises is counted in probe_errors, as in PCB_GetNetClasses.   }
+{..............................................................................}
+
+Function PCB_GetComponentClasses(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    Iterator, CompIter : IPCB_BoardIterator;
+    ObjClass : IPCB_ObjectClass;
+    Comp : IPCB_Component;
+    JsonItems, Members, MembersStr, Des : String;
+    First, WantMembers : Boolean;
+    Count, MemberCount, ProbeErrors : Integer;
+Begin
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+
+    MembersStr := LowerCase(ExtractJsonValue(Params, 'members'));
+    WantMembers := Not ((MembersStr = 'false') Or (MembersStr = '0'));
+    JsonItems := '';
+    First := True;
+    Count := 0;
+
+    Iterator := Board.BoardIterator_Create;
+    Iterator.SetState_FilterAll;
+    Iterator.AddFilter_ObjectSet(MkSet(eClassObject));
+
+    ObjClass := Iterator.FirstPCBObject;
+    While ObjClass <> Nil Do
+    Begin
+        If ObjClass.MemberKind = eClassMemberKind_Component Then
+        Begin
+            If Not First Then JsonItems := JsonItems + ',';
+            First := False;
+            JsonItems := JsonItems + '{"name":"' + EscapeJsonString(ObjClass.Name) + '",'
+                + '"super_class":' + BoolToJsonStr(ObjClass.SuperClass);
+
+            If WantMembers Then
+            Begin
+                Members := '';
+                MemberCount := 0;
+                ProbeErrors := 0;
+                CompIter := Board.BoardIterator_Create;
+                Try
+                    CompIter.AddFilter_ObjectSet(MkSet(eComponentObject));
+                    CompIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+                    CompIter.AddFilter_Method(eProcessAll);
+                    Comp := CompIter.FirstPCBObject;
+                    While Comp <> Nil Do
+                    Begin
+                        Try
+                            If ObjClass.IsMember(Comp) Then
+                            Begin
+                                Des := '';
+                                Try Des := Comp.Name.Text; Except End;
+                                If Members <> '' Then Members := Members + ',';
+                                Members := Members + '"' + EscapeJsonString(Des) + '"';
+                                Inc(MemberCount);
+                            End;
+                        Except
+                            Inc(ProbeErrors);
+                        End;
+                        Comp := CompIter.NextPCBObject;
+                    End;
+                Finally
+                    Board.BoardIterator_Destroy(CompIter);
+                End;
+                JsonItems := JsonItems + ',"components":[' + Members + ']'
+                    + ',"member_count":' + IntToStr(MemberCount)
+                    + ',"probe_errors":' + IntToStr(ProbeErrors);
+            End;
+            JsonItems := JsonItems + '}';
+            Inc(Count);
+        End;
+        ObjClass := Iterator.NextPCBObject;
+    End;
+    Board.BoardIterator_Destroy(Iterator);
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"component_classes":[' + JsonItems + '],"count":' + IntToStr(Count)
+        + ',"members_read":' + BoolToJsonStr(WantMembers) + '}');
+End;
+
+{..............................................................................}
+{ PCB_CreateComponentClass - Create a component class, or add parts to one   }
+{ Params: name=<class_name>, components=<comma-separated designators>        }
+{                                                                             }
+{ Each part is added by designator and read back with IsMember. A designator }
+{ not on the board is listed and not added, since AddMemberByName takes any  }
+{ name and the class would then hold a part that is not there.               }
+{..............................................................................}
+
+Function PCB_CreateComponentClass(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    ClassName, CompsStr, Des, Remaining : String;
+    NotFound, NotAdded : String;
+    CompClass : IPCB_ObjectClass;
+    Comp : IPCB_Component;
+    Created : Boolean;
+    CommaPos, AddedCount, AlreadyCount : Integer;
+Begin
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+
+    ClassName := ExtractJsonValue(Params, 'name');
+    CompsStr := ExtractJsonValue(Params, 'components');
+    If ClassName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'Missing "name" parameter');
+        Exit;
+    End;
+
+    CompClass := FindComponentClass(Board, ClassName);
+    If CompClass <> Nil Then
+    Begin
+        If CompClass.SuperClass Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'SUPER_CLASS',
+                '"' + ClassName + '" is a built-in component class; Altium fills it by itself');
+            Exit;
+        End;
+    End;
+
+    Created := False;
+    If CompClass = Nil Then
+    Begin
+        PcbBeginEdit(0);
+        CompClass := PCBServer.PCBClassFactoryByClassMember(eClassMemberKind_Component);
+        CompClass.SuperClass := False;
+        CompClass.Name := ClassName;
+        Board.AddPCBObject(CompClass);
+        PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
+            PCBM_BoardRegisteration, CompClass.I_ObjectAddress);
+        PcbEndEdit(0);
+        Created := True;
+    End;
+
+    AddedCount := 0;
+    AlreadyCount := 0;
+    NotFound := '';
+    NotAdded := '';
+    Remaining := CompsStr;
+    While Remaining <> '' Do
+    Begin
+        CommaPos := Pos(',', Remaining);
+        If CommaPos > 0 Then
+        Begin
+            Des := Trim(Copy(Remaining, 1, CommaPos - 1));
+            Remaining := Copy(Remaining, CommaPos + 1, Length(Remaining));
+        End
+        Else
+        Begin
+            Des := Trim(Remaining);
+            Remaining := '';
+        End;
+        If Des = '' Then Continue;
+
+        Comp := Nil;
+        Try Comp := Board.GetPcbComponentByRefDes(Des); Except Comp := Nil; End;
+        If Comp = Nil Then
+        Begin
+            If NotFound <> '' Then NotFound := NotFound + ',';
+            NotFound := NotFound + '"' + EscapeJsonString(Des) + '"';
+        End
+        Else If CompClass.IsMember(Comp) Then
+            Inc(AlreadyCount)
+        Else
+        Begin
+            PcbBeginEdit(0);
+            CompClass.AddMemberByName(Des);
+            PcbEndEdit(0);
+            If CompClass.IsMember(Comp) Then
+                Inc(AddedCount)
+            Else
+            Begin
+                If NotAdded <> '' Then NotAdded := NotAdded + ',';
+                NotAdded := NotAdded + '"' + EscapeJsonString(Des) + '"';
+            End;
+        End;
+    End;
+
+    If Created Or (AddedCount > 0) Then MarkDocDirtyByPath(Board.FileName);
+    Result := BuildSuccessResponse(RequestId,
+        '{"class_name":"' + EscapeJsonString(ClassName) + '",'
+        + '"class_created":' + BoolToJsonStr(Created) + ','
+        + '"components_added":' + IntToStr(AddedCount) + ','
+        + '"already_members":' + IntToStr(AlreadyCount) + ','
+        + '"not_found":[' + NotFound + '],'
+        + '"not_added":[' + NotAdded + ']}');
+End;
+
+{..............................................................................}
 { PCB_GetDesignRules - Get all design rules                                   }
 {..............................................................................}
 
@@ -35659,6 +35861,8 @@ Begin
         'delete_nets':             Result := PCB_DeleteNets(Params, RequestId);
         'get_net_classes':         Result := PCB_GetNetClasses(Params, RequestId);
         'create_net_class':        Result := PCB_CreateNetClass(Params, RequestId);
+        'get_component_classes':   Result := PCB_GetComponentClasses(Params, RequestId);
+        'create_component_class':  Result := PCB_CreateComponentClass(Params, RequestId);
         'get_design_rules':        Result := PCB_GetDesignRules(Params, RequestId);
         'get_rule_properties':     Result := PCB_GetRuleProperties(Params, RequestId);
         'set_rule_properties':     Result := PCB_SetRuleProperties(Params, RequestId);

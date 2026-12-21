@@ -1605,6 +1605,64 @@ def register_pcb_tools(mcp):
         return result
 
     @mcp.tool()
+    async def pcb_get_component_classes(members: bool = True) -> dict[str, Any]:
+        """Get all component classes on the active PCB, with the parts in each.
+
+        Members are found by asking each class about every component, so on
+        a big board ``members=False`` is quicker when only names are needed.
+
+        Args:
+            members: Read each class's designators (default). False returns
+                the class names only.
+
+        Returns:
+            Dictionary with "component_classes" (each with name, super_class
+            and, when members are read, "components", "member_count" and
+            "probe_errors"), "count" (built-in superclasses included),
+            "user_class_count" (without them) and "members_read". A class
+            with probe_errors above 0 may have more parts than listed.
+        """
+        bridge = get_bridge()
+        params = {} if members else {"members": False}
+        reply = await bridge.send_command_async(
+            "pcb.get_component_classes", params, timeout=90.0)
+        if isinstance(reply, dict) and isinstance(reply.get("component_classes"), list):
+            reply["user_class_count"] = sum(
+                1 for c in reply["component_classes"]
+                if isinstance(c, dict) and not c.get("super_class"))
+        return reply
+
+    @mcp.tool()
+    async def pcb_create_component_class(
+        name: str,
+        components: str | list[str],
+    ) -> dict[str, Any]:
+        """Create a component class (or add parts to an existing one) on the active PCB.
+
+        Each part is added by designator and read back. A designator that
+        is not on the board is listed in "not_found" and not added. The
+        built-in classes (All Components, Top Side Components...) are
+        refused: Altium fills them itself.
+
+        Args:
+            name: Name of the component class (e.g. "DirectConnect")
+            components: Designators to add, as a list or comma-separated
+                (e.g. "C50,C58")
+
+        Returns:
+            Dictionary with class_name, class_created (bool),
+            components_added, already_members, not_found and not_added
+            (parts that did not read back as members).
+        """
+        if isinstance(components, (list, tuple)):
+            components = ",".join(str(c).strip() for c in components)
+        bridge = get_bridge()
+        return await bridge.send_command_async(
+            "pcb.create_component_class",
+            {"name": name, "components": components},
+        )
+
+    @mcp.tool()
     async def pcb_create_nets_from_list(nets: list[str]) -> dict[str, Any]:
         """Create net objects on the active PCB for names not already there.
 
