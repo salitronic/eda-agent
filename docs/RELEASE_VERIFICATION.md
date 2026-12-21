@@ -1541,7 +1541,8 @@ Taking the routing up first, on a saved copy of a public example board:
   Read them with `properties=Net,IsRedundant,Mode` and note both values
   per line; then `pcb_get_unrouted_nets reanalyze=true` and note whether
   the count drops to 0. Both calls must answer: a halted polling loop here
-  means the script engine does not know IsRedundant, Mode or AnalyzeNet.
+  means the script engine does not know IsRedundant, Mode or
+  ConnectivelyInValidate.
 
 Placement next, on the same copy:
 

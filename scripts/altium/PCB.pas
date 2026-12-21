@@ -14302,13 +14302,21 @@ End;
 { after an edit. Stored lines go out of date both ways: a routed board     }
 { read 25 open connections on GND, and a net whose line was gone read as  }
 { joined. Every net, not only those with a line: a net without one could  }
-{ never get it back. Kept apart and run only when asked: a build         }
-{ without AnalyzeNet fails this call alone.                                }
-Procedure ReanalyzeConnectedNets(Board : IPCB_Board);
+{ never get it back. Kept apart and run only when asked.                  }
+{ Not Board.AnalyzeNet: it takes the line away from a net that is still   }
+{ open. Altium makes no lines for a net whose connections are hidden, so  }
+{ those nets are shown until the lines are made, then hidden again; the   }
+{ lines stay. False when a net was refused, so its count is not fresh.    }
+Function ReanalyzeConnectedNets(Board : IPCB_Board) : Boolean;
 Var
     Iter : IPCB_BoardIterator;
     Net : IPCB_Net;
+    Nets, Hidden : TInterfaceList;
+    I : Integer;
 Begin
+    Result := True;
+    Nets := CreateObject(TInterfaceList);
+    Hidden := CreateObject(TInterfaceList);
     Iter := Board.BoardIterator_Create;
     Try
         Iter.AddFilter_ObjectSet(MkSet(eNetObject));
@@ -14317,11 +14325,36 @@ Begin
         Net := Iter.FirstPCBObject;
         While Net <> Nil Do
         Begin
-            Try Board.AnalyzeNet(Net); Except End;
+            Nets.Add(Net);
             Net := Iter.NextPCBObject;
         End;
     Finally
         Board.BoardIterator_Destroy(Iter);
+    End;
+
+    PcbBeginEdit(0);
+    Try
+        For I := 0 To Nets.Count - 1 Do
+        Begin
+            Net := Nets.Items[I];
+            Try
+                If Not Net.ConnectsVisible Then
+                Begin
+                    Hidden.Add(Net);
+                    Net.ShowNetConnects;
+                End;
+                Net.ConnectivelyInValidate;
+                Net.Rebuild;
+            Except Result := False; End;
+        End;
+        Try Board.ConnectivelyValidateNets; Except Result := False; End;
+        For I := 0 To Hidden.Count - 1 Do
+        Begin
+            Net := Hidden.Items[I];
+            Try Net.HideNetConnects; Except End;
+        End;
+    Finally
+        PcbEndEdit(0);
     End;
 End;
 
@@ -14349,7 +14382,7 @@ Begin
         Exit;
     End;
     Reanalyze := LowerCase(ExtractJsonValue(Params, 'reanalyze')) = 'true';
-    If Reanalyze Then ReanalyzeConnectedNets(Board);
+    If Reanalyze Then Reanalyze := ReanalyzeConnectedNets(Board);
 
     NetNames := TStringList.Create;
     NetCounts := TStringList.Create;
