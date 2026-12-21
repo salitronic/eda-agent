@@ -113,6 +113,18 @@ async def _pair_names(bridge) -> set:
             if isinstance(p, dict) and p.get("name")}
 
 
+async def _net_class_names(bridge) -> Optional[set]:
+    """The board's own net classes by name, Altium's built-in ones (super
+    classes such as All Nets) left out; None when they could not be read."""
+    try:
+        reply = await bridge.send_command_async(
+            "pcb.get_net_classes", {"members": "false"}, timeout=30.0)
+    except Exception:                           # noqa: BLE001 - no board yet
+        return None
+    return {str(c.get("name")) for c in _rows(reply, "net_classes")
+            if isinstance(c, dict) and c.get("name") and not c.get("super_class")}
+
+
 def _record_change_order(result, driven) -> list[str]:
     """Put what was done to the change order on the reply, with the lines
     that failed and the raw rows moved out of the way; the failed lines."""
@@ -323,7 +335,8 @@ def _pads_cut_short(reply: Any) -> bool:
     return len(reply.get("pads") or []) >= _OLD_PAD_CAP
 
 
-async def _after_sync(bridge, pairs_before: set, failed: list[str] = ()) -> dict:
+async def _after_sync(bridge, pairs_before: set, failed: list[str] = (),
+                      classes_before: Optional[set] = None) -> dict:
     """What a schematic-to-board sync left undone, read from both sides."""
     bom = await bridge.send_command_async("project.get_bom", {"limit": "100000"})
     board = await bridge.send_command_async("pcb.get_components", {})
@@ -345,6 +358,12 @@ async def _after_sync(bridge, pairs_before: set, failed: list[str] = ()) -> dict
     out: dict[str, Any] = {"footprint_mismatch": mismatch,
                            "missing_on_board": missing,
                            "diff_pairs_removed": removed}
+    classes_removed: list[str] = []
+    if classes_before is not None:
+        classes_after = await _net_class_names(bridge)
+        if classes_after is not None:
+            classes_removed = sorted(classes_before - classes_after)
+            out["net_classes_removed"] = classes_removed
     problems = []
     on_both = sorted(d for d in sch if d in pcb)
     if on_both:
@@ -390,6 +409,12 @@ async def _after_sync(bridge, pairs_before: set, failed: list[str] = ()) -> dict
         problems.append(f"the sync removed {len(removed)} board-only "
                         f"differential pair(s); define them in the schematic "
                         f"(DifferentialPair directive) to keep them")
+    if classes_removed:
+        problems.append(f"the sync removed {len(classes_removed)} board-only net "
+                        f"class(es) (net_classes_removed); rules that name them "
+                        f"now match nothing. Define them in the schematic (a "
+                        f"Net Class directive) or have the project's comparator "
+                        f"ignore extra net classes to keep them")
     if problems:
         out["warning"] = "; ".join(problems)
     return out
@@ -4881,7 +4906,8 @@ def register_project_tools(mcp):
             success, pcb_path, mapping counts, components added, removed
             and in sync, ``change_order``, and ``after_sync``:
             ``footprint_mismatch``, ``missing_on_board``,
-            ``diff_pairs_removed`` (board-only pairs),
+            ``diff_pairs_removed`` and ``net_classes_removed``
+            (board-only ones the update deleted),
             ``pad_nets`` (pads ``unbound`` or ``mismatched``).
             ``change_order.failed_lines``: failed lines read by OCR (0/O,
             1/l slips); a mismatch it explains carries ``eco_line``
@@ -4890,13 +4916,15 @@ def register_project_tools(mcp):
         """
         bridge = get_bridge()
         pairs_before = await _pair_names(bridge)
+        classes_before = await _net_class_names(bridge)
         result, driven = await send_answering(
             bridge, "project.update_pcb", {}, change_order.TITLE, change_order.STEPS,
             on_the_way=change_order.ON_THE_WAY)
         failed = _record_change_order(result, driven)
         if isinstance(result, dict):
             try:
-                result["after_sync"] = await _after_sync(bridge, pairs_before, failed)
+                result["after_sync"] = await _after_sync(
+                    bridge, pairs_before, failed, classes_before)
             except Exception as exc:            # noqa: BLE001 - a report only
                 result["after_sync"] = {"error": f"not read: {exc}"}
         return result
