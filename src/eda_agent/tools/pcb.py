@@ -3751,11 +3751,11 @@ def register_pcb_tools(mcp):
                 session's length unit, which length_units sets.
             origin_x, origin_y: Where the origin goes, as an ABSOLUTE
                 position (from the workspace's own corner, not from the
-                origin as it is now); both or neither. The new point is
-                the old ``origin_x`` / ``origin_y`` plus its x, y as read
-                from the old origin. No object moves; every position a
-                tool reads or takes afterwards is from the new origin.
-                Boards only.
+                origin as it is now); both or neither. No object moves.
+                Altium shows coordinates from it. Most tools here take
+                and return absolute positions and do not follow it
+                (pcb_place_via, obj_query); the few whose text says
+                "from the board origin" do. Boards only.
 
         Returns:
             ``polygon_name_template``, ``automatic_split_planes``,
