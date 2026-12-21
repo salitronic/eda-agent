@@ -1593,6 +1593,15 @@ Procedure btn_SponsorHeartLeave(Sender : TObject);
 Begin Try btn_SponsorHeart.Color := COLOR_BG_CARD; Except End; End;
 
 
+{ Altium can replace the DFM font and charset when it loads a script form.
+  Restore both after Show so the private-use glyphs use their icon font. }
+Procedure RestoreActionIconFont(Btn : TPanel);
+Begin
+    Btn.Font.Name := 'Segoe MDL2 Assets';
+    Btn.Font.Charset := 0;   { ANSI_CHARSET selects the icon typeface. }
+End;
+
+
 { Hidden from the Run Script dialog by its argument. StartMCPServer
   calls it at startup, so the form appears without anyone choosing it. }
 Procedure ShowStatusForm(Dummy : Integer);
@@ -1667,6 +1676,9 @@ Begin
         Try StatusForm.Top  := NewTop;  Except End;
 
         If Not StatusForm.Visible Then StatusForm.Show;
+        RestoreActionIconFont(btn_SponsorHeart);
+        RestoreActionIconFont(btn_CopyLog);
+        RestoreActionIconFont(btn_CopyCmd);
         StatusFormResize(StatusForm);
         Try lbl_Version.Caption := 'v' + SCRIPT_VERSION; Except End;
         Try pnl_StatusDot.Color := COLOR_ACCENT_GREEN; Except End;
