@@ -144,39 +144,47 @@ Begin
     Else If Text = 'Finding eda-agent useful?' Then Result := #35273#24471' eda-agent '#26377#24110#21161#21527#65311
     Else If Text = 'Building it takes many hours of development and testing. Sponsoring helps fund new features and ongoing maintenance.' Then Result := #24320#21457#21644#27979#35797#38656#35201#25237#20837#22823#37327#26102#38388#12290#36190#21161#23558#29992#20110#26032#21151#33021#24320#21457#21644#25345#32493#32500#25252#12290
     Else If Text = 'PERMISSIONS' Then Result := #25805#20316#26435#38480
-    Else If Text = 'Edits to designs' Then Result := #20462#25913#35774#35745
+    Else If Text = 'Edits to designs' Then Result := #35774#35745#20462#25913#26435#38480
     Else If Text = 'Deleting' Then Result := #21024#38500#23545#35937
     Else If Text = 'Closing documents' Then Result := #20851#38381#25991#26723
     Else If Text = 'Menus, dialogs, keys' Then Result := #33756#21333#12289#23545#35805#26694#19982#25353#38190
     Else If Text = 'VIEW' Then Result := #35270#22270
-    Else If Text = 'Keep board in view' Then Result := #32534#36753#21518#23450#20301#21040#26495#26694
+    Else If Text = 'Keep board in view' Then Result := #32534#36753#21518#33258#21160#32553#25918#33267#35270#22270
     Else If Text = 'Lengths in' Then Result := #38271#24230#21333#20301
     Else If Text = 'VALUES' Then Result := #20803#20214#20540
     Else If Text = 'Component value format' Then Result := #20803#20214#20540#26684#24335
     Else If Text = 'None' Then Result := #19981#36716#25442
     Else If Text = 'DIALOGS' Then Result := #23545#35805#26694
-    Else If Text = 'Tool dialogs' Then Result := #24037#20855#23545#35805#26694
+    Else If Text = 'Tool dialogs' Then Result := #24037#20855#23545#35805#26694#22788#29702#26041#24335
     Else If Text = 'Automatic' Then Result := #33258#21160#22788#29702
     Else If Text = 'Manual' Then Result := #25163#21160#22788#29702
     Else If Text = 'CHECKS' Then Result := #26816#26597#39033
-    Else If Text = 'Footprint vs drawing' Then Result := #23553#35013#19982#25968#25454#25163#20876#22270
-    Else If Text = 'Symbol vs pin table' Then Result := #31526#21495#19982#24341#33050#34920
-    Else If Text = 'Symbol pins vs pads' Then Result := #31526#21495#24341#33050#19982#28938#30424
-    Else If Text = '3D body vs drawing' Then Result := '3D '#27169#22411#19982#25968#25454#25163#20876#22270
+    Else If Text = 'Footprint vs drawing' Then Result := #23553#35013#19982#25968#25454#25163#20876#23610#23544#22270
+    Else If Text = 'Symbol vs pin table' Then Result := #21407#29702#22270#31526#21495#19982#24341#33050#34920
+    Else If Text = 'Symbol pins vs pads' Then Result := #31526#21495#24341#33050#19982#23553#35013#28938#30424
+    Else If Text = '3D body vs drawing' Then Result := '3D '#27169#22411#19982#25968#25454#25163#20876#23610#23544#22270
     Else If Text = 'SPICE model file' Then Result := 'SPICE '#27169#22411#25991#20214
     Else If Text = 'Fab export' Then Result := #29983#20135#25991#20214#23548#20986
     Else If Text = 'DIAGNOSTICS' Then Result := #35786#26029
     Else If Text = 'Token count' Then Result := 'Token '#29992#37327#32479#35745
     Else If Text = 'ROUTING' Then Result := #24067#32447
-    Else If Text = 'Routing discipline' Then Result := #24067#32447#35268#33539
+    Else If Text = 'Routing discipline' Then Result := #24067#32447#35268#21017#25191#34892#26041#24335
     Else If Text = 'Enforced' Then Result := #24378#21046#25191#34892
     Else If Text = 'Advisory' Then Result := #25552#31034
     Else If Text = 'Altium autorouter' Then Result := 'Altium '#33258#21160#24067#32447#22120
     Else If Text = 'Not allowed' Then Result := #31105#27490
     Else If Text = 'Allowed' Then Result := #20801#35768
     Else If Text = '3D MODELS' Then Result := '3D '#27169#22411
-    Else If Text = 'Basic 3D models' Then Result := #22522#30784' 3D '#27169#22411
+    Else If Text = 'Basic 3D models' Then Result := #31616#21270' 3D '#27169#22411
     Else If Text = 'Copied' Then Result := #24050#22797#21046
+    Else If Text = 'Copy log' Then Result := #22797#21046#26085#24535
+    Else If Text = 'Copy performance data' Then Result := #22797#21046#24615#33021#25968#25454
+    Else If Text = 'Copy startup command' Then Result := #22797#21046#21551#21160#21629#20196
+    Else If Text = 'in order first run' Then Result := #25353#21629#20196#20986#29616#27425#24207#32479#35745
+    Else If Text = 'command' Then Result := #21629#20196
+    Else If Text = 'N' Then Result := #27425#25968
+    Else If Text = 'avg ms' Then Result := #24179#22343' (ms)'
+    Else If Text = 'max ms' Then Result := #26368#22823' (ms)'
     Else If Text = 'no dashboard running - copy the command below' Then Result := #20202#34920#26495#23578#26410#36816#34892#65292#35831#22797#21046#19979#26041#21629#20196#21551#21160#12290
     Else If Text = 'Window language. Click to cycle Follow Altium, Simplified Chinese and English.' Then Result := #31383#21475#35821#35328#12290#28857#20987#20381#27425#20999#25442#36319#38543' Altium'#12289#31616#20307#20013#25991#21644#33521#25991#12290
     Else If Text = 'a newer eda-agent is out: ask your AI assistant to update it' Then Result := #26377#26032#29256' eda-agent '#21487#29992#65292#35831#35753' AI '#21161#25163#26816#26597#24182#26356#26032#12290
@@ -254,14 +262,14 @@ Begin
     Else If Text = 'New AI sessions give and read lengths in mils.' Then Result := #26032' AI '#20250#35805#25353' mil '#35835#21462#21644#25351#23450#38271#24230#12290
     Else If Text = 'A dialog a tool opens waits for you to answer it.' Then Result := #24037#20855#25171#24320#30340#23545#35805#26694#20250#31561#24453#20320#25805#20316#12290
     Else If Text = 'The AI answers the dialogs its tools open: change orders, teardrops.' Then Result := 'AI '#33258#21160#22788#29702#24037#20855#25171#24320#30340#23545#35805#26694#65292#20363#22914#24037#31243#21464#26356#21644#27882#28404#35774#32622#12290
-    Else If Text = 'Each tool call''s token cost is counted, for the dashboard and eda-agent usage.' Then Result := #32479#35745#27599#27425#24037#20855#35843#29992#30340' Token '#29992#37327#65292#20379#20202#34920#26495#21644' eda-agent usage '#26597#30475#12290
+    Else If Text = 'Each tool call''s token cost is counted, for the dashboard and eda-agent usage.' Then Result := #32479#35745#27599#27425#24037#20855#35843#29992#30340' Token '#29992#37327#65292#21487#22312#20202#34920#26495#25110#36890#36807' eda-agent usage '#21629#20196#26597#30475#12290
     Else If Text = 'No brief is asked for and nothing waits on findings. The AI''s rules are still obeyed.' Then Result := #26080#38656#24067#32447#26041#26696#65292#20063#26080#38656#31561#24453#21457#29616#39033#22788#29702#23436#27605#12290#20173#25191#34892' AI '#25351#23450#30340#35268#21017#12290
     Else If Text = 'Findings are reported; nothing waits for the AI to answer them.' Then Result := #25253#21578#21457#29616#39033#65292#24067#32447#27969#31243#32487#32493#25191#34892#12290
-    Else If Text = 'Critical nets need a sourced brief; each finding is answered before a round is written.' Then Result := #20851#38190#32593#32476#38656#35201#26377#20381#25454#30340#24067#32447#26041#26696#65292#27599#36718#20889#20837#21069#39035#22788#29702#20840#37096#21457#29616#39033#12290
+    Else If Text = 'Critical nets need a sourced brief; each finding is answered before a round is written.' Then Result := #20851#38190#32593#32476#38656#25552#20379#26377#20381#25454#30340#24067#32447#26041#26696#65292#27599#36718#20889#20837#21069#39035#36880#39033#22238#24212#26816#26597#21457#29616#30340#38382#39064#12290
     Else If Text = 'The AI may start Altium''s autorouter when you ask for it.' Then Result := 'AI '#21487#24212#35831#27714#21551#21160' Altium '#33258#21160#24067#32447#22120#12290
     Else If Text = 'The AI routes with the EDA Agent router and cannot start Altium''s autorouter.' Then Result := 'AI '#20351#29992' EDA Agent '#24067#32447#22120#65292#31105#27490#21551#21160' Altium '#33258#21160#24067#32447#22120#12290
     Else If Text = 'A footprint may keep extruded boxes, cylinders or spheres as its 3D model.' Then Result := #23553#35013#21487#20197#20351#29992#25289#20280#26041#20307#12289#22278#26609#25110#29699#20307#20316#20026' 3D '#27169#22411#12290
-    Else If Text = 'Footprints with only extruded boxes, cylinders or spheres are reported, and you are asked before each is replaced with a STEP model from its drawing.' Then Result := #25253#21578#20165#21547#25289#20280#26041#20307#12289#22278#26609#25110#29699#20307#30340#23553#35013#65292#25353#22270#32440#26367#25442#20026' STEP '#27169#22411#21069#24449#27714#30830#35748#12290
+    Else If Text = 'Footprints with only extruded boxes, cylinders or spheres are reported, and you are asked before each is replaced with a STEP model from its drawing.' Then Result := #26816#20986#20165#20351#29992#38271#26041#20307#12289#22278#26609#20307#25110#29699#20307#20316#20026' 3D '#27169#22411#30340#23553#35013#12290#26681#25454#22270#32440#36880#20010#26367#25442#20026' STEP '#27169#22411#21069#65292#23558#24449#27714#20320#30340#30830#35748#12290
     Else If Text = 'Read-only' Then Result := #21482#35835
     Else If Text = 'Refused' Then Result := #31105#27490
     Else If Text = 'On' Then Result := #21551#29992
@@ -389,6 +397,37 @@ Begin
     PerfMaxStrs   := TStringList.Create;
 End;
 
+{ Width of a text in the Perf memo, in half columns of its Consolas font. A }
+{ Chinese character drawn there by font fallback is about one and a half    }
+{ columns wide.                                                             }
+Function HalfColumns(S : String) : Integer;
+Var
+    I : Integer;
+Begin
+    Result := 0;
+    For I := 1 To Length(S) Do
+        If Copy(S, I, 1) >= #11904 Then Result := Result + 3
+        Else Result := Result + 2;
+End;
+
+{ Spaces until the text ends as near the half column End2 as spaces allow. }
+Function PadToHalfColumn(S : String; End2 : Integer) : String;
+Begin
+    Result := S;
+    While HalfColumns(Result) + 1 < End2 Do Result := Result + ' ';
+End;
+
+{ The header's columns end where the rows' columns end: 30, 36, 46, 56. }
+Function PerfHeader(Dummy : Integer) : String;
+Var
+    Line : String;
+Begin
+    Line := PadToHalfColumn(UiText('command'), 60);
+    Line := PadToHalfColumn(Line, 72 - HalfColumns(UiText('N'))) + UiText('N');
+    Line := PadToHalfColumn(Line, 92 - HalfColumns(UiText('avg ms'))) + UiText('avg ms');
+    Result := PadToHalfColumn(Line, 112 - HalfColumns(UiText('max ms'))) + UiText('max ms');
+End;
+
 Procedure EnsurePerfHeader(Dummy : Integer);
 Begin
     Try
@@ -397,9 +436,8 @@ Begin
             mmo_Perf.Lines.BeginUpdate;
             Try
                 mmo_Perf.Lines.Clear;
-                mmo_Perf.Lines.Add(PadRight('command', 30) + PadLeft('N', 6)
-                    + PadLeft('avg', 8) + PadLeft('max', 8));
-                mmo_Perf.Lines.Add(StringOfChar('-', 52));
+                mmo_Perf.Lines.Add(PerfHeader(0));
+                mmo_Perf.Lines.Add(StringOfChar('-', 56));
             Finally
                 mmo_Perf.Lines.EndUpdate;
             End;
@@ -418,8 +456,8 @@ Begin
     Else AvgVal := TotalVal Div CountVal;
     Result := PadRight(PerfNames[Idx], 30)
             + PadLeft(IntToStr(CountVal), 6)
-            + PadLeft(IntToStr(AvgVal), 8)
-            + PadLeft(IntToStr(MaxVal), 8);
+            + PadLeft(IntToStr(AvgVal), 10)
+            + PadLeft(IntToStr(MaxVal), 10);
 End;
 
 Procedure TrackPerf(Command : String; DurationMs : Cardinal);
@@ -474,9 +512,8 @@ Begin
         mmo_Perf.Lines.BeginUpdate;
         Try
             mmo_Perf.Lines.Clear;
-            mmo_Perf.Lines.Add(PadRight('command', 30) + PadLeft('N', 6)
-                + PadLeft('avg', 8) + PadLeft('max', 8));
-            mmo_Perf.Lines.Add(StringOfChar('-', 52));
+            mmo_Perf.Lines.Add(PerfHeader(0));
+            mmo_Perf.Lines.Add(StringOfChar('-', 56));
             For I := 0 To PerfNames.Count - 1 Do
                 mmo_Perf.Lines.Add(FormatPerfLine(I));
         Finally
@@ -763,6 +800,7 @@ Begin
     SetTip(btn_Language, 'Window language. Click to cycle Follow Altium, Simplified Chinese and English.');
     SetTip(btn_Sponsor, 'Open github.com/sponsors/salitronic in your browser.');
     SetTip(btn_SponsorHeart, 'Sponsor eda-agent on GitHub.');
+    SetTip(btn_CopyCmd, 'Copy startup command');
     SetTip(btn_SponsorClose, 'Close this note. It stays closed; the heart '
         + 'above the log keeps the link.');
 End;
@@ -1389,6 +1427,26 @@ Begin
     btn_Update.Left := lbl_Version.Left - btn_Update.Width - 2;
     lbl_Status.Width := btn_Update.Left - lbl_Status.Left - 4;
 End;
+
+{ The hint beside the tabs, the Copy tip and the Perf header follow the tab }
+{ showing and the window language.                                          }
+Procedure ApplyTabTexts(Dummy : Integer);
+Begin
+    Try
+        If mmo_Perf.Visible Then
+        Begin
+            lbl_LogHint.Caption := UiText('in order first run');
+            SetTip(btn_CopyLog, 'Copy performance data');
+        End
+        Else
+        Begin
+            lbl_LogHint.Caption := UiText('newest at top');
+            SetTip(btn_CopyLog, 'Copy log');
+        End;
+        If mmo_Perf.Lines.Count >= 2 Then mmo_Perf.Lines[0] := PerfHeader(0);
+    Except End;
+End;
+
 Procedure ApplyStaticCaptions(Dummy : Integer);
 Begin
     lbl_LblUp.Caption := UiText('UPTIME'); lbl_LblReq.Caption := UiText('REQUESTS');
@@ -1400,7 +1458,7 @@ Begin
     SetCheckCaption(chk_OnlySlow, OnlySlowFlag, 'Slow only');
     SetCheckCaption(chk_OnTop, AlwaysOnTopFlag, 'On top');
     tab_Log.Caption := UiText('Log'); tab_Perf.Caption := UiText('Perf');
-    tab_Config.Caption := UiText('Config'); lbl_LogHint.Caption := UiText('newest at top');
+    tab_Config.Caption := UiText('Config'); ApplyTabTexts(0);
     lbl_FooterHint.Caption := UiText('Standalone:');
     btn_Sponsor.Caption := UiText('Sponsor');
     lbl_SponsorTitle.Caption := UiText('Finding eda-agent useful?');
@@ -1950,6 +2008,7 @@ Begin
         lbl_LogHint.Visible := Which <> 2;
         UpdateSponsorNote(0);
         btn_CopyLog.Visible := Which <> 2;
+        ApplyTabTexts(0);
         PaintTab(tab_Log, Which = 0);
         PaintTab(tab_Perf, Which = 1);
         PaintTab(tab_Config, Which = 2);
