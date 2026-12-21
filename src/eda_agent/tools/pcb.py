@@ -10276,8 +10276,9 @@ def register_pcb_tools(mcp):
         not fully routed. Useful for checking routing completion status.
 
         Stored connection lines go out of date, so by default Altium
-        re-derives them first. ``obj_query`` on ``eConnectionObject`` lists
-        each line with its ends.
+        re-derives them first, those of nets with hidden connections
+        too (the nets stay hidden). ``obj_query`` on ``eConnectionObject``
+        lists each line with its ends.
 
         Args:
             reanalyze: re-derive the ratsnest before counting (default
@@ -10287,7 +10288,7 @@ def register_pcb_tools(mcp):
         Returns:
             Dictionary with "unrouted_nets" array (each with net name and
             unrouted_connections count), "net_count", "total_unrouted" and
-            "reanalyzed"
+            "reanalyzed" (False: some lines were read as stored)
         """
         bridge = get_bridge()
         result = await bridge.send_command_async(

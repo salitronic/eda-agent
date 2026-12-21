@@ -12,6 +12,10 @@ Reanalysis that started from the stored connection lines could not
 bring back a line that was gone: a net with an open connection and no
 line read as joined, before and after.
 
+Board.AnalyzeNet takes the line away from a net that is still open: two
+pads with no copper between them read 1 open connection, then 0. A net
+whose connections are hidden has no lines at all.
+
 A part moved with only the BeginModify and EndModify messages kept its
 connection lines, and the count of open ones, where its pads had been.
 """
@@ -78,7 +82,30 @@ def test_reanalysis_walks_the_nets_not_the_lines(funcs):
     body = funcs["ReanalyzeConnectedNets"]
     assert re.search(r"MkSet\(\s*eNetObject\s*\)", body)
     assert "eConnectionObject" not in body
-    assert "AnalyzeNet" in body
+
+
+def test_an_open_net_keeps_its_line(funcs):
+    body = funcs["ReanalyzeConnectedNets"]
+    steps = ["Net.ConnectivelyInValidate", "Net.Rebuild",
+             "Board.ConnectivelyValidateNets"]
+    at = [body.find(step) for step in steps]
+    assert -1 not in at and at == sorted(at)
+    callers = [n for n, b in funcs.items() if "AnalyzeNet(" in b]
+    assert not callers, f"AnalyzeNet drops the lines of open nets: {callers}"
+
+
+def test_hidden_nets_are_counted_and_hidden_again(funcs):
+    body = funcs["ReanalyzeConnectedNets"]
+    shown = body.index("Net.ShowNetConnects")
+    lines = body.index("Board.ConnectivelyValidateNets")
+    hidden = body.index("Net.HideNetConnects")
+    assert shown < body.index("Net.Rebuild") < lines < hidden
+    assert "Hidden.Add(Net)" in body[:shown]
+
+
+def test_a_refused_net_is_not_reported_as_reanalyzed(funcs):
+    assert "Reanalyze := ReanalyzeConnectedNets(Board)" in (
+        funcs["PCB_GetUnroutedNets"])
 
 
 def test_a_moved_part_takes_its_lines_along(funcs):
