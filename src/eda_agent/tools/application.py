@@ -431,7 +431,12 @@ async def _run_declared_menu(bridge, menu_path: str, expect_dialog: str = "") ->
                 "reason": (f"{menu_path!r} is not in the "
                            f"{editor or 'focused'} editor's menus as Altium "
                            f"declares them"),
-                "nearest": near}
+                "nearest": near,
+                "next_step": ("an item Altium builds while it runs, such as one "
+                              "that names the open project (Validate PCB Project "
+                              "<name>), is in no menu file: app_click_menu clicks "
+                              "the real menu, and with list_only it lists what "
+                              "the menu holds now")}
     refusal = refuse_process(item.command)
     if refusal is not None:
         return {"success": False, "dispatched": False,
