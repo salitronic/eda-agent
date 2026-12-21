@@ -60,9 +60,12 @@ SEQUENTIAL_PREFIXES = ("easyeda_", "kicad_")
 #: just created": the symbol writers take no symbol name. Gathered, every
 #: item's create ran before any item's pins, so all the pins landed on the
 #: last symbol (#263). Their items run one after another.
+#: The footprint refresh puts its parts back in their component classes once
+#: the edit that replaced them has closed. Gathered, the whole list shares
+#: one edit, which is still open then.
 SEQUENTIAL_TOOLS = frozenset({
     "lib_create_ic_symbol", "lib_create_symbol_in_parts",
-    "lib_create_passive_symbol",
+    "lib_create_passive_symbol", "pcb_update_footprints_from_library",
 })
 
 #: Arguments that say which document an item acts on. A tool that brings

@@ -53,6 +53,7 @@ eBusTextStyle_Prefix
 eCacheInvalid
 eCacheManual
 eCacheValid
+eClassMemberKind_Component
 eClassMemberKind_Net
 eClassMemberKind_Signal
 eClassObject
