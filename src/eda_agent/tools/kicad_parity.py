@@ -564,6 +564,8 @@ GAPS: dict[str, str] = {
     "pcb_bevel_polygon_corners": "corner bevel on zone outlines not written",
     "pcb_grow_pour": "zone outline offset not written",
     "pcb_add_testpoints_for_net_class": "test point footprints need placing from a library",
+    "pcb_get_component_classes": "KiCad component classes come from rules and fields; no tool reads them yet",
+    "pcb_create_component_class": "KiCad component classes come from rules and fields; no tool sets them yet",
     "pcb_audit_pad_center_connected": "not ported to the KiCad item model",
     "pcb_pours_at": "point-in-zone query not written",
     "pcb_find_dominant_rule": "per-item rule resolution has no API; not written from files",
