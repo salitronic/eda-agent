@@ -1668,6 +1668,22 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "too."),
     },
     {
+        "task": "Read or set the board's origin (Edit > Origin > Set)",
+        "keywords": ("origin", "datum", "zero", "relative", "absolute", "corner",
+                     "reference", "coordinates"),
+        "when": (("board", "origin"), ("set", "origin"), ("origin", "corner"),
+                 ("relative", "origin"), ("origin", "point")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_board_options"],
+        "avoid": [],
+        "note": ("pcb_board_options reads origin_x, origin_y (absolute) and "
+                 "sets them when both are given. No object moves; positions "
+                 "read or taken afterwards are from the new origin. To put "
+                 "the origin on a point read from the old one, add that "
+                 "point's x, y to the old origin_x, origin_y."),
+    },
+    {
         "task": "Switch the board's display unit between mil and mm",
         "keywords": ("display", "unit", "units", "mil", "mils", "mm", "metric",
                      "imperial", "toggle", "status", "bar"),

@@ -27159,7 +27159,8 @@ End;
 Function PCB_BoardOptions(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    TemplStr, UnitStr, NotApplied, PourJson : String;
+    TemplStr, UnitStr, NotApplied, PourJson, OxStr, OyStr, OriginJson : String;
+    WantX, WantY : TCoord;
     Changed, IsLib : Boolean;
     UnitNow, UnitWanted : Integer;
 Begin
@@ -27175,6 +27176,19 @@ Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'display_unit is mil, mm or toggle');
         Exit;
     End;
+    { The board's origin (Edit > Origin > Set), as an absolute position: }
+    { both coordinates or neither.                                       }
+    OxStr := Trim(ExtractJsonValue(Params, 'origin_x'));
+    OyStr := Trim(ExtractJsonValue(Params, 'origin_y'));
+    If (OxStr <> '') Or (OyStr <> '') Then
+    Begin
+        If (Not IsFloatStr(OxStr)) Or (Not IsFloatStr(OyStr)) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+                'origin_x and origin_y are given together, each a number');
+            Exit;
+        End;
+    End;
     IsLib := LvPcbLibInFront(0);
     Board := OptionsBoard(0);
     If Board = Nil Then
@@ -27186,6 +27200,12 @@ Begin
     Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
             'polygon_name_template is a board setting: a PCB library has no pours');
+        Exit;
+    End;
+    If IsLib And (OxStr <> '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+            'origin_x and origin_y set a board''s origin: a footprint has its own reference point');
         Exit;
     End;
     NotApplied := '';
@@ -27209,21 +27229,40 @@ Begin
         If UnitNow <> UnitWanted Then
             NotApplied := NotApplied + '"display_unit",';
     End;
+    If OxStr <> '' Then
+    Begin
+        WantX := MilsToCoordF(StrToFloatDef(OxStr, 0));
+        WantY := MilsToCoordF(StrToFloatDef(OyStr, 0));
+        Try Board.XOrigin := WantX; Except { read back below } End;
+        Try Board.YOrigin := WantY; Except { read back below } End;
+        Changed := True;
+        If Board.XOrigin <> WantX Then NotApplied := NotApplied + '"origin_x",';
+        If Board.YOrigin <> WantY Then NotApplied := NotApplied + '"origin_y",';
+    End;
     If NotApplied <> '' Then NotApplied := Copy(NotApplied, 1, Length(NotApplied) - 1);
     If Changed Then
     Begin
-        { So the status bar and the coordinates shown follow the new unit. }
-        If UnitStr <> '' Then OptionsRedraw(Board);
+        { So the status bar and the coordinates shown follow the new unit }
+        { or the new origin.                                              }
+        If (UnitStr <> '') Or (OxStr <> '') Then OptionsRedraw(Board);
         MarkDocDirtyByPath(Board.FileName);
     End;
     If IsLib Then
+    Begin
         PourJson := JsonRaw('polygon_name_template', 'null') + ','
-            + JsonRaw('automatic_split_planes', 'null')
+            + JsonRaw('automatic_split_planes', 'null');
+        OriginJson := JsonRaw('origin_x', 'null') + ',' + JsonRaw('origin_y', 'null');
+    End
     Else
+    Begin
         PourJson := JsonInt('polygon_name_template', Board.PolygonNameTemplate) + ','
             + JsonBool('automatic_split_planes', Board.AutomaticSplitPlanes);
+        OriginJson := JsonRaw('origin_x', FloatToJsonStr(CoordToMilsF(Board.XOrigin))) + ','
+            + JsonRaw('origin_y', FloatToJsonStr(CoordToMilsF(Board.YOrigin)));
+    End;
     Result := BuildSuccessResponse(RequestId, JsonObj(
         PourJson + ','
+        + OriginJson + ','
         + JsonStr('display_unit', DisplayUnitName(UnitNow)) + ','
         + JsonInt('display_unit_raw', UnitNow) + ','
         + JsonBool('changed', Changed) + ','
