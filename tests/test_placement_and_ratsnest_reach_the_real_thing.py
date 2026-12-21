@@ -11,6 +11,9 @@ placed. The FileName key loads from the file itself.
 Reanalysis that started from the stored connection lines could not
 bring back a line that was gone: a net with an open connection and no
 line read as joined, before and after.
+
+A part moved with only the BeginModify and EndModify messages kept its
+connection lines, and the count of open ones, where its pads had been.
 """
 from __future__ import annotations
 
@@ -76,3 +79,14 @@ def test_reanalysis_walks_the_nets_not_the_lines(funcs):
     assert re.search(r"MkSet\(\s*eNetObject\s*\)", body)
     assert "eConnectionObject" not in body
     assert "AnalyzeNet" in body
+
+
+def test_a_moved_part_takes_its_lines_along(funcs):
+    moved = re.compile(r"\b(Comp|CmpDst|Dst)\.(?:MoveByXY\(|x := Src\.)")
+    movers = {n: b for n, b in funcs.items() if moved.search(b)}
+    assert {"PCB_BatchMoveComponents", "PCB_CopyComponentPlacement"} <= set(movers)
+    for name, body in movers.items():
+        move = moved.search(body)
+        begin = body.find(f"{move.group(1)}.BeginModify;")
+        end = body.find(f"{move.group(1)}.EndModify;")
+        assert 0 < begin < move.start() < end, name

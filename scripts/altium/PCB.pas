@@ -4241,6 +4241,7 @@ Begin
     Try
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_BeginModify, c_NoEventData);
+        Comp.BeginModify;
 
         { MOVED, NOT ASSIGNED: see PCB_BatchMoveComponents for why. A
           component owns its pads, and assigning x leaves them behind in
@@ -4260,6 +4261,7 @@ Begin
                 Comp.MoveByXY(DeltaX, DeltaY);
         End;
 
+        Comp.EndModify;
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_EndModify, c_NoEventData);
     Finally
@@ -4369,6 +4371,7 @@ Begin
                 Try
                     PCBServer.SendMessageToRobots(Dst.I_ObjectAddress,
                         c_Broadcast, PCBM_BeginModify, c_NoEventData);
+                    Dst.BeginModify;
                     Try Dst.Layer := Src.Layer; Except NoteWriteFailed('copy placement Layer'); End;
                     Try Dst.x := Src.x; Except NoteWriteFailed('copy placement x'); End;
                     Try Dst.y := Src.y; Except NoteWriteFailed('copy placement y'); End;
@@ -4397,6 +4400,7 @@ Begin
                         Try Dst.Comment.Width := Src.Comment.Width; Except NoteWriteFailed('copy placement comment Width'); End;
                         Try Dst.Comment.Layer := Src.Comment.Layer; Except NoteWriteFailed('copy placement comment Layer'); End;
                     End;
+                    Dst.EndModify;
                     PCBServer.SendMessageToRobots(Dst.I_ObjectAddress,
                         c_Broadcast, PCBM_EndModify, c_NoEventData);
                     PairOk := True;
@@ -4654,6 +4658,7 @@ Begin
                 Try
                     PCBServer.SendMessageToRobots(CmpDst.I_ObjectAddress,
                         c_Broadcast, PCBM_BeginModify, c_NoEventData);
+                    CmpDst.BeginModify;
                     { THE SIDE FIRST: a cell with its cap on the bottom put    }
                     { the copy's cap on top (retake 07b). Flipping moves the   }
                     { part, so rotation and position are set after it, and    }
@@ -4662,6 +4667,7 @@ Begin
                         CmpDst.Layer := CmpSrc.Layer;
                     CmpDst.Rotation := CmpSrc.Rotation + DRot;
                     CmpDst.MoveByXY(Round(ExpX) - CmpDst.x, Round(ExpY) - CmpDst.y);
+                    CmpDst.EndModify;
                     PCBServer.SendMessageToRobots(CmpDst.I_ObjectAddress,
                         c_Broadcast, PCBM_EndModify, c_NoEventData);
                 Except NoteWriteFailed('replicate: place a target part'); End;
@@ -6387,11 +6393,6 @@ Var
     NewRot : Double;
     HasX, HasY, HasRot : Boolean;
     CurX, CurY, DeltaX, DeltaY : Integer;
-    MovedNets : TStringList;
-    PadIter : IPCB_GroupIterator;
-    Pad : IPCB_Pad;
-    NetObj : IPCB_Net;
-    NI : Integer;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -6410,7 +6411,6 @@ Begin
     Applied := 0;
     Failed := 0;
     Remaining := MovesStr;
-    MovedNets := TStringList.Create;
 
     { One edit round for every part: a round per part cost about 360 ms. }
     PcbBeginEdit(0);
@@ -6481,6 +6481,10 @@ Begin
 
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_BeginModify, c_NoEventData);
+        { The part's own BeginModify and EndModify, not only the messages:   }
+        { without them its connection lines, and the count of open ones,     }
+        { stay where the pads were. Measured on AD 26.12.                    }
+        Comp.BeginModify;
         Try
 
             { MOVED, NOT ASSIGNED, and the pour is how you find out.
@@ -6512,26 +6516,9 @@ Begin
             End;
 
         Finally
+            Comp.EndModify;
             PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                 PCBM_EndModify, c_NoEventData);
-        End;
-
-        { The nets of its pads, for the ratsnest below. }
-        PadIter := Comp.GroupIterator_Create;
-        Try
-            PadIter.AddFilter_ObjectSet(MkSet(ePadObject));
-            Pad := PadIter.FirstPCBObject;
-            While Pad <> Nil Do
-            Begin
-                Try
-                    If Pad.Net <> Nil Then
-                        If MovedNets.IndexOf(Pad.Net.Name) < 0 Then
-                            MovedNets.Add(Pad.Net.Name);
-                Except End;
-                Pad := PadIter.NextPCBObject;
-            End;
-        Finally
-            Comp.GroupIterator_Destroy(PadIter);
         End;
 
         Applied := Applied + 1;
@@ -6539,17 +6526,6 @@ Begin
     Finally
         PcbEndEdit(0);
     End;
-
-    { Measured: after a scripted move the connection lines still ran to
-      where the parts had been, off the board, until the nets were
-      analysed again; the editor does this itself after a hand move. }
-    For NI := 0 To MovedNets.Count - 1 Do
-    Begin
-        NetObj := FindNetByName(Board, MovedNets[NI]);
-        If NetObj <> Nil Then
-            Try Board.AnalyzeNet(NetObj); Except End;
-    End;
-    MovedNets.Free;
 
     MarkDocDirtyByPath(Board.FileName);
 
@@ -13446,6 +13422,7 @@ Begin
                 If Comp = Nil Then Continue;
                 PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                     PCBM_BeginModify, c_NoEventData);
+                Comp.BeginModify;
 
                 { MOVED, NOT ASSIGNED: a component owns its pads, and
                   writing x leaves them where they were in the board's
@@ -13468,6 +13445,7 @@ Begin
                 If (DeltaX <> 0) Or (DeltaY <> 0) Then
                     Comp.MoveByXY(DeltaX, DeltaY);
 
+                Comp.EndModify;
                 PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                     PCBM_EndModify, c_NoEventData);
             End;
@@ -13623,6 +13601,7 @@ Begin
     Try
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_BeginModify, c_NoEventData);
+        Comp.BeginModify;
 
         { MOVED, NOT ASSIGNED: see PCB_BatchMoveComponents. }
         DeltaX := MilsToCoordF(NewX) - Comp.x;
@@ -13630,6 +13609,7 @@ Begin
         If (DeltaX <> 0) Or (DeltaY <> 0) Then
             Comp.MoveByXY(DeltaX, DeltaY);
 
+        Comp.EndModify;
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_EndModify, c_NoEventData);
     Finally
@@ -17446,6 +17426,7 @@ Begin
             NewPos := StartVal + Step * I;
             PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                 PCBM_BeginModify, c_NoEventData);
+            Comp.BeginModify;
             { MOVED, NOT ASSIGNED: see PCB_BatchMoveComponents. }
             If AxisX Then
             Begin
@@ -17459,6 +17440,7 @@ Begin
             End;
             If (DeltaX <> 0) Or (DeltaY <> 0) Then
                 Comp.MoveByXY(DeltaX, DeltaY);
+            Comp.EndModify;
             PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                 PCBM_EndModify, c_NoEventData);
         End;
@@ -22285,6 +22267,7 @@ Begin
         Try
             PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                 PCBM_BeginModify, c_NoEventData);
+            Comp.BeginModify;
             { FLIP, THEN TURN, THEN MOVE. Measured 2026-10-23 on a 529-part  }
             { board against the pads read back: changing side mirrors the   }
             { part about its bounding box, not its origin (a PowerPAK moved  }
@@ -22302,6 +22285,7 @@ Begin
             DeltaY := WantY - Comp.y;
             If (DeltaX <> 0) Or (DeltaY <> 0) Then
                 Comp.MoveByXY(DeltaX, DeltaY);
+            Comp.EndModify;
             PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
                 PCBM_EndModify, c_NoEventData);
         Finally
