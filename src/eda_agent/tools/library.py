@@ -1511,7 +1511,7 @@ def _bodies_payload(bodies: list[dict[str, Any]]) -> tuple[str, list[str]]:
 _PIN_KEYS = frozenset({
     "designator", "name", "x", "y", "length", "rotation", "electrical_type",
     "hidden", "owner_part_id", "symbol_outer_edge", "symbol_inner_edge",
-    "show_name", "show_designator"})
+    "show_name", "show_designator", "display_mode"})
 
 
 def _unread_pin_keys(pins: list[Any]) -> str:
@@ -1573,6 +1573,8 @@ def _pins_payload(pins: list[dict[str, Any]],
         part_no = p["owner_part_id"] if p.get("owner_part_id") is not None else pins_on_part
         if part_no is not None:
             fields.append("owner_part_id=" + str(int(part_no)))
+        if p.get("display_mode") is not None:
+            fields.append("display_mode=" + str(int(p["display_mode"])))
         # IEEE edge decorations. Omitted entirely when unset, because a
         # fresh pin already carries eNoSymbol and the Pascal only writes
         # the property when the field is present, which keeps every
@@ -3045,6 +3047,9 @@ def register_library_tools(mcp):
                 - hidden: hide the pin (default False)
                 - owner_part_id: sub-part of a multi-part symbol; 0 shares
                   the pin across all parts (power pins).
+                - display_mode: the display mode the pin is drawn in: 0
+                  the normal one, 1 the first alternate; a mode the
+                  symbol lacks fails the pin (``display_mode_refused``).
                 - symbol_outer_edge / symbol_inner_edge: IEEE decoration,
                   e.g. "dot" (active low) outside, "clock" inside, or any
                   TIeeeSymbol name.
@@ -3069,6 +3074,12 @@ def register_library_tools(mcp):
         unread = _unread_pin_keys(pins)
         if unread:
             return {"ok": False, "reason": unread, "added": 0, "total": len(pins)}
+        for pin in pins:
+            mode = pin.get("display_mode") if isinstance(pin, dict) else None
+            if mode is not None and (type(mode) is not int or mode < 0):
+                return {"ok": False, "reason": "display_mode is a whole number: 0 the "
+                        "normal mode, 1 the first alternate", "added": 0,
+                        "total": len(pins)}
         grouped = _grouped_designators(pins)
         if grouped:
             return {"ok": False, "reason": "one pin per designator; split these: "
@@ -7931,7 +7942,8 @@ def register_library_tools(mcp):
         and modes are added and removed at the end: a part count going
         from 4 to 2 removes parts 4 and 3 with their pins and graphics
         (``pins_removed`` says how many). A new part or mode is empty;
-        draw it with lib_add_pins and the lib_add_symbol_* tools.
+        draw it with lib_add_pins (a pin's ``display_mode`` names the
+        mode) and the lib_add_symbol_* tools.
 
         Args:
             name: The symbol (its library reference).
