@@ -1678,10 +1678,11 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "use": ["pcb_board_options"],
         "avoid": [],
         "note": ("pcb_board_options reads origin_x, origin_y (absolute) and "
-                 "sets them when both are given. No object moves; positions "
-                 "read or taken afterwards are from the new origin. To put "
-                 "the origin on a point read from the old one, add that "
-                 "point's x, y to the old origin_x, origin_y."),
+                 "sets them when both are given. No object moves. Altium "
+                 "shows coordinates from the origin; most tools here take "
+                 "and return absolute positions and do not follow it, so a "
+                 "position given from a board corner still has the origin "
+                 "added by the caller."),
     },
     {
         "task": "Switch the board's display unit between mil and mm",
