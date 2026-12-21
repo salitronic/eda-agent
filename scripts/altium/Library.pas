@@ -9739,6 +9739,8 @@ Var
     Rotation, OwnerPartId : Integer;
     X, Y, Length : Double;
     Hidden, OwnerExplicit, ViaLib : Boolean;
+    ModeStr, ModeRefused : String;
+    PinMode, ModeCount : Integer;
     SchLib : ISch_Lib;
     Component : ISch_Component;
     Pin : ISch_Pin;
@@ -9770,6 +9772,9 @@ Begin
     Failed := 0;
     OpCount := 0;
     Remaining := PinsStr;
+    ModeRefused := '';
+    ModeCount := 1;
+    Try ModeCount := Component.DisplayModeCount; Except ModeCount := 1; End;
 
     SchBeginEdit(SchLib, '');
     Try
@@ -9780,6 +9785,19 @@ Begin
             OpCount := OpCount + 1;
             Designator := GetBatchField(Op, 'designator');
             Name := GetBatchField(Op, 'name');
+            { display_mode puts the pin in that display mode of the symbol: }
+            { 0 the normal one, 1 the first alternate. Left out, the pin    }
+            { goes where it always went. A mode the symbol does not have    }
+            { fails that pin before it is made.                             }
+            ModeStr := GetBatchField(Op, 'display_mode');
+            PinMode := StrToIntDef(ModeStr, -1);
+            If (ModeStr <> '') And ((PinMode < 0) Or (PinMode >= ModeCount)) Then
+            Begin
+                Inc(Failed);
+                If ModeRefused <> '' Then ModeRefused := ModeRefused + ', ';
+                ModeRefused := ModeRefused + Designator;
+                Continue;
+            End;
             X := StrToFloatDef(GetBatchField(Op, 'x'), 0);
             Y := StrToFloatDef(GetBatchField(Op, 'y'), 0);
             Length := StrToFloatDef(GetBatchField(Op, 'length'), 200);
@@ -9850,6 +9868,10 @@ Begin
             End
             Else
                 SetOwnerPart(Pin, Component);
+            If ModeStr <> '' Then
+            Begin
+                Try Pin.OwnerPartDisplayMode := PinMode; Except NoteWriteFailed('pin OwnerPartDisplayMode'); End;
+            End;
 
             ViaLib := AddLibSymbolPrim(SchLib, Component, Pin);
             Inc(Added);
@@ -9861,9 +9883,13 @@ Begin
     MarkLibDirty(SchLib);
     Try SchLib.GraphicallyInvalidate; Except End;
 
+    If ModeRefused <> '' Then
+        ModeRefused := ',' + JsonStr('display_mode_refused', ModeRefused) + ','
+            + JsonInt('display_mode_count', ModeCount);
     Result := BuildSuccessResponse(RequestId,
         '{"added":' + IntToStr(Added) + ',"failed":' + IntToStr(Failed)
-        + ',"total":' + IntToStr(OpCount) + ',"shown":' + BoolToJsonStr(ViaLib) + '}');
+        + ',"total":' + IntToStr(OpCount) + ',"shown":' + BoolToJsonStr(ViaLib)
+        + ModeRefused + '}');
 End;
 
 {..............................................................................}
