@@ -487,6 +487,122 @@ Begin
 End;
 
 {..............................................................................}
+{ Component classes. A component class holds its parts by designator. As with }
+{ net classes, membership is read by asking each class IsMember of every part. }
+{..............................................................................}
+
+{ The component class named Name, superclasses included, or Nil. }
+Function FindComponentClass(Board : IPCB_Board; Name : String) : IPCB_ObjectClass;
+Var
+    Iter : IPCB_BoardIterator;
+    Cls : IPCB_ObjectClass;
+    Found : Boolean;
+Begin
+    Result := Nil;
+    Found := False;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.SetState_FilterAll;
+        Iter.AddFilter_ObjectSet(MkSet(eClassObject));
+        Cls := Iter.FirstPCBObject;
+        While (Cls <> Nil) And (Not Found) Do
+        Begin
+            If (Cls.MemberKind = eClassMemberKind_Component) And (Cls.Name = Name) Then
+            Begin
+                Result := Cls;
+                Found := True;
+            End
+            Else
+                Cls := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
+{ The user component classes Comp is in, each name followed by a pipe. The  }
+{ built-in superclasses (All Components, Top Side Components...) follow the  }
+{ part by themselves and are left out.                                       }
+Function ComponentClassNames(Board : IPCB_Board; Comp : IPCB_Component) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Cls : IPCB_ObjectClass;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.SetState_FilterAll;
+        Iter.AddFilter_ObjectSet(MkSet(eClassObject));
+        Cls := Iter.FirstPCBObject;
+        While Cls <> Nil Do
+        Begin
+            If (Cls.MemberKind = eClassMemberKind_Component) And (Not Cls.SuperClass) Then
+            Begin
+                Try
+                    If Cls.IsMember(Comp) Then Result := Result + Cls.Name + '|';
+                Except End;
+            End;
+            Cls := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
+{ Put refreshed parts back in their user component classes. Each line of     }
+{ Saved is a designator, then the classes its old part was in, each followed }
+{ by a pipe: Altium cuts a class name at a pipe when it saves, so none has   }
+{ one. The parts are added in one edit and read back once it has closed.     }
+{ Returns those not in their class then, as JSON strings like "C12: Power".  }
+Function RestoreComponentClasses(Board : IPCB_Board; Saved : TStringList) : String;
+Var
+    Pass, I, P : Integer;
+    Des, Name, Remaining : String;
+    Comp : IPCB_Component;
+    Cls : IPCB_ObjectClass;
+    Member : Boolean;
+Begin
+    Result := '';
+    If Saved.Count = 0 Then Exit;
+    For Pass := 1 To 2 Do
+    Begin
+        If Pass = 1 Then PcbBeginEdit(0);
+        Try
+            For I := 0 To Saved.Count - 1 Do
+            Begin
+                Remaining := Saved.Strings[I];
+                P := Pos('|', Remaining);
+                Des := Copy(Remaining, 1, P - 1);
+                Remaining := Copy(Remaining, P + 1, Length(Remaining));
+                Comp := Board.GetPcbComponentByRefDes(Des);
+                While Remaining <> '' Do
+                Begin
+                    P := Pos('|', Remaining);
+                    Name := Copy(Remaining, 1, P - 1);
+                    Remaining := Copy(Remaining, P + 1, Length(Remaining));
+                    Member := False;
+                    Cls := FindComponentClass(Board, Name);
+                    If (Cls <> Nil) And (Comp <> Nil) Then
+                        Try Member := Cls.IsMember(Comp); Except End;
+                    If Not Member Then
+                    Begin
+                        If Pass = 2 Then
+                        Begin
+                            If Result <> '' Then Result := Result + ',';
+                            Result := Result + '"' + EscapeJsonString(Des + ': ' + Name) + '"';
+                        End
+                        Else If Cls <> Nil Then
+                            Try Cls.AddMemberByName(Des); Except End;
+                    End;
+                End;
+            End;
+        Finally
+            If Pass = 1 Then PcbEndEdit(0);
+        End;
+    End;
+End;
+
+{..............................................................................}
 { PCB_GetDesignRules - Get all design rules                                   }
 {..............................................................................}
 
@@ -18418,6 +18534,8 @@ End;
 { takes the net the old pad of the same name had. The old part goes only once }
 { the new one is on the board with the asked pattern and every pad that       }
 { carried a net; otherwise the new copy is removed and the old one stays.     }
+{ A part taken off the board leaves its component classes, so the new one is  }
+{ put back in the user classes the old one was in.                            }
 {                                                                              }
 { Params: designators (pipe list), library_path (a .PcbLib; empty uses each   }
 { part's own SourceFootprintLibrary), dry_run.                                }
@@ -18439,8 +18557,8 @@ Var
     OldX, OldY : TCoord;
     OldRot : Double;
     SrcUid, SrcPath, SrcDes, SrcLibRef, SrcCompLib, SrcFpLib, OldComment : String;
-    LibSig, NewSig, How, Tried, BoardPath : String;
-    Sigs : TStringList;
+    LibSig, NewSig, How, Tried, BoardPath, OldClasses, NotRestored : String;
+    Sigs, SavedClasses : TStringList;
     Attempt : Integer;
     Loaded : Boolean;
 Begin
@@ -18469,6 +18587,7 @@ Begin
     Remaining := DesList;
     BoardPath := Board.FileName;
     Sigs := TStringList.Create;
+    SavedClasses := TStringList.Create;
 
     PcbBeginEdit(0);
     Try
@@ -18495,6 +18614,7 @@ Begin
             PadsOld := 0;
             PadsNew := 0;
             Bound := 0;
+            OldClasses := '';
             Missing := '';
             NewC := Nil;
             OldC := Nil;
@@ -18535,6 +18655,7 @@ Begin
                     Pad := GrpIter.NextPCBObject;
                 End;
                 OldC.GroupIterator_Destroy(GrpIter);
+                OldClasses := ComponentClassNames(Board, OldC);
 
                 If LibPath = '' Then
                 Begin
@@ -18737,6 +18858,7 @@ Begin
                             PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
                                 PCBM_BoardRegisteration, OldC.I_ObjectAddress);
                             Board.RemovePCBObject(OldC);
+                            If OldClasses <> '' Then SavedClasses.Add(Des + '|' + OldClasses);
                             Ok := True;
                         End;
                     End;
@@ -18764,6 +18886,10 @@ Begin
         PcbEndEdit(0);
         Sigs.Free;
     End;
+    { A part leaves its classes when the edit that removed it closes, so the }
+    { new ones go back in after it, in an edit of their own.                 }
+    NotRestored := RestoreComponentClasses(Board, SavedClasses);
+    SavedClasses.Free;
 
     If (Not DryRun) And (Updated > 0) Then
     Begin
@@ -18776,6 +18902,7 @@ Begin
         + ',"failed":' + IntToStr(Failed)
         + ',"dry_run":' + BoolToJsonStr(DryRun)
         + ',"board":"' + EscapeJsonString(Board.FileName) + '"'
+        + ',"component_classes_not_restored":[' + NotRestored + ']'
         + ',"items":[' + ItemsJson + ']}');
 End;
 

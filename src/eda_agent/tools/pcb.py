@@ -7003,8 +7003,9 @@ def register_pcb_tools(mcp):
         part is replaced by a
         fresh copy from the library that keeps its side, rotation,
         position, designator and comment text as placed, locked state,
-        pad nets by pad name, and its schematic link (SourceUniqueId and
-        SourceHierarchicalPath, which multi-channel designs match on).
+        pad nets by pad name, user component classes, and its schematic
+        link (SourceUniqueId and SourceHierarchicalPath, which
+        multi-channel designs match on).
 
         A part is replaced only when the library holds its pattern and
         every pad that carried a net exists on the new footprint;
@@ -7030,6 +7031,8 @@ def register_pcb_tools(mcp):
             ``updated``, ``failed`` and per part ``ok``, ``pattern``,
             ``library``, ``pads_before``/``pads_after``, ``nets_bound``
             and a ``reason`` when it was left alone.
+            ``component_classes_not_restored`` lists any class a part did
+            not go back into, as "C12: Power".
         """
         bad = [d for d in designators if "|" in str(d) or not str(d).strip()]
         if not designators or bad:
@@ -7119,7 +7122,8 @@ def register_pcb_tools(mcp):
         groups: dict[str, list[str]] = {}
         for d in passing:
             groups.setdefault(library_of[d], []).append(d)
-        done: dict[str, Any] = {"updated": 0, "failed": 0, "items": [], "board": board}
+        done: dict[str, Any] = {"updated": 0, "failed": 0, "items": [], "board": board,
+                                "component_classes_not_restored": []}
         for lib, names_in in groups.items():
             reply = await bridge.send_command_async(
                 "pcb.update_footprints_from_library",
@@ -7130,6 +7134,8 @@ def register_pcb_tools(mcp):
             done["updated"] += reply.get("updated", 0)
             done["failed"] += reply.get("failed", 0)
             done["items"] += reply["items"]
+            done["component_classes_not_restored"] += reply.get(
+                "component_classes_not_restored") or []
             for key in ("board", "note", "warnings"):
                 if key in reply and key != "board":
                     done.setdefault(key, reply[key])
