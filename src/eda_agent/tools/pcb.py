@@ -7133,6 +7133,10 @@ def register_pcb_tools(mcp):
             for key in ("board", "note", "warnings"):
                 if key in reply and key != "board":
                     done.setdefault(key, reply[key])
+        if any(i.get("ok") for i in done["items"]):
+            done["next_step"] = (
+                "the refreshed parts lost their parameters: run proj_sync_pcb "
+                "to bring them back from the schematic")
         done["items"] += refused
         done["failed"] += len(refused)
         return done
