@@ -71,6 +71,16 @@ async def _place(bridge, expect_file: str, tracks: list[dict], vias: list[dict])
     return out
 
 
+def _say_repour(out: dict[str, Any]) -> None:
+    """The step new copper across another net's pour leaves to be done."""
+    if out.get("crosses_pours"):
+        out["next_step"] = (
+            "This copper lies on another net's pour (crosses_pours) and is "
+            "joined to it until the pour is laid again: once the group is "
+            "placed, pcb_repour_polygons with clean_first=true, then check that "
+            "the pour is still whole where it carries current or a return path")
+
+
 def register_copper_edit_tools(mcp) -> None:
     @mcp.tool()
     async def pcb_fanout_pads(
@@ -135,6 +145,7 @@ def register_copper_edit_tools(mcp) -> None:
             low_layer=low_layer, high_layer=high_layer, max_distance=max_distance,
             clearance=clearance)
         out: dict[str, Any] = {**plan, "unknown": missing, "written": False}
+        _say_repour(out)
         if dry_run or not plan["vias"]:
             return out
         bridge = get_bridge()
@@ -170,14 +181,16 @@ def register_copper_edit_tools(mcp) -> None:
         gap the board's clearance rules ask, against keep-outs and the
         board edge. Nothing is written when any piece clashes: the
         ``clashes`` say which piece, with what, and by how much, so move a
-        waypoint and call again.
+        waypoint and call again. A pour gives way at the next repour, so
+        crossing one is no clash: ``crosses_pours`` names it.
 
         Args:
             expect_file: full path of the focused board; refused otherwise.
             net: the net the copper belongs to.
-            start: ``{x, y, layer}``, usually a pad's centre (layer
-                defaults to ``layer``, then the top layer).
-            waypoints: ``[{x, y, layer?, through?}, ...]``. A waypoint with
+            start: ``{x, y, layer}`` or ``{pad: "R1.2", layer}``, a pad's
+                centre (layer defaults to ``layer``, then the top layer).
+            waypoints: ``[{x, y, layer?, through?}, ...]``, or ``pad`` for
+                x and y. A waypoint with
                 a layer other than the current one gets a via there and the
                 path goes on in that layer; the via is a through via unless
                 ``through`` is false (then it spans only the two layers).
@@ -190,19 +203,29 @@ def register_copper_edit_tools(mcp) -> None:
 
         Returns:
             ``tracks``, ``vias``, ``clashes`` (each ``piece``, ``with``,
-            ``layer``, ``gap`` and ``required``), ``written`` and, when
+            ``layer``, ``gap`` and ``required``; ``ok`` is false then),
+            ``crosses_pours`` (net and layer), ``written`` and, when
             written, ``placed``.
         """
         from ..layout import copper_edit as ce
 
         if not waypoints:
             return {"error": "give at least one waypoint"}
-        for n, p in enumerate([start, *waypoints]):
-            if not isinstance(p, dict) or "x" not in p or "y" not in p:
-                return {"error": f"{'start' if n == 0 else f'waypoint {n - 1}'} needs x and y"}
+        points = [start, *waypoints]
+        for n, p in enumerate(points):
+            if not isinstance(p, dict) or not (p.get("pad") or ("x" in p and "y" in p)):
+                return {"error": f"{'start' if n == 0 else f'waypoint {n - 1}'} needs x and y, "
+                                 "or pad (\"R1.2\")"}
         board, err = await _read(expect_file)
         if err:
             return err
+        for n, p in enumerate(points):
+            if p.get("pad"):
+                at, why = ce.pad_point(board, p["pad"])
+                if at is None:
+                    return {"error": f"{'start' if n == 0 else f'waypoint {n - 1}'}: {why}"}
+                points[n] = {**p, "x": at[0], "y": at[1]}
+        start, waypoints = points[0], points[1:]
         plan = await asyncio.to_thread(
             ce.route_path, board, net, start, waypoints, layer=layer, width=width,
             via_size=via_size, via_hole=hole_size, diagonal_first=diagonal_first,
@@ -211,8 +234,10 @@ def register_copper_edit_tools(mcp) -> None:
             return plan
         out: dict[str, Any] = {**plan, "written": False}
         if plan["clashes"]:
+            out["ok"] = False
             out["note"] = "Nothing was written: the path clashes. Move a waypoint and call again."
             return out
+        _say_repour(out)
         if dry_run:
             return out
         bridge = get_bridge()
@@ -288,8 +313,13 @@ def register_copper_edit_tools(mcp) -> None:
             "tracks": [{"net": t["net"], "layer": t["layer"],
                         "was": dict(zip(("x1", "y1", "x2", "y2"), t["from"])),
                         "now": dict(zip(("x1", "y1", "x2", "y2"), t["to"]))} for t in plan.tracks],
-            "refused": plan.refused, "clashes": plan.clashes, "written": False}
-        if plan.refused or plan.clashes or dry_run:
+            "refused": plan.refused, "clashes": plan.clashes,
+            "crosses_pours": plan.crosses_pours, "written": False}
+        if plan.refused or plan.clashes:
+            out["ok"] = False
+            return out
+        _say_repour(out)
+        if dry_run:
             return out
         ops = []
         for v in plan.vias:

@@ -224,3 +224,98 @@ def test_the_netlist_diff_names_renames_moves_and_single_pin_nets():
     assert d["new_single_pin_nets"] == ["MID"]
     assert d["unchanged"] is False
     assert ce.netlist_diff(after, after)["unchanged"] is True
+
+
+# -- pours -----------------------------------------------------------------------
+
+def _poured(net="GND", kind="pour"):
+    from eda_agent.layout.model import Region
+    b = _board()
+    b.regions.append(Region("TopLayer", _square(100, 100, 900, 500), [], net, kind))
+    return b
+
+
+def test_a_path_across_another_nets_pour_is_no_clash_and_names_it():
+    """On a board poured before routing every path was refused, "clash with
+    region GND"; Altium takes the pour back at the next repour."""
+    out = ce.route_path(_poured(), "SIG", {"x": 280, "y": 300}, [{"x": 280, "y": 400}], width=8)
+    assert out["clashes"] == []
+    assert out["crosses_pours"] == [{"net": "GND", "layer": "TopLayer"}]
+
+
+def test_copper_that_does_not_give_way_still_clashes_inside_a_pour():
+    b = _poured()
+    b.tracks.append(Track("TopLayer", 200, 350, 400, 350, 10, "OTHER"))
+    out = ce.route_path(b, "SIG", {"x": 280, "y": 300}, [{"x": 280, "y": 400}], width=8)
+    assert [c["with"] for c in out["clashes"]] == ["track OTHER"]
+    fixed = ce.route_path(_poured(kind="copper"), "SIG", {"x": 280, "y": 300},
+                          [{"x": 280, "y": 400}], width=8)
+    assert fixed["clashes"] and fixed["crosses_pours"] == []
+
+
+def test_the_nets_own_pour_is_not_named():
+    out = ce.route_path(_poured("SIG"), "SIG", {"x": 280, "y": 300}, [{"x": 280, "y": 400}])
+    assert out["clashes"] == [] and out["crosses_pours"] == []
+
+
+def test_a_fanout_and_a_drag_name_the_pours_they_lie_on():
+    b = _poured("SIG")
+    out = ce.fanout(b, _pad(b, "R1-2"))
+    assert out["vias"] and out["crosses_pours"] == [{"net": "SIG", "layer": "TopLayer"}]
+    b.vias.append(Via(600, 300, 16, 8, "TopLayer", "BottomLayer", "GND"))
+    plan = ce.drag(b, via=0, dx=50, dy=0)
+    assert plan.clashes == [] and plan.crosses_pours == [{"net": "SIG", "layer": "TopLayer"}]
+
+
+def test_a_pad_is_found_by_name_and_two_of_one_name_are_refused():
+    b = _board()
+    assert ce.pad_point(b, "r1.2") == ((320, 300), "") == ce.pad_point(b, "R1-2")
+    assert ce.pad_point(b, "R9.1")[0] is None
+    b.pads.append(Pad("R1", "2", 340, 300, net="GND", copper=[PadCopper("TopLayer", "rect", 10, 10)]))
+    at, why = ce.pad_point(b, "R1.2")
+    assert at is None and "320.0, 300.0" in why and "340.0, 300.0" in why
+
+
+def _path_tool(monkeypatch, board):
+    from eda_agent.tools import copper_edit as tool
+    tools, sent = {}, []
+
+    class _Mcp:
+        def tool(self, *a, **k):
+            return lambda fn: tools.setdefault(fn.__name__, fn)
+
+    async def read(expect_file):
+        return board, None
+
+    async def place(bridge, expect_file, tracks, vias):
+        sent.append((tracks, vias))
+        return {"tracks": len(tracks)}
+
+    async def focused(bridge, expect_file):
+        return None
+
+    monkeypatch.setattr(tool, "_read", read)
+    monkeypatch.setattr(tool, "_place", place)
+    monkeypatch.setattr(tool, "_still_focused", focused)
+    monkeypatch.setattr(tool, "get_bridge", lambda: None)
+    next(v for k, v in vars(tool).items() if k.startswith("register_"))(_Mcp())
+    return tools["pcb_route_path"], sent
+
+
+def test_the_tool_writes_across_a_pour_and_says_to_repour(monkeypatch):
+    import asyncio
+    call, sent = _path_tool(monkeypatch, _poured())
+    out = asyncio.run(call("b", "SIG", {"pad": "R1.1"}, [{"x": 280, "y": 400}]))
+    assert out["written"] is True and len(sent) == 1
+    assert (sent[0][0][0]["x1"], sent[0][0][0]["y1"]) == (280.0, 300.0)
+    assert "pcb_repour_polygons" in out["next_step"]
+
+
+def test_a_path_that_clashes_counts_as_failed_in_a_list(monkeypatch):
+    # Four refused paths read "succeeded: 4, failed: 0".
+    import asyncio
+    from eda_agent.tools.bulk import _failed
+    call, sent = _path_tool(monkeypatch, _board())
+    out = asyncio.run(call("b", "SIG", {"x": 280, "y": 300}, [{"x": 320, "y": 300}]))
+    assert out["written"] is False and _failed(out) and sent == []
+    assert "pad" in asyncio.run(call("b", "SIG", {}, [{"x": 1, "y": 1}]))["error"]
