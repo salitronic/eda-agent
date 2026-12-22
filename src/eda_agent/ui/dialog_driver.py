@@ -341,7 +341,8 @@ def _least_final(captions: list):
 def drive(pid: int, intent: str = "proceed", allow_commit: bool = False,
           allow_confirm: bool = False, wait_first: float = 30.0,
           dry_run: bool = True, budget: float = 300.0,
-          max_presses: int = 40, settle: float = 0.3) -> dict:
+          max_presses: int = 40, settle: float = 0.3,
+          linger: float = 1.0) -> dict:
     """Answer dialogs until none is left, the goal is met, or it stops.
 
     Args:
@@ -355,6 +356,9 @@ def drive(pid: int, intent: str = "proceed", allow_commit: bool = False,
             hold this forever.
         max_presses: a backstop against a dialog that reappears
             unchanged after every press.
+        linger: seconds the screen has to stay empty after a dialog was
+            handled before the run is finished. An operation can raise
+            the same dialog once per object, with a gap between them.
 
     Returns:
         A record of every observation and decision, plus ``committed``,
@@ -375,6 +379,8 @@ def drive(pid: int, intent: str = "proceed", allow_commit: bool = False,
     first_deadline = time.monotonic() + wait_first
     finished = None
     needs_human = False
+    #: Since when nothing has been open, once something was handled.
+    quiet_since = None
 
     while True:
         if time.monotonic() > deadline:
@@ -405,7 +411,17 @@ def drive(pid: int, intent: str = "proceed", allow_commit: bool = False,
             # measured, Altium's compare takes a second or two, and
             # exiting on the first empty look is a race that reports
             # "nothing to do" while the work is still starting. AFTER a
-            # press it genuinely means the sequence finished.
+            # press it means the sequence finished once it has stayed so:
+            # measured, a query Altium could not parse raised one dialog
+            # per pad of a part, and the run ended in the gap after the
+            # first with six still to come.
+            if steps:
+                now = time.monotonic()
+                if quiet_since is None:
+                    quiet_since = now
+                if now - quiet_since < linger:
+                    time.sleep(max(0.05, min(settle, linger)))
+                    continue
             if steps or time.monotonic() >= first_deadline:
                 finished = ("no dialog is open" if steps else
                             f"no dialog appeared within {wait_first:g}s")
@@ -413,6 +429,7 @@ def drive(pid: int, intent: str = "proceed", allow_commit: bool = False,
             time.sleep(settle)
             continue
 
+        quiet_since = None
         # An error anywhere takes priority over whatever else is up.
         dialog = next((d for d in open_dialogs if d["needs_a_human"]),
                       open_dialogs[0])
