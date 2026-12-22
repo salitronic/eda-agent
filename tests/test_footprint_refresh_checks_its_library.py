@@ -239,3 +239,12 @@ def test_a_library_named_without_a_folder_is_found_beside_the_board(monkeypatch,
     out = asyncio.run(tools["pcb_update_footprints_from_library"](["C1"], dry_run=True))
     assert out["would_update"] == 1
     assert out["items"][0]["library"] == str(tmp_path / "Own.PcbLib")
+
+
+def test_a_refresh_says_the_parameters_have_to_be_brought_back(monkeypatch, tmp_path):
+    # Said in the description only, and missed: "updated: 2, failed: 0".
+    tool, sent, lib = _tool(monkeypatch, tmp_path, held=["P_C1"])
+    out = asyncio.run(tool(["C1", "C2"]))
+    assert "proj_sync_pcb" in out["next_step"] and "parameters" in out["next_step"]
+    assert "next_step" not in asyncio.run(tool(["C2"]))
+    assert "next_step" not in asyncio.run(tool(["C1"], dry_run=True))
