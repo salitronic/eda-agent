@@ -1469,6 +1469,37 @@ def _pour_choice(index: Any, name: str) -> Optional[dict[str, Any]]:
     return None
 
 
+def _pour_left(result: Any) -> Any:
+    """A pour placed with ``pour=False``, with what has to follow.
+
+    MEASURED (AD 23.3.1): nine pours placed so all answered poured false,
+    and the next read had all nine poured, two of them with no copper:
+    Altium pours them after the reply, in an order of its own.
+    """
+    if isinstance(result, dict) and result.get("pour_skipped"):
+        result["next_step"] = (
+            "Altium may still pour it after this reply. Once every pour is "
+            "placed: pcb_repour_polygons with clean_first=true, then "
+            "pcb_get_polygons to see the copper of each")
+    return result
+
+
+def _pours_without_copper(result: Any) -> Any:
+    """pcb.get_polygons, with a warning for pours that hold no copper."""
+    if not isinstance(result, dict):
+        return result
+    empty = [p for p in result.get("polygons") or [] if isinstance(p, dict)
+             and p.get("poured") and p.get("copper_pieces") == 0]
+    if empty:
+        named = ", ".join(f"{p.get('name') or '(no name)'} (index {p.get('index')}, "
+                          f"{p.get('layer')})" for p in empty[:20])
+        result["warning"] = (
+            f"{len(empty)} poured polygon(s) hold no copper: {named}. Another pour "
+            "can have filled their area first: pcb_repour_polygons with "
+            "clean_first=true, then read again")
+    return result
+
+
 def _pour_params(index: Optional[int], name: str) -> dict[str, Any]:
     """The bridge's pour selector: index and / or the trimmed name."""
     ask: dict[str, Any] = {}
@@ -8618,7 +8649,7 @@ def register_pcb_tools(mcp):
                 "pour": "true" if pour else "false",
             },
         )
-        return result
+        return _pour_left(result)
 
     @mcp.tool()
     async def pcb_place_polygon(
@@ -8645,7 +8676,8 @@ def register_pcb_tools(mcp):
             pour_over: Pour over same-net objects (default True).
             remove_dead: Remove islands joined to nothing (default True).
             pour: Pour it now (default True); False leaves it for one
-                pcb_repour_polygons after the rest of the board is drawn.
+                pcb_repour_polygons after the rest of the board is drawn
+                (Altium may pour it anyway; see ``next_step``).
 
         Returns:
             ``placed``, ``vertices`` read back, ``name``, ``layer``,
@@ -8667,7 +8699,8 @@ def register_pcb_tools(mcp):
                   "pour": "true" if pour else "false"}
         if name:
             params["name"] = name
-        return await get_bridge().send_command_async("pcb.place_polygon_rect", params)
+        return _pour_left(await get_bridge().send_command_async(
+            "pcb.place_polygon_rect", params))
 
     @mcp.tool()
     async def pcb_keepout_board_outline(width_mils: float = 20) -> dict[str, Any]:
@@ -8751,7 +8784,7 @@ def register_pcb_tools(mcp):
              "pour": "true" if pour else "false"})
         if isinstance(result, dict):
             result["keepout"] = keepout
-        return result
+        return _pour_left(result)
 
     @mcp.tool()
     async def pcb_place_via_array(
@@ -10317,11 +10350,12 @@ def register_pcb_tools(mcp):
             poured.
 
         Returns:
-            Dict with ``{polygons: [...], count: N}``.
+            Dict with ``{polygons: [...], count: N}``, and ``warning``
+            naming the poured polygons that hold no copper.
         """
         bridge = get_bridge()
         result = await bridge.send_command_async("pcb.get_polygons", {})
-        return result
+        return _pours_without_copper(result)
 
     @mcp.tool()
     async def pcb_get_pour_outline(index: int, name: str = "") -> dict[str, Any]:
