@@ -191,7 +191,8 @@ def register_footprint_tools(mcp):
         the id.
 
         Args:
-            package: the PackageSpec as for lib_create_footprint_from_package.
+            package: the PackageSpec as for lib_create_footprint_from_package,
+                in the session's unit.
             region: the figure on its page, [left, top, right, bottom] as
                 fractions of the page from its top left.
             view: "top", or "bottom" when the figure is drawn from below
@@ -465,7 +466,8 @@ def register_footprint_tools(mcp):
 
         Args:
             package: the PackageSpec as an object or JSON text, the same
-                schema lib_create_footprint_from_package takes.
+                schema lib_create_footprint_from_package takes, in the
+                session's unit.
 
         Returns:
             ``{ok, errors, warnings, findings, cross_check, examined,
@@ -556,7 +558,8 @@ def register_footprint_tools(mcp):
         to the datasheet's package drawing and recommended land pattern.
 
         Args:
-            package: the PackageSpec as an object or JSON text.
+            package: the PackageSpec as an object or JSON text, in the
+                session's unit.
             density: L, N or M (least, nominal, most).
             path: where to write the SVG; default
                 ``<workspace>/renders/<name>_<density>.svg``.

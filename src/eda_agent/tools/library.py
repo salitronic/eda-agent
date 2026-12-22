@@ -3643,8 +3643,9 @@ def register_library_tools(mcp):
         Dimensions min/nom/max, cited in ``source``; nominal-only warns.
 
         Args:
-            package: the PackageSpec as an object (or its JSON text):
-                ``family`` (chip, melf, molded, sod, sot23, sot89, sot223,
+            package: the PackageSpec as an object (or its JSON text), in
+                the SESSION's unit (datasheet in mm: length_units to mm
+                first): ``family`` (chip, melf, molded, sod, sot23, sot89, sot223,
                 dpak, soic, son, qfn, qfp, plcc, bga, lga, crystal2,
                 crystal4, dip, header, radial, axial, to220, to92,
                 connector, custom) and the dimensions it needs, each a
@@ -3671,7 +3672,7 @@ def register_library_tools(mcp):
             description: Appended to the generated description.
             assembly_layer, courtyard_layer: Mechanical layers; empty
                 picks them by kind or name, else it refuses and lists them.
-            drafting: Overrides ({"silk_width": 0.15}).
+            drafting: Overrides ({"silk_width": 0.15}), same unit.
             set_height: Write the height (A max).
             model_3d: "auto" (default): a STEP model from the same
                 drawing, linked, else an extruded body (``notes`` says
@@ -9825,14 +9826,15 @@ def register_library_tools(mcp):
         cited in ``spec.source``. Origin and 90-degree rotation are
         aligned out; a mirrored pattern is reported, not compensated.
 
-        The spec (JSON object or string):
+        The spec (JSON object or string), lengths in the SESSION's unit
+        (a datasheet in mm: length_units to mm first):
           source: {datasheet_url, reference, part_number}   required
-          pads: [{name, x, y, w, h, shape?, hole?}]         explicit, mm
+          pads: [{name, x, y, w, h, shape?, hole?}]         explicit
           dual_row: {count, pitch, span, pad_w, pad_h, shape?}
           quad: {count, pitch, span_x, span_y, pad_w, pad_h, shape?}
           thermal_pad: {name, x, y, w, h, shape?}
           thermal_paste: 'full' | 'windowed'
-          position_tol / size_tol: mm, default 0.05
+          position_tol / size_tol: default 0.05 mm
 
         dual_row numbers like SOIC and quad like QFN (pin 1 top-left,
         CCW); otherwise give ``pads``. pad_w runs ACROSS the row in
@@ -9916,7 +9918,8 @@ def register_library_tools(mcp):
 
         Args:
             footprint_name: the footprint in the library.
-            package: the PackageSpec as an object or JSON text.
+            package: the PackageSpec as an object or JSON text, in the
+                session's unit.
             density: L, N or M, the IPC pattern compared against.
             library_path: optional .PcbLib path; default the focused one.
             assembly_layer, courtyard_layer: the mechanical layers for
