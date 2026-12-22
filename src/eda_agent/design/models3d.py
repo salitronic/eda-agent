@@ -36,6 +36,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from ..atomicfile import replace_with_retry
 from ..noconsole import no_window
 
 __all__ = [
@@ -1367,7 +1368,8 @@ def write_step(plan: ModelPlan, path: str | Path, *, name: str = "part",
     with a dimension that names no drawing (``uncited``) is refused, not
     written. Returns ``{"ok", "path", "writer", "tried"}``; ``ok`` False
     when refused, when no writer is available or when every one failed,
-    with each failure in ``tried``.
+    with each failure in ``tried``. A file already at ``path`` is replaced
+    only by a finished STEP file; after a failure it is as it was.
     """
     if not plan.from_drawing:
         return {"ok": False, "path": "", "writer": "", "tried": [],
@@ -1381,21 +1383,25 @@ def write_step(plan: ModelPlan, path: str | Path, *, name: str = "part",
     tried: list[dict[str, str]] = []
     for w in writers if writers is not None else available_writers():
         try:
-            if path.exists():
-                path.unlink()
-            if w == "cadquery":
-                _write_cadquery(plan, path, name, Path(review) if review else None)
-            elif w == "freecad":
-                only = _cadquery_only(plan)
-                if only:
-                    raise RuntimeError("the FreeCAD writer does not draw "
-                                       + ", ".join(only) + "; install CadQuery")
-                _write_freecad(plan, path)
-            else:
-                raise ValueError(f"unknown writer {w}")
-            head = path.read_bytes()[:64]
-            if not head.startswith(b"ISO-10303-21"):
-                raise RuntimeError("the file written is not STEP")
+            # Written beside the target, so the move is on one drive, and
+            # under its own name, whose suffix gives a writer the format.
+            with tempfile.TemporaryDirectory(prefix=".eda_step_",
+                                             dir=path.parent) as staging:
+                made = Path(staging) / path.name
+                if w == "cadquery":
+                    _write_cadquery(plan, made, name, Path(review) if review else None)
+                elif w == "freecad":
+                    only = _cadquery_only(plan)
+                    if only:
+                        raise RuntimeError("the FreeCAD writer does not draw "
+                                           + ", ".join(only) + "; install CadQuery")
+                    _write_freecad(plan, made)
+                else:
+                    raise ValueError(f"unknown writer {w}")
+                head = made.read_bytes()[:64]
+                if not head.startswith(b"ISO-10303-21"):
+                    raise RuntimeError("the file written is not STEP")
+                replace_with_retry(made, path)
             out = {"ok": True, "path": str(path), "writer": w, "tried": tried}
             if review and w == "cadquery" and Path(review).is_file():
                 out["review"] = str(review)
