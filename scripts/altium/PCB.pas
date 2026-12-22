@@ -6072,7 +6072,7 @@ Var
     Obj : IPCB_Primitive;
     DesStr, ComStr, FilterStr : String;
     SetNames, SetComments, NamesOn, CommentsOn : Boolean;
-    HasFilter, IsMatch : Boolean;
+    HasFilter, IsMatch, ChangeName, ChangeComment : Boolean;
     Matched, UpdatedNames, UpdatedComments : Integer;
     CompName : String;
     NameMark : String;
@@ -6133,15 +6133,30 @@ Begin
                     If IsMatch Then
                     Begin
                         Inc(Matched);
-                        If SetNames And (Comp.NameOn <> NamesOn) Then
+                        ChangeName := SetNames And (Comp.NameOn <> NamesOn);
+                        ChangeComment := SetComments And (Comp.CommentOn <> CommentsOn);
+                        If ChangeName Or ChangeComment Then
                         Begin
-                            Comp.NameOn := NamesOn;
-                            Inc(UpdatedNames);
-                        End;
-                        If SetComments And (Comp.CommentOn <> CommentsOn) Then
-                        Begin
-                            Comp.CommentOn := CommentsOn;
-                            Inc(UpdatedComments);
+                            { Told to the editor as a change of the part: }
+                            { written alone, AD 23.3 went on drawing the   }
+                            { hidden texts until the part was moved.       }
+                            PCBServer.SendMessageToRobots(Comp.I_ObjectAddress,
+                                c_Broadcast, PCBM_BeginModify, c_NoEventData);
+                            Try
+                                If ChangeName Then
+                                Begin
+                                    Comp.NameOn := NamesOn;
+                                    Inc(UpdatedNames);
+                                End;
+                                If ChangeComment Then
+                                Begin
+                                    Comp.CommentOn := CommentsOn;
+                                    Inc(UpdatedComments);
+                                End;
+                            Finally
+                                PCBServer.SendMessageToRobots(Comp.I_ObjectAddress,
+                                    c_Broadcast, PCBM_EndModify, c_NoEventData);
+                            End;
                         End;
                     End;
                 Except NoteWriteFailed('NameOn/CommentOn'); End;
@@ -6154,6 +6169,9 @@ Begin
         PcbEndEdit(0);
     End;
 
+    { A hide that is the only change has to be offered for saving too. }
+    If (UpdatedNames > 0) Or (UpdatedComments > 0) Then
+        MarkDocDirtyByPath(Board.FileName);
     Try Board.GraphicallyInvalidate; Except End;
 
     Result := BuildSuccessResponse(RequestId,
