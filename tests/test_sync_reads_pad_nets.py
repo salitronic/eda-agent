@@ -24,10 +24,12 @@ class _Bridge:
         if command == "project.get_connectivity_batch":
             assert params == {"designators": "R1"}
             return {"components": [{"designator": "R1", "pins": [
-                {"pin_number": "1", "net": "VCC"}, {"pin_number": "2", "net": "GND"}]}]}
+                {"pin_number": "1", "net": "VCC"}, {"pin_number": "2", "net": "GND"},
+                {"pin_number": "3", "net": "GND"}]}]}
         if command == "pcb.get_pad_properties":
             return {"pads": [{"component": "R1", "name": "1", "net": "VCC"},
-                             {"component": "R1", "name": "2", "net": self.pad_net}]}
+                             {"component": "R1", "name": "2", "net": self.pad_net},
+                             {"component": "R1", "name": "3", "net": "GND"}]}
         raise AssertionError(command)
 
 
