@@ -106,3 +106,23 @@ def test_malformed_rows_are_skipped():
                      [None, {"name": "1"}] + _pads("U2", ("1", "A")))
     assert out["pins_checked"] == 1
     assert out["complete"] is True
+
+
+def test_an_unused_pin_is_not_an_unfinished_update():
+    """A pin alone on its net has no net on the board after a finished
+    update: 178 of 1169 pins on one board, each told as a pad to repair."""
+    out = verify_eco([_part("U1", ("1", "GND"), ("2", "NetU1_2")), _part("C1", ("1", "GND"))],
+                     _pads("U1", ("1", "GND"), ("2", "")) + _pads("C1", ("1", "GND")))
+    assert out["complete"] is True and out["unbound_count"] == 0
+    assert out["pins_alone_on_their_net"] == 1
+
+
+def test_a_net_the_board_or_another_pin_has_is_still_unbound():
+    # Two pins on the schematic net: the update should have made it.
+    out = verify_eco([_part("U1", ("1", "SDA")), _part("U2", ("1", "SDA"))],
+                     _pads("U1", ("1", "")) + _pads("U2", ("1", "")))
+    assert out["unbound_count"] == 2 and out["pins_alone_on_their_net"] == 0
+    # One pin, and the board has the net on another pad.
+    out = verify_eco([_part("U1", ("1", "SDA"))],
+                     _pads("U1", ("1", "")) + _pads("TP1", ("1", "SDA")))
+    assert out["unbound_count"] == 1 and out["complete"] is False

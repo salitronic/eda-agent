@@ -21,6 +21,7 @@ split in several pieces for example, and each copy is checked.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Iterable
 
 DEFAULT_LIMIT = 200
@@ -78,6 +79,10 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
     - ``pins_without_pad``: a pin with a net has no pad on the board.
     - ``pads_without_pin``: a part's pad has no pin on the schematic.
 
+    A pin alone on its net, where the board has no such net, is an unused
+    pin: the compiled project names a net for it and the update makes none.
+    It is counted in ``pins_alone_on_their_net`` and is not ``unbound``.
+
     ``unbound_by_component`` counts the unbound pads per part, which is
     how a pcb_bind_pad_nets repair is laid out. ``nothing_compared`` is
     true when either side came back empty, from the wrong project, an
@@ -90,6 +95,9 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
     mismatched: list[dict] = []
     without_pad: list[dict] = []
     unconnected = 0
+    alone = 0
+    pins_on = Counter(net for net in pins.values() if net)
+    board_nets = {net for nets in board.values() for net in nets if net}
     for (designator, pin), net in sorted(pins.items()):
         if not net:
             unconnected += 1
@@ -97,6 +105,10 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
         if (designator, pin) not in board:
             without_pad.append(
                 {"designator": designator, "pin": pin, "net": net})
+            continue
+        if (pins_on[net] == 1 and net not in board_nets
+                and not any(board[(designator, pin)])):
+            alone += 1
             continue
         for pad_net in board[(designator, pin)]:
             if not pad_net:
@@ -125,6 +137,7 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
         "pins_checked": len(pins),
         "pads_checked": sum(len(v) for v in board.values()),
         "pins_unconnected": unconnected,
+        "pins_alone_on_their_net": alone,
         "unbound_by_component": dict(sorted(by_component.items())),
     }
     _listed(out, "unbound", unbound, limit)
