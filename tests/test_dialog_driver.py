@@ -377,6 +377,30 @@ def test_an_empty_screen_after_a_press_ends_the_run(screen):
     assert scr.clicked == ["OK"]
 
 
+def test_the_same_dialog_coming_again_after_a_gap_is_answered(screen):
+    """One dialog per object: a query Altium could not parse asked "Continue
+    execution?" once for each of a part's seven pads, and the run said no
+    dialog was open after the first."""
+    frames = []
+    for _ in range(7):
+        frames += [[NOTHING_TO_DO], [], []]
+    scr = screen(frames)
+    out = dd.drive(1, dry_run=False, settle=0, linger=0.5)
+    assert scr.clicked == ["OK"] * 7
+    assert out["finished"] == "no dialog is open" and out["ok"] is True
+
+
+def test_the_wait_after_the_last_dialog_is_short_and_can_be_turned_off(screen):
+    import time
+    screen([[NOTHING_TO_DO], []])
+    start = time.monotonic()
+    dd.drive(1, dry_run=False, settle=0)
+    assert 0.9 <= time.monotonic() - start < 2.5
+    scr = screen([[NOTHING_TO_DO], [], [NOTHING_TO_DO], []])
+    dd.drive(1, dry_run=False, settle=0, linger=0)
+    assert scr.clicked == ["OK"]
+
+
 def test_nothing_appearing_at_all_is_reported_as_such(screen):
     screen([[]])
     out = dd.drive(1, dry_run=False, wait_first=0.2, settle=0)
