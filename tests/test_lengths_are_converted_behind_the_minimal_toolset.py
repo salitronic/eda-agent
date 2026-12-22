@@ -101,3 +101,29 @@ def test_an_argument_the_tool_does_not_take_is_refused(minimal, seen):
         asyncio.run(minimal.call_tool("tool_invoke", {"name": TOOL, "arguments": {
             "step_path": "a.step", "pads": PADS, "courtyrad": YARD}}))
     assert not seen
+
+
+def test_a_unit_put_inside_the_arguments_is_told_where_it_goes(minimal, seen):
+    # "Beside a call's arguments" reads as inside them; beside name it works
+    # (test_in_the_tools_own_unit_nothing_is_scaled).
+    with pytest.raises(Exception, match="beside name, not inside arguments"):
+        asyncio.run(minimal.call_tool("tool_invoke", {"name": TOOL, "arguments": {
+            "step_path": "a.step", "pads": PADS, "length_units": "mm"}}))
+    assert not seen
+
+
+def test_a_drawn_models_text_says_the_unit_its_numbers_are_read_in(minimal):
+    """lib_create_3d_model said mm, and a mil session's -1.5 meant as mm
+    reached it as -0.0381."""
+    from eda_agent import lengths
+    params = {"footprint_name", "solids", "drawing", "source"}
+    out = lengths.args_in("lib_create_3d_model", {
+        "solids": [{"kind": "dot", "cx": 100, "cy": 0, "r": 10, "z1": 40}],
+        "drawing": {"height": 40}}, "mil", params)
+    assert out["solids"][0]["cx"] == pytest.approx(2.54)
+    assert out["drawing"]["height"] == pytest.approx(1.016)
+    from eda_agent.tools import library
+    from pathlib import Path
+    text = Path(library.__file__).read_text(encoding="utf-8")
+    text = text[text.index("async def lib_create_3d_model("):][:6000]
+    assert "primitives in the SESSION's unit" in text and "primitives in mm" not in text

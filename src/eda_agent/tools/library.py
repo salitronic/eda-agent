@@ -4164,7 +4164,8 @@ def register_library_tools(mcp):
 
         Args:
             footprint_name: the footprint to link the model to.
-            solids: primitives in mm, footprint origin, Z up from the
+            solids: primitives in the SESSION's unit (a drawing in mm:
+                length_units to mm first), footprint origin, Z up from the
                 board; each has ``kind`` and ``role`` (a colour, or
                 ``cut``). box ``x0 y0 z0 x1 y1 z1``; extrude ``outline``
                 [[x, y]...] ``z0 z1``; both take ``corner_r``, ``edge_r``
@@ -4190,7 +4191,7 @@ def register_library_tools(mcp):
                 board to the package underside.
             groups: name -> solids that instance solids place.
             review: write a PNG from above and below.
-            drawing: the outline drawing's totals in mm, a number or
+            drawing: the outline drawing's totals, same unit, a number or
                 [min, max]: ``body_x``, ``body_y``, ``height`` (max only:
                 [0, max]), ``span_x`` / ``span_y`` where printed. The
                 model is refused when its extents differ.
