@@ -50,6 +50,12 @@ class Obstacles:
     ``clearance`` is a floor under the board's rules: the gap asked for is
     the larger of the two. Copper added with ``add`` is an obstacle to what
     comes after it, so a plan of many pieces cannot clash with itself.
+
+    A pour of another net is not an obstacle: Altium takes its copper back
+    from new tracks and vias at the next repour. ``crossed`` holds the
+    (net, layer) of each pour the new copper lies on or too near to, since
+    until that repour the two are joined, and a pour that is a reference or
+    a supply is cut by what crosses it.
     """
 
     def __init__(self, board: LayoutBoard, rules: Optional[RuleSet] = None,
@@ -58,6 +64,7 @@ class Obstacles:
         self.rules = rules or RuleSet.from_board(board)
         self.floor = max(0.0, float(clearance or 0.0))
         self.reach = max(self.rules.max_clearance(), self.floor)
+        self.crossed: set[tuple[str, str]] = set()
         self._grid: dict[tuple[str, int, int], list[Item]] = {}
         for it in conductive_items(board):
             self._put(it)
@@ -110,6 +117,10 @@ class Obstacles:
             need = self.required(new, old)
             gap = geom.clearance(new.shape, old.shape)
             if gap < need - EPS:
+                if (old.kind == "region" and old.idx >= 0
+                        and self.board.regions[old.idx].kind == "pour"):
+                    self.crossed.add((old.net, new.layer))
+                    continue
                 out.append({"with": _describe(self.board, old), "layer": new.layer,
                             "gap": _r(gap), "required": _r(need)})
         for layer, s in self.keepouts:
@@ -144,6 +155,23 @@ def _describe(board: LayoutBoard, it: Item) -> str:
         name = f"{p.comp}-{p.name}" if p.comp else f"pad {p.name}"
         return f"{name} ({p.net or 'no net'})"
     return f"{it.kind} {it.net or 'no net'}" if it.idx >= 0 else f"new {it.kind} {it.net}"
+
+
+def crossed_pours(obs: Obstacles) -> list[dict[str, str]]:
+    return [{"net": net, "layer": layer} for net, layer in sorted(obs.crossed)]
+
+
+def pad_point(board: LayoutBoard, name: str) -> tuple[Optional[tuple[float, float]], str]:
+    """The centre of the pad ``R1.2`` (or ``R1-2``), or why there is none."""
+    want = str(name or "").strip().lower()
+    found = [p for p in board.pads
+             if want in (f"{p.comp}.{p.name}".lower(), f"{p.comp}-{p.name}".lower())]
+    if not found:
+        return None, f"the board has no pad {name!r}; a pad is named as R1.2"
+    if len({(p.x, p.y) for p in found}) > 1:
+        return None, (f"{len(found)} pads are named {name}: give the x and y of one of them: "
+                      + "; ".join(f"{_r(p.x)}, {_r(p.y)}" for p in found[:8]))
+    return (found[0].x, found[0].y), ""
 
 
 def track_items(layer: str, x1, y1, x2, y2, width, net) -> list[Item]:
@@ -327,7 +355,8 @@ def fanout(board: LayoutBoard, pad_indices: list[int], *, width: float = 0.0,
                      "low_layer": low, "high_layer": high, "net": p.net})
         tracks.append({"pad": name, "x1": _r(p.x), "y1": _r(p.y), "x2": _r(x), "y2": _r(y),
                        "width": _r(w), "layer": layer, "net_name": p.net})
-    return {"vias": vias, "tracks": tracks, "skipped": skipped}
+    return {"vias": vias, "tracks": tracks, "skipped": skipped,
+            "crosses_pours": crossed_pours(obs)}
 
 
 # ---------------------------------------------------------------------------
@@ -402,7 +431,8 @@ def route_path(board: LayoutBoard, net: str, start: dict, waypoints: list[dict],
                 vias.append({"x": _r(pos[0]), "y": _r(pos[1]), "size": _r(size), "hole_size": _r(hole),
                              "low_layer": vlow, "high_layer": vhigh, "net": net})
                 cur = nl
-    return {"tracks": tracks, "vias": vias, "clashes": clashes}
+    return {"tracks": tracks, "vias": vias, "clashes": clashes,
+            "crosses_pours": crossed_pours(obs)}
 
 
 # ---------------------------------------------------------------------------
@@ -427,6 +457,7 @@ class DragPlan:
     tracks: list[dict] = field(default_factory=list)     # {index, from, to}
     refused: list[str] = field(default_factory=list)
     clashes: list[dict] = field(default_factory=list)
+    crosses_pours: list[dict] = field(default_factory=list)
 
 
 def find_via(board: LayoutBoard, x: float, y: float) -> list[int]:
@@ -568,6 +599,7 @@ def drag(board: LayoutBoard, *, via: Optional[int] = None, track: Optional[int] 
         it = track_items(t.layer, a[0], a[1], b[0], b[1], t.width, t.net)[0]
         plan.clashes.extend(obs.clashes(it, ignore))
         obs.add(it)
+    plan.crosses_pours = crossed_pours(obs)
     return plan
 
 
