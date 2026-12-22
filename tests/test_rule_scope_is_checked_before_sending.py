@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from eda_agent.tools import pcb as pcb_module
-from eda_agent.tools.pcb import scope_problem
+from eda_agent.tools.pcb import scope_problem, scope_warning
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "altium"
 
@@ -119,3 +119,33 @@ def test_the_scope_is_assigned_not_spliced_into_script_text():
     assignments = re.findall(r"\.Scope1Expression\s*:=\s*(\w+)\s*;", body)
     assert assignments and set(assignments) == {"ScopeStr"}
     assert "RunScriptText" not in body and "RunScript" not in body
+
+
+@pytest.mark.parametrize("scope, name", [
+    ("InPad('U1-9')", "InPad"), ("IsPad And inpad ( 'U1-9')", "inpad"),
+    ("InNet('GND') Or InNett('VCC')", "InNett"),
+])
+def test_a_function_altium_does_not_list_is_named(scope, name):
+    text = scope_warning(scope)
+    assert f"no query function {name}" in text and "near:" in text
+
+
+@pytest.mark.parametrize("scope", [
+    "", "All", "InNet('GND')", "innetclass('Power')", "IsPad And (Name = '9')",
+    "InComponent('U1') And HasPad('9')", "Not ('A' = Name)", "Name Like ('U*')",
+    "InComponent('U201') and HasFootprintPad('SOIC-8','9')", "Name = 'InPad(''x'')'",
+    "HasParameterValue('Zone','InPad(1)')", "InAnyNet And OnLayer('Top Layer')",
+])
+def test_a_scope_of_listed_functions_has_no_warning(scope):
+    assert scope_warning(scope) == ""
+
+
+def test_the_rule_is_made_and_the_reply_carries_the_warning(monkeypatch):
+    # Not refused: a later Altium can have a function this list lacks.
+    tools, bridge = _tools(monkeypatch)
+    out = asyncio.run(tools["pcb_create_design_rule"](name="EP", scope="InPad('U1-9')"))
+    assert out["created"] is True and "InPad" in out["scope_warning"]
+    out = asyncio.run(tools["pcb_set_rule_properties"](name="EP", scope1="InPad('U1-9')"))
+    assert "InPad" in out["scope_warning"] and len(bridge.calls) == 2
+    out = asyncio.run(tools["pcb_create_design_rule"](name="N", scope="InNet('GND')"))
+    assert "scope_warning" not in out

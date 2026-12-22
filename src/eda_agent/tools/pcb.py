@@ -6,6 +6,7 @@ Provides high-level PCB operations: net classes, design rules, DRC,
 component placement, trace lengths, layer stackup, board outline, etc.
 """
 
+import difflib
 import json
 import math
 import re
@@ -745,6 +746,57 @@ def _scope_refusal(expr: str, **extra: Any) -> Optional[dict[str, Any]]:
             "suggested_scope": fixed, **extra}
 
 
+#: The query functions that take a quoted name, as Altium lists them for
+#: version 23 (PCB Layout Query Functions: Membership, Attribute and Object
+#: Type Checks, Parameters). A later version can have more.
+SCOPE_FUNCTIONS = tuple("""
+    AsMils AsMM ComponentInLayerClass CompParameterValue ExistsOnLayer
+    FootprintParameterValue HasCompParameter HasCompParameterValue
+    HasFootprint HasFootprintPad HasFootprintParameter
+    HasFootprintParameterValue HasMaskExpansionOnLayer HasPad
+    HasParameter HasParameterValue HasViaFeature HasViaType
+    InChannelClass InComponent InComponentClass InDifferentialPair
+    InDifferentialPairClass InDrillLayerPair InFromTo InFromToClass
+    InLayerClass InLayerStackRegion InNamedPolygon InNamedUnion InNet
+    InNetClass InPadClass InPolygonClass InRegion InRegionAbsolute
+    InRegionRelative InStructureClass InUnion InxSignal InxSignalClass
+    IsChamferedRectangularPadOnLayer IsCustomPadShapeOnLayer
+    IsLinkedToPadViaLibrary IsLinkedToPadViaTemplate IsNamedPolygon
+    IsObjectKind IsOctagonalPadShapeOnLayer IsOvalPadShapeOnLayer
+    IsRectangularPadShapeOnLayer IsRoundedRectangularPadShapeOnLayer
+    IsRoundPadShapeOnLayer IsSquarePadShapeOnLayer IsxSignal OnGrid
+    OnLayer ParameterValue StrToNumber StrToNumberDef TouchesRoom
+    WithinRoom
+""".split())
+
+_SCOPE_CALL = re.compile(r"'(?:''|[^'])*'|([A-Za-z_]\w*)\s*\(\s*(?=')")
+
+
+def scope_warning(expr: str) -> str:
+    """What to say of a scope that calls a function Altium does not list, or ''.
+
+    Altium takes such a scope without a word and stops later, when it
+    evaluates it. MEASURED (AD 23.3): a rule on InPad('U1-9') was created,
+    and the next move of a part raised "Undeclared identifier: InPad ...
+    Continue execution?" once for each of its pads.
+    """
+    known = {name.lower(): name for name in SCOPE_FUNCTIONS}
+    unknown = [name for name in dict.fromkeys(
+        m.group(1) for m in _SCOPE_CALL.finditer(str(expr or "")) if m.group(1))
+        if name.lower() not in known.keys() | _SCOPE_LOGIC | _SCOPE_COMPARE]
+    if not unknown:
+        return ""
+    near = {name: [known[n] for n in difflib.get_close_matches(
+        name.lower(), list(known), 3, 0.6)] for name in unknown}
+    return ("Altium lists no query function " + ", ".join(
+        name + (f" (near: {', '.join(found)})" if found else "")
+        for name, found in near.items())
+        + ". A name it does not know raises a dialog for every object it is "
+          "asked about, which stops the bridge: correct the scope before "
+          "anything on the board is moved. One pad of a part is "
+          "InComponent('U1') And HasFootprintPad('<its footprint>','9').")
+
+
 #: A Matched Lengths rule's two modes. MEASURED (AD 25.8): the rule's four
 #: check flags are one choice in Altium -- the two nets of each pair, or
 #: the pairs, xSignals and other nets of the scope against each other.
@@ -1377,8 +1429,13 @@ async def _rule_edit(tool: str, args: dict[str, Any], command: str,
     from ..export.drc_rules import logged_rule_edit
 
     bridge = get_bridge()
-    return await logged_rule_edit(
+    result = await logged_rule_edit(
         bridge, tool, args, lambda: bridge.send_command_async(command, params))
+    warning = " ".join(filter(None, (
+        scope_warning(params.get(key, "")) for key in ("scope", "scope1", "scope2"))))
+    if warning and isinstance(result, dict):
+        result["scope_warning"] = warning
+    return result
 
 
 
@@ -9331,7 +9388,8 @@ def register_pcb_tools(mcp):
                 "InDifferentialPair('USB')" or "IsDifferentialPair" for
                 pairs (InNet on a pair rule never matches). Bracket
                 comparisons: "IsPad And (HoleSize > 3)"; the unbracketed
-                form is refused with ``suggested_scope``.
+                form is refused with ``suggested_scope``; a function
+                Altium does not list is told in ``scope_warning``.
             net_scope: "different_nets" (default), "any_net" or
                 "same_net"; ignored by pair, mask and via-in-pad rules.
             allowed: vias_under_smd only: False forbids via-in-pad.
