@@ -570,8 +570,11 @@ def _lengths_in(server, name: str, arguments: dict):
             raise ValueError(f"{tool} takes no {', '.join(bad)}")
         bad = [] if _takes_any(server, tool) else _unknown_names(args, params)
         if bad:
+            where = (f". {lengths.OVERRIDE} goes beside the call's own arguments: "
+                     f"with tool_invoke beside name, not inside arguments"
+                     if lengths.OVERRIDE in bad else "")
             raise ValueError(f"{tool} takes no argument {', '.join(bad)}; "
-                             f"it takes {_takes_line(params)}")
+                             f"it takes {_takes_line(params)}{where}")
         # A list given as a file is read here, so its lengths are
         # converted like the same list given inline.
         key = lengths.FILE_LISTS.get(tool)
