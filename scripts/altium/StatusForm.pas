@@ -1107,7 +1107,7 @@ Begin
 End;
 
 
-{ One option of a choice: the chosen one in the accent colour. }
+{ One option of a choice: the chosen one filled, the others flat and grey. }
 Procedure PaintOption(Pnl : TPanel; Chosen : Boolean);
 Begin
     Try
@@ -1118,8 +1118,8 @@ Begin
         End
         Else
         Begin
-            Pnl.Color := COLOR_BG_ELEVATED;
-            Pnl.Font.Color := COLOR_TEXT_BODY;
+            Pnl.Color := COLOR_BG_BASE;
+            Pnl.Font.Color := COLOR_TEXT_MUTED;
         End;
     Except End;
 End;
@@ -1135,8 +1135,8 @@ Begin
         End
         Else
         Begin
-            Pnl.Color := COLOR_BG_ELEVATED;
-            Pnl.Font.Color := COLOR_TEXT_BODY;
+            Pnl.Color := COLOR_BG_BASE;
+            Pnl.Font.Color := COLOR_TEXT_MUTED;
         End;
     Except End;
 End;
@@ -1601,6 +1601,31 @@ Begin
     Btn.Font.Charset := 0;   { ANSI_CHARSET selects the icon typeface. }
 End;
 
+Procedure RestoreIconLabelFont(Lbl : TLabel);
+Begin
+    Lbl.Font.Name := 'Segoe MDL2 Assets';
+    Lbl.Font.Charset := 0;
+End;
+
+{ Every control the DFM draws in the icon font. }
+Procedure RestoreIconFonts(Dummy : Integer);
+Begin
+    RestoreActionIconFont(btn_Update);
+    RestoreActionIconFont(btn_SponsorHeart);
+    RestoreActionIconFont(btn_CopyLog);
+    RestoreActionIconFont(btn_SponsorClose);
+    RestoreActionIconFont(btn_CopyCmd);
+    RestoreIconLabelFont(ico_OpenWeb);
+    RestoreIconLabelFont(ico_Pause);
+    RestoreIconLabelFont(ico_Resume);
+    RestoreIconLabelFont(ico_Renew);
+    RestoreIconLabelFont(ico_ClearLog);
+    RestoreIconLabelFont(ico_Saving);
+    RestoreIconLabelFont(ico_Detach);
+    RestoreIconLabelFont(ico_Filter);
+    RestoreIconLabelFont(ico_Sponsor);
+End;
+
 
 { Hidden from the Run Script dialog by its argument. StartMCPServer
   calls it at startup, so the form appears without anyone choosing it. }
@@ -1676,9 +1701,7 @@ Begin
         Try StatusForm.Top  := NewTop;  Except End;
 
         If Not StatusForm.Visible Then StatusForm.Show;
-        RestoreActionIconFont(btn_SponsorHeart);
-        RestoreActionIconFont(btn_CopyLog);
-        RestoreActionIconFont(btn_CopyCmd);
+        RestoreIconFonts(0);
         StatusFormResize(StatusForm);
         Try lbl_Version.Caption := 'v' + SCRIPT_VERSION; Except End;
         Try pnl_StatusDot.Color := COLOR_ACCENT_GREEN; Except End;

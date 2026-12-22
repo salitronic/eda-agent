@@ -31,14 +31,40 @@ def test_every_copy_button_has_a_tip_before_the_first_click():
     assert "SetTip(btn_CopyLog, 'Copy log')" in tab
 
 
-def test_the_sponsor_and_copy_buttons_restore_the_icon_font_after_show():
-    restore = _body("RestoreActionIconFont")
-    assert "Btn.Font.Name := 'Segoe MDL2 Assets';" in restore
-    assert "Btn.Font.Charset := 0;" in restore
+def _icon_controls():
+    dfm = (ROOT / "scripts" / "altium" / "StatusForm.dfm").read_text(encoding="utf-8")
+    found, current = {}, None
+    for line in dfm.splitlines():
+        opened = re.match(r"\s*object (\w+): (\w+)", line)
+        if opened:
+            current = opened.groups()
+        elif "Font.Name = 'Segoe MDL2 Assets'" in line:
+            found[current[0]] = current[1]
+    return found
+
+
+def test_every_icon_control_restores_the_icon_font_after_show():
+    helpers = {"TPanel": "RestoreActionIconFont", "TLabel": "RestoreIconLabelFont"}
+    for helper in helpers.values():
+        assert ".Font.Name := 'Segoe MDL2 Assets';" in _body(helper)
+        assert ".Font.Charset := 0;" in _body(helper)
+
+    controls = _icon_controls()
+    assert len(controls) >= 14
+    restore = _body("RestoreIconFonts")
+    for name, kind in controls.items():
+        assert f"{helpers[kind]}({name});" in restore
 
     _, shown = _body("ShowStatusForm").split("StatusForm.Show;", 1)
-    for button in ("btn_SponsorHeart", "btn_CopyLog", "btn_CopyCmd"):
-        assert f"RestoreActionIconFont({button});" in shown
+    assert "RestoreIconFonts(0);" in shown
+
+
+def test_only_the_chosen_option_is_filled():
+    for name, fill in (("PaintOption", "BLUE"), ("PaintWarnOption", "AMBER")):
+        chosen, other = _body(name).split("Else", 1)
+        assert f"Pnl.Color := COLOR_ACCENT_{fill};" in chosen
+        assert "Pnl.Color := COLOR_BG_BASE;" in other
+        assert "Pnl.Font.Color := COLOR_TEXT_MUTED;" in other
 
 
 def test_perf_tab_has_its_own_hint():
