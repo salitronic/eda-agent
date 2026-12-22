@@ -1530,7 +1530,8 @@ def register_kicad_tools(mcp) -> None:
 
         Args:
             library_path: the .pretty directory (created if missing).
-            package: the PackageSpec as an object or JSON text, in mm,
+            package: the PackageSpec as an object or JSON text, in the
+                session's unit (a datasheet in mm: length_units to mm),
                 the same schema as lib_create_footprint_from_package.
             name: footprint name; default the package's name.
             density: L, N or M; default the package's own (N).

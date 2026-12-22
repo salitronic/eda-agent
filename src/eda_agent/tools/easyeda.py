@@ -9251,7 +9251,8 @@ def register_easyeda_tools(mcp):
 
         Args:
             library_uuid: the library, from ``easyeda_list_libraries``.
-            package: the PackageSpec as an object or JSON text, in mm.
+            package: the PackageSpec as an object or JSON text, in the
+                session's unit (a datasheet in mm: length_units to mm).
                 The same schema as lib_create_footprint_from_package:
                 ``family`` plus the dimensions it needs; two-row parts
                 have their rows left and right, ``lead_span_x`` across
@@ -12934,7 +12935,8 @@ def register_easyeda_tools(mcp):
         the two backends cannot drift into disagreeing about whether a
         given footprint matches a given datasheet. Only the reading and
         the units differ: EasyEDA reports PCB geometry in mils and the
-        land-pattern spec is in mm, so the pads are converted here.
+        land-pattern spec is read in the session's unit; both are
+        converted.
 
         Args:
             spec_json: the land-pattern spec, as an object or its JSON
@@ -13020,7 +13022,8 @@ def register_easyeda_tools(mcp):
         ``not_examined`` rather than passed.
 
         Args:
-            package: the PackageSpec as an object or JSON text.
+            package: the PackageSpec as an object or JSON text, in the
+                session's unit.
             density: L, N or M, the IPC pattern compared against.
 
         Returns:
