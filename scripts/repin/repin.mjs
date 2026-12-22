@@ -78,10 +78,14 @@ async function repin(profile, call, solve, apply = false) {
   const keys=drivers.concat(spare,Object.values(targets))
   const nets=new Set(Object.keys(targets))
   await active(board)
-  const copper=(await batch('obj_query',[
-    query('eTrackObject','X1 Y1 X2 Y2 Width Layer Net'),
-    query('eViaObject','X Y Size Layer Net')
-  ])).flatMap(rows).filter(a=>nets.has(a.Net))
+  const requests=[]
+  for(const name of nets){
+    assert(/^[a-zA-Z0-9_+./-]+$/.test(name),'Unsupported net name')
+    for(const [type,props] of [['eTrackObject','X1 Y1 X2 Y2 Width Layer Net'],['eViaObject','X Y Size Layer Net']]){
+      requests.push({...query(type,props),filter:'Net='+name})
+    }
+  }
+  const copper=(await batch('obj_query',requests)).flatMap(rows).filter(a=>nets.has(a.Net))
   const m={board,length_units:'mil',drivers,targets,spare,copper,
     pads:keys.map(k=>pads.get(k)), connected:Object.fromEntries(keys.map(k=>[k,groups[k]]))}
   const plan=await solve(m)
