@@ -201,7 +201,8 @@ class AltiumBackend:
             "violations": violations[:200],
         }
         for key in ("drc_confirmed", "report_counts", "report_rules",
-                    "report_stopped_at_limit", "rules", "verdict", "verdict_reason"):
+                    "report_stopped_at_limit", "rules", "verdict", "verdict_reason",
+                    "same_net_pad_overlaps"):
             if key in raw:
                 out[key] = raw[key]
         return out

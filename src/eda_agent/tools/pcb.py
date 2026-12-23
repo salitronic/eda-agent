@@ -4144,6 +4144,9 @@ def register_pcb_tools(mcp):
             pass_under_changed_rules, pass_unapproved_rules, fail,
             incomplete, not_run; ``verdict_reason`` says why. Report the
             verdict, never only the violation count.
+            ``same_net_pad_overlaps``: pads of two parts on one net that
+            touch or overlap. Altium passes these and they do not change
+            the verdict; ``checked`` false means they are unknown.
         """
         from ..export.drc_rules import DETAILS, enrich_drc
 

@@ -665,6 +665,37 @@ def read_board(send: Send, page: int = PAGE,
     return board
 
 
+async def read_pads(bridge, expect_file: str, page: int = PAGE) -> list[Pad]:
+    """The named board's pads alone, for a check that needs no other copper.
+
+    Refused like ``read_board`` when another board is focused, and asked
+    again at the end: the pad pages do not name their board, and the focus
+    can move between two of them.
+    """
+    async def ask(**params: str) -> dict:
+        return await bridge.send_command_async(COMMAND, params, timeout=120.0) or {}
+
+    async def check() -> None:
+        file = str((await ask(section="board")).get("file", ""))
+        if not _same_file(file, expect_file):
+            raise WrongBoard(f"asked to read {expect_file or '(no board named)'} but the "
+                             f"focused board is {file or '(none)'}")
+
+    await check()
+    raw: list[dict] = []
+    while True:
+        reply = await ask(section="pads", offset=str(len(raw)), limit=str(page))
+        if not isinstance(reply.get("pads"), list):
+            raise ValueError("the reply holds no pads")
+        raw += reply["pads"]
+        if not reply.get("more"):
+            break
+        if not reply["pads"]:
+            raise ValueError(f"an empty page after {len(raw)} pads, with more to come")
+    await check()
+    return [_pad(p) for p in raw]
+
+
 def _layers_named(head: dict) -> list[str]:
     """The board's mechanical layers, from its board section."""
     return [str(m.get("id", "")) for m in head.get("mech_layers") or []]

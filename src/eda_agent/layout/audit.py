@@ -9,8 +9,9 @@ and itemised findings instead, every finding with its coordinates in
 mils, so a gate can name a number and the harness can read it back:
 
 * ``placement_audit``: bodies of parts on one side that overlap, pads of
-  different nets closer than the board's clearance rule, parts on a
-  keepout or a mounting hole, parts off the board;
+  different nets closer than the board's clearance rule, pads of
+  different parts on one net that touch or overlap, parts on a keepout
+  or a mounting hole, parts off the board;
 * ``connectivity_summary``: nets routed, partly routed and not started,
   and every pad copper has not reached yet;
 * ``drc``: the exact clearance and mask sliver check of ``drc.verdict``;
@@ -36,7 +37,7 @@ from typing import Any, Callable, Optional
 
 from ..core.net_naming import is_ground_net
 from . import geom
-from .drc import TOUCH, connectivity, run_drc, verdict
+from .drc import TOUCH, Item, _cell_size, _Grid, connectivity, run_drc, verdict
 from .model import BOTTOM, TOP, LayoutBoard, Pad, PadCopper
 from .rules import RuleSet
 
@@ -163,6 +164,38 @@ def _pad_gaps(board: LayoutBoard) -> list[tuple[int, int, Any]]:
     return [(i, j, v) for (i, j), v in sorted(best.items())]
 
 
+def same_net_pad_overlaps(pads: list[Pad]) -> list[dict]:
+    """Pads of different parts on one net whose copper touches or overlaps.
+
+    No clearance check finds these: one net is allowed to touch itself.
+    MEASURED on Altium 26.12.2: a clearance rule scoped to the same net
+    reports two pads a small gap apart and says nothing once they overlap,
+    and Component Clearance compares the 3D bodies, not the pads. On the
+    assembled board the two parts sit on one patch of solder and pull each
+    other out of place.
+
+    One row per pair, on the first layer they meet on. Pads of one part
+    are left out (a footprint may build a pad from pieces), and so are
+    free pads, which are placed onto other copper on purpose.
+    A custom-shaped pad counts as its full width and height.
+    """
+    items = [Item("pad", i, p.net, layer, s, p.comp)
+             for i, p in enumerate(pads) if p.comp and p.net
+             for layer, s in _pad_shapes(p)]
+    found: dict[tuple[int, int], dict] = {}
+    for m, n in _Grid(items, _cell_size(items, 0.0), 2 * TOUCH).candidate_pairs():
+        a, b = items[m], items[n]
+        if a.net != b.net or a.comp == b.comp or a.layer != b.layer:
+            continue
+        key = (min(a.idx, b.idx), max(a.idx, b.idx))
+        if key in found or not geom.bboxes_near(a.shape, b.shape, TOUCH):
+            continue
+        if geom.clearance(a.shape, b.shape) <= TOUCH:
+            found[key] = {"a": pads[key[0]].key, "b": pads[key[1]].key, "net": a.net,
+                          "layer": a.layer, "at": _meet(a.shape, b.shape)}
+    return [found[k] for k in sorted(found)]
+
+
 def _keepouts(board: LayoutBoard) -> list[tuple[str, str, str, geom.Shape]]:
     """Every keepout as (label, layer, owning part, shape)."""
     out = []
@@ -243,7 +276,10 @@ def placement_audit(board: LayoutBoard, limit: int = LIMIT) -> dict:
     pads of different nets, on different parts, closer than the clearance
     rule the board resolves for them; pairs inside one footprint are
     listed apart as ``within_footprint_pad_gaps`` and do not fail the
-    check, since moving the part cannot fix them. ``on_keepouts`` pairs a
+    check, since moving the part cannot fix them. ``same_net_pad_overlaps``
+    (see the function of that name) are listed and do not fail the check:
+    two footprints laid over each other to fit either part look the same.
+    ``on_keepouts`` pairs a
     part with a keepout its body or pads overlap (a keepout on the
     KeepOutLayer applies to every layer, one on a copper layer to that
     layer and to bodies on that side). ``on_mounting_holes`` pairs a part
@@ -302,6 +338,7 @@ def placement_audit(board: LayoutBoard, limit: int = LIMIT) -> dict:
                "gap": round(v.gap, 3), "required": round(v.required, 3),
                "at": _pt((pa.x + pb.x) / 2, (pa.y + pb.y) / 2)}
         (within if pa.comp and pa.comp == pb.comp else gaps).append(row)
+    same_net = same_net_pad_overlaps(board.pads)
 
     keeps = _keepouts(board)
     on_keepouts = []
@@ -354,7 +391,8 @@ def placement_audit(board: LayoutBoard, limit: int = LIMIT) -> dict:
               "pad_gaps_below_rule": len(gaps), "on_keepouts": len(on_keepouts),
               "on_mounting_holes": len(on_holes), "off_board": len(off),
               "off_board_fixed": len(off_fixed),
-              "within_footprint_pad_gaps": len(within)}
+              "within_footprint_pad_gaps": len(within),
+              "same_net_pad_overlaps": len(same_net)}
     out: dict[str, Any] = {
         "pass": not (overlaps or gaps or on_keepouts or on_holes or off),
         "counts": counts,
@@ -363,7 +401,8 @@ def placement_audit(board: LayoutBoard, limit: int = LIMIT) -> dict:
     for key, items in (("overlaps", overlaps), ("pad_gaps", gaps),
                        ("on_keepouts", on_keepouts), ("on_mounting_holes", on_holes),
                        ("off_board", off), ("off_board_fixed", off_fixed),
-                       ("within_footprint_pad_gaps", within)):
+                       ("within_footprint_pad_gaps", within),
+                       ("same_net_pad_overlaps", same_net)):
         out[key], cut = _cut(items, limit)
         truncated |= cut
     out["truncated"] = truncated

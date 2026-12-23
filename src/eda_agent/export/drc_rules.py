@@ -360,6 +360,31 @@ async def enrich_drc(bridge, result: dict[str, Any], detail: str = "full") -> No
         summarize(result)
 
 
+#: Pairs listed in a DRC reply; ``count`` is never cut.
+PAD_PAIRS_LISTED = 100
+
+
+async def pad_overlaps(bridge, board: str) -> dict[str, Any]:
+    """Pads of different parts on one net that touch or overlap, which no
+    rule of Altium's reports (``layout.audit.same_net_pad_overlaps``).
+
+    ``checked`` is False with a ``reason`` when the pads could not be read:
+    an unread board is never a count of 0.
+    """
+    from ..layout.audit import same_net_pad_overlaps
+    from ..layout.read_altium import read_pads
+
+    try:
+        pads = await read_pads(bridge, board)
+        found = same_net_pad_overlaps(pads)
+    except Exception as exc:  # the DRC result stands; this part says it did not run
+        return {"checked": False, "reason": f"the pads could not be checked: {exc}"}
+    pairs = [{"a": f["a"], "b": f["b"], "net": f["net"], "layer": f["layer"],
+              "x_mils": f["at"][0], "y_mils": f["at"][1]}
+             for f in found[:PAD_PAIRS_LISTED]]
+    return {"checked": True, "pads": len(pads), "count": len(found), "pairs": pairs}
+
+
 async def _enrich(bridge, result: dict[str, Any]) -> None:
     from .drc_report import read_drc_report
 
@@ -419,6 +444,11 @@ async def _enrich(bridge, result: dict[str, Any]) -> None:
     if word.startswith("pass") and skipped:
         why += (f"; not checked, because the kind is not ticked for the batch check: "
                 f"{', '.join(skipped)}")
+    if result.get("drc_confirmed") is True:
+        pads = result["same_net_pad_overlaps"] = await pad_overlaps(bridge, board)
+        if pads.get("count"):
+            why += (f"; {pads['count']} pair(s) of pads of two parts on one net touch or "
+                    "overlap, which Altium does not report (same_net_pad_overlaps)")
     result["verdict"] = word
     result["verdict_reason"] = why
 
