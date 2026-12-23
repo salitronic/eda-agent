@@ -151,6 +151,38 @@ async def test_a_delimiter_the_wire_cannot_carry_is_refused(monkeypatch, field, 
 
 
 @pytest.mark.asyncio
+async def test_a_created_value_keeps_its_semicolon(monkeypatch):
+    tools, sent = _tools(monkeypatch, "eda_agent.tools.generic",
+                         "register_generic_tools", reply={"created": 2})
+    await tools["obj_batch_create"](operations=[
+        {"object_type": "eLabel", "container": "component",
+         "properties": "Text=first;second|Location.X=100"},
+        {"object_type": "eLabel", "properties": "Text=unchanged"}])
+    first, second = sent.params["operations"].split("~~")
+    # properties is last, so the script can read it to the end of the op.
+    assert first == ("scope=active_doc;object_type=eLabel;container=component;"
+                     "properties=Text=first;second|Location.X=100")
+    assert second.endswith(";properties=Text=unchanged")
+    gen = _decommented(_body(_src("Generic.pas"), "Gen_BatchCreate"))
+    assert "PropsStr := GetBatchTail(Op, 'properties');" in gen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field,value", [("object_type", "eLabel;x=1"),
+                                         ("container", "component;x=1"),
+                                         ("properties", "Text=a~~b")])
+async def test_a_create_refuses_a_delimiter_the_wire_cannot_carry(
+        monkeypatch, field, value):
+    tools, sent = _tools(monkeypatch, "eda_agent.tools.generic",
+                         "register_generic_tools", reply={"created": 1})
+    op = {"object_type": "eLabel", "properties": "Text=x"}
+    op[field] = value
+    out = await tools["obj_batch_create"](operations=[op])
+    assert out["ok"] is False and field in out["reason"]
+    assert sent.command is None
+
+
+@pytest.mark.asyncio
 async def test_a_failed_stop_is_not_reported_as_stopped(monkeypatch):
     tools, _ = _tools(monkeypatch, "eda_agent.tools.application",
                       "register_application_tools",
