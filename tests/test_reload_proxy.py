@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -274,5 +276,16 @@ def test_the_server_answer_to_an_initialize_answered_early_is_dropped(tmp_path):
         reply = json.loads(proc.stdout.readline())
         assert reply["id"] == 2, reply
         assert reply.get("result", {}).get("tools") == [{"name": "t"}], reply
+
+        # That dropped answer also ends the call: a code change restarts
+        # the server at once, with nothing left in flight to wait for.
+        lines: queue.Queue = queue.Queue()
+        threading.Thread(target=lambda: [lines.put(x) for x in proc.stdout],
+                         daemon=True).start()
+        (watched / "mod.py").write_text("x = 22\n")
+        assert json.loads(lines.get(timeout=60)) == {
+            "jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
+        send({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+        assert json.loads(lines.get(timeout=60))["id"] == 3
     finally:
         proc.kill()

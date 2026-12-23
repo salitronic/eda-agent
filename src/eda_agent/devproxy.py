@@ -202,7 +202,11 @@ class Proxy:
         for line in iter(child.stdout.readline, b""):
             if early.drops(line.decode("utf-8", "replace")):
                 # The answer to initialize this process gave the client
-                # before it loaded the MCP library (early.py).
+                # before it loaded the MCP library (early.py). It still ends
+                # that call: left in flight, it holds the next restart up.
+                with self.state:
+                    self.pending.discard(_key(early.REPLAY_ID))
+                    self.state.notify_all()
                 continue
             message = _parse(line)
             if message and "id" in message and not message.get("method"):
