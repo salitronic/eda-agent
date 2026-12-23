@@ -195,6 +195,25 @@ def test_an_image_has_a_corner_and_a_file():
         assert "ImgObj.FileName" in filename and "Filename'" in filename, name
 
 
+def test_an_image_corner_is_one_write_after_its_location_and_aspect():
+    # With FileName given first and KeepAspect on, a corner written an axis
+    # at a time left an image asked for at 1000,3000 at 500,500.
+    # Gen_PlaceImage writes the corner once, before FileName, and was right.
+    # KeepAspect=False given last came too late to keep the corner asked for.
+    body = _raw("ApplySetProperties")
+    second = body.index("Remaining := SetStr;", body.index("Remaining := SetStr;") + 1)
+    location = body.index("Obj.Location := Loc;")
+    aspect = body.index("SetSchProperty(Obj, 'KeepAspect', Aspect)")
+    corner = body.index("ImgObj.Corner := Loc;")
+    # FileName is written in the second pass.
+    assert location < aspect < corner < second
+    for axis in "XY":
+        assert (f"(PropName = 'Corner.{axis}') And (Obj.ObjectId = eImage)"
+                in body[:location]), axis
+        assert f"(HasC{axis} And (PropName = 'Corner.{axis}'))" in body[second:], axis
+    assert "(PropName = 'KeepAspect') And (Aspect <> '') Then Continue;" in body[second:]
+
+
 def test_a_corner_on_a_type_without_one_is_not_reported_written():
     body = _raw("SetSchProperty")
     corner = body[body.index("(PropName = 'Corner.X') Or (PropName = 'Corner.Y')"):]
