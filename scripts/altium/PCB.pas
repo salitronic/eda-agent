@@ -1376,13 +1376,15 @@ End;
 { pairs, the xSignals and the other nets of the scope against each other,   }
 { the default). A write to one of the other three changes nothing. So the  }
 { mode is written through CheckNetsInDiffPair alone and all four are       }
-{ reported as read back. UseDelayUnits is reported so a rule set to delay  }
-{ in the rules editor is not read as mils by mistake.                       }
+{ reported as read back. With UseDelayUnits on, Tolerance is a time: 1 ps  }
+{ is held as the number that would be 1000 mil. It is then reported in ps  }
+{ and not as mils, and a tolerance in mils is not written.                  }
 Function RuleExtrasMatched(Board : IPCB_Board; RuleName, Params : String; Var Missed : String) : String;
 Var
     Iter : IPCB_BoardIterator;
     R : IPCB_MatchedNetLengthsConstraint;
     TolS, ModeS, ModeNow : String;
+    InDelay : Boolean;
 Begin
     Result := '';
     TolS := ExtractJsonValue(Params, 'matched_tolerance_mils');
@@ -1397,7 +1399,10 @@ Begin
         Begin
             If (R.RuleKind = 4) And (R.Name = RuleName) Then
             Begin
-                If TolS <> '' Then
+                InDelay := R.UseDelayUnits;
+                If (TolS <> '') And InDelay Then
+                    Missed := Missed + '"matched_tolerance_mils",'
+                Else If TolS <> '' Then
                 Begin
                     R.Tolerance := MilsToCoordF(StrToFloatDef(TolS, 0));
                     If Not RuleMilsTook(R.Tolerance, TolS) Then Missed := Missed + '"matched_tolerance_mils",';
@@ -1408,13 +1413,17 @@ Begin
                     If R.CheckNetsInDiffPair <> (ModeS = 'within_pair') Then Missed := Missed + '"matched_mode",';
                 End;
                 If R.CheckNetsInDiffPair Then ModeNow := 'within_pair' Else ModeNow := 'group';
-                Result := '"matched_tolerance_mils":' + FloatToJsonStr(CoordToMilsF(R.Tolerance))
+                If InDelay Then
+                    Result := '"matched_tolerance_ps":' + FloatToJsonStr(CoordToMilsF(R.Tolerance) / 1000)
+                Else
+                    Result := '"matched_tolerance_mils":' + FloatToJsonStr(CoordToMilsF(R.Tolerance));
+                Result := Result
                     + ',"matched_mode":"' + ModeNow + '"'
                     + ',"checks":{"within_pair":' + BoolToJsonStr(R.CheckNetsInDiffPair)
                     + ',"pair_to_pair":' + BoolToJsonStr(R.CheckDiffPairVsDiffPair)
                     + ',"xsignals":' + BoolToJsonStr(R.CheckBetweenXSignals)
                     + ',"other_objects":' + BoolToJsonStr(R.CheckOtherElectricalObjects) + '}'
-                    + ',"matched_use_delay_units":' + BoolToJsonStr(R.UseDelayUnits);
+                    + ',"matched_use_delay_units":' + BoolToJsonStr(InDelay);
                 Break;
             End;
             R := Iter.NextPCBObject;

@@ -93,6 +93,17 @@ def test_tolerance_and_mode_are_written_as_asked_and_read_back(fns):
     assert "ExtractJsonValue(Params, 'matched_mode')" in body
 
 
+def test_a_delay_tolerance_is_never_called_mils(fns):
+    """With delay units on, a 1 ps tolerance read as 1000 mils."""
+    body = fns["RuleExtrasMatched"]
+    units = body.index("InDelay := R.UseDelayUnits;")
+    refused = body.index("If (TolS <> '') And InDelay Then")
+    assert units < refused < body.index("R.Tolerance :=")
+    ps = body.index("""'"matched_tolerance_ps":' + FloatToJsonStr(CoordToMilsF(R.Tolerance) / 1000)""")
+    mils = body.index("""Result := '"matched_tolerance_mils":'""")
+    assert body.rindex("If InDelay Then", 0, ps) < ps < body.index("Else", ps) < mils
+
+
 def test_only_the_deciding_flag_is_written(fns):
     """The other three follow it in Altium; writing them changes nothing."""
     body = fns["RuleExtrasMatched"]

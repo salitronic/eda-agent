@@ -601,38 +601,6 @@ def _safe_artifact_path(target: str, workspace_dir: Path) -> bool:
 _HTML_PATH = Path(__file__).resolve().parent / "dashboard_static" / "index.html"
 
 
-def _watch_open_dashboard_sentinel(workspace_dir: Path, stop: threading.Event) -> None:
-    """Watch workspace/open_dashboard.url and open the browser when it appears.
-
-    The Pascal-side "Open Dashboard" button writes the URL to this file. The
-    bridge keep-alive thread also watches the same sentinel, but that only
-    runs after the first MCP call attaches the bridge. The dashboard server
-    is typically already running long before MCP attaches, so this watcher
-    is what actually makes the button respond promptly on first click.
-    The file is taken with take_file_text, so of all the processes watching
-    it only one opens the page.
-    """
-    from eda_agent.atomicfile import take_file_text
-
-    sentinel = workspace_dir / "open_dashboard.url"
-    while not stop.wait(0.5):
-        if not sentinel.exists():
-            continue
-        url = take_file_text(sentinel)
-        if url is None:
-            continue
-        from eda_agent.web.help import link_target
-        url = link_target(url, workspace_dir)
-        if url is None:
-            continue
-        try:
-            import webbrowser
-            webbrowser.open(url)
-            logger.info("opened dashboard URL via sentinel: %s", url)
-        except Exception as e:
-            logger.debug("webbrowser.open failed: %s", e)
-
-
 def _hot_reload_render_modules() -> None:
     """Reload eda_agent.render submodules if their .py files changed on disk.
 
@@ -798,14 +766,9 @@ def create_app(workspace_dir: Optional[Path] = None) -> Flask:
     tailer = ActivityTailer(log_path)
     tailer.start()
 
-    sentinel_stop = threading.Event()
-    sentinel_thread = threading.Thread(
-        target=_watch_open_dashboard_sentinel,
-        args=(workspace_dir, sentinel_stop),
-        name="dashboard-sentinel-watch",
-        daemon=True,
-    )
-    sentinel_thread.start()
+    # The status window's buttons ask for their pages through a file.
+    from . import links
+    links.start(workspace_dir)
 
     # Heartbeat: write Unix epoch seconds to workspace/dashboard.heartbeat
     # every 3s. The Pascal StatusForm reads this to decide whether the

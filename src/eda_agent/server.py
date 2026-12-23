@@ -1194,6 +1194,12 @@ def serve_mcp(no_dashboard: bool = False) -> int:
     # server and the update check took seconds there on a busy machine,
     # inside the 30 seconds a client gives a server to answer.
     dash_holder: list = []
+    headless = no_dashboard or _dashboard_disabled_via_env()
+    if headless and str(ACTIVE_BACKEND).strip().lower() in ("altium", "both"):
+        # The dashboard opens the pages the status window's Help and Sponsor
+        # buttons ask for; without one this server does, from its start.
+        from .web import links
+        links.start(config.workspace_dir)
 
     def start_extras() -> None:
         try:
@@ -1215,7 +1221,7 @@ def serve_mcp(no_dashboard: bool = False) -> int:
                 logger.warning("%s", duplicate)
             # The web dashboard, in-process. Skipped for headless / strict
             # MCP clients that can't tolerate dashboard side-effects.
-            if no_dashboard or _dashboard_disabled_via_env():
+            if headless:
                 logger.info("headless mode -- dashboard not started")
             else:
                 dash_holder.append(_spawn_dashboard_background(host="127.0.0.1", port=8766))

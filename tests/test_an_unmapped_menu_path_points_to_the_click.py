@@ -34,4 +34,6 @@ def test_the_refusal_names_the_tool_that_clicks_the_real_menu(monkeypatch):
     assert reply["error"] == "UNMAPPED_MENU_PATH" and reply["dispatched"] is False
     assert reply["nearest"] == []
     assert "app_click_menu" in reply["next_step"] and "list_only" in reply["next_step"]
+    # The full surface lists app_menu; app_click_menu is its click mode.
+    assert 'app_menu with how="click"' in reply["next_step"]
     assert bridge.sent == ["application.get_active_document"]

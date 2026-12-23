@@ -13,11 +13,17 @@ from __future__ import annotations
 
 import inspect
 import multiprocessing
-from pathlib import Path
+import os
+import threading
+import webbrowser
+from types import SimpleNamespace
 
+import pytest
+
+from eda_agent import launch_guard, server, server_registry
 from eda_agent.atomicfile import take_file_text
 from eda_agent.bridge import altium_bridge as ab
-from eda_agent.web import dashboard
+from eda_agent.web import links
 
 
 def _race(path: str, start, out) -> None:
@@ -47,8 +53,58 @@ def test_a_missing_link_is_none(tmp_path):
 
 
 def test_both_watchers_take_the_link():
-    for fn in (ab.AltiumBridge._maybe_open_dashboard_sentinel,
-               dashboard._watch_open_dashboard_sentinel):
+    for fn in (ab.AltiumBridge._maybe_open_dashboard_sentinel, links.watch):
         src = inspect.getsource(fn)
         assert "take_file_text(sentinel)" in src, fn.__name__
         assert "sentinel.unlink()" not in src, fn.__name__
+
+
+def test_a_click_opens_its_page_without_a_bridge_call(tmp_path, monkeypatch):
+    opened, seen = [], threading.Event()
+
+    def open_page(url):
+        opened.append(url)
+        seen.set()
+
+    monkeypatch.setattr(webbrowser, "open", open_page)
+    stop = links.start(tmp_path)
+    try:
+        link = tmp_path / "open_dashboard.url"
+        link.write_text("https://example.org/sponsor", encoding="utf-8")
+        assert seen.wait(20)
+        assert opened == ["https://example.org/sponsor"] and not link.exists()
+    finally:
+        stop.set()
+
+
+@pytest.mark.parametrize("backend, headless, watches", [
+    ("altium", True, True), ("both", True, True),
+    ("altium", False, False), ("kicad", True, False)])
+def test_a_server_without_a_dashboard_watches_from_its_start(
+        tmp_path, monkeypatch, backend, headless, watches):
+    """With a dashboard, the dashboard is the watcher."""
+    started = []
+
+    class _Stopped(Exception):
+        pass
+
+    def no_exit(_code):
+        raise _Stopped
+
+    monkeypatch.setattr(server, "_install_stdio_guard", lambda: None)
+    monkeypatch.setattr(launch_guard, "script_launcher", lambda: None)
+    monkeypatch.setattr(server, "setup_logging", lambda: None)
+    monkeypatch.setattr(server, "get_config", lambda: SimpleNamespace(
+        workspace_dir=tmp_path, ensure_workspace=lambda: None))
+    monkeypatch.setattr(server, "ACTIVE_BACKEND", backend)
+    monkeypatch.setattr(server, "_dashboard_disabled_via_env", lambda: False)
+    monkeypatch.setattr(server, "_run_stdio", lambda run: 0)
+    monkeypatch.setattr(server.threading, "Thread", lambda **k: SimpleNamespace(
+        start=lambda: None))
+    monkeypatch.setattr(server_registry, "register", lambda ws: None)
+    monkeypatch.setattr(server_registry, "unregister", lambda ws: None)
+    monkeypatch.setattr(links, "start", started.append)
+    monkeypatch.setattr(os, "_exit", no_exit)
+    with pytest.raises(_Stopped):
+        server.serve_mcp(no_dashboard=headless)
+    assert started == ([tmp_path] if watches else [])

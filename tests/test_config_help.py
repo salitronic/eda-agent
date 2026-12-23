@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from eda_agent.bridge import altium_bridge as ab
-from eda_agent.web import dashboard
+from eda_agent.web import dashboard, links
 from eda_agent.web import help as H
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,8 +78,7 @@ def test_other_link_text_is_left_alone(tmp_path):
 
 
 def test_both_watchers_open_help_links():
-    for fn in (ab.AltiumBridge._maybe_open_dashboard_sentinel,
-               dashboard._watch_open_dashboard_sentinel):
+    for fn in (ab.AltiumBridge._maybe_open_dashboard_sentinel, links.watch):
         assert "link_target(" in inspect.getsource(fn), fn.__name__
 
 

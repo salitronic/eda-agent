@@ -21,6 +21,10 @@ from tests.pascal_source import load
 _ALTIUM = Path(__file__).resolve().parents[1] / "scripts" / "altium"
 
 
+# Placed on a harness wiring diagram, which is not a sheet either.
+_HARNESS = {"place_harness_connectors", "place_harness_wires"}
+
+
 def _units():
     return load(_ALTIUM / "Generic.pas", minimum=40)
 
@@ -36,9 +40,9 @@ def test_the_check_runs_before_any_routine():
     assert check < body.index("If Result <> '' Then Exit;") < body.index("Case Action Of")
 
 
-def test_anything_but_a_sheet_is_refused_and_says_what_to_do():
+def test_a_library_is_refused_and_the_error_says_what_to_do():
     body = _units()["PlacementRefusal"]
-    assert "If Kind = eSheet Then Exit;" in body
+    assert "If Kind <> eSchLib Then Exit;" in body
     assert "'WRONG_DOC_KIND'" in body
     assert "Nothing was placed" in body and "app_set_active_document" in body
 
@@ -65,7 +69,18 @@ def test_a_sheet_named_by_path_is_the_one_checked():
     """A routine that takes sheet_path may place while a library is in
     front; one that does not must not be excused by a stray sheet_path."""
     units = _units()
-    named = set(re.findall(r"Action = '(\w+)'", units["PlacementRefusal"]))
+    named = set(re.findall(r"Action = '(\w+)'", units["PlacementRefusal"])) - _HARNESS
     takes = {a for a, r in _actions().items()
              if a.startswith("place_") and "'sheet_path'" in units[r]}
     assert named == takes
+
+
+def test_harness_placements_are_left_to_their_own_document_check():
+    units = _units()
+    body = units["PlacementRefusal"]
+    skip = body.index("(Action = 'place_harness_connectors') Or (Action = 'place_harness_wires')")
+    assert skip < body.index("GetCurrentSchDocument")
+    routines = _actions()
+    for action in _HARNESS:
+        routine = units[routines[action]]
+        assert "HarnessDiagramFor(" in routine and "'NOT_A_WIRING_DIAGRAM'" in routine

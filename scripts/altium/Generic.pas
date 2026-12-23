@@ -10176,6 +10176,35 @@ Begin
     Result := (V Div 65536) + ((V Div 256) Mod 256) * 256 + (V Mod 256) * 65536;
 End;
 
+{ Adds LibPath to Libs (a JSON list's contents) once, when that library has   }
+{ unsaved edits: Altium's Modified flag, or the bridge's own record, since    }
+{ the flag misses edits made through the API. On AD 23.3 a part loaded from   }
+{ it is the symbol as last saved, without the pins or graphics added since,   }
+{ so the reply names it.                                                      }
+Procedure AddUnsavedLib(LibPath : String; Var Libs : String);
+Var
+    Quoted, Body : String;
+Begin
+    If LibPath = '' Then Exit;
+    Quoted := '"' + EscapeJsonString(LibPath) + '"';
+    If Pos(Quoted, Libs) > 0 Then Exit;
+    If Not DocIsModified(LibPath) Then
+    Begin
+        EdRefresh(0);
+        Body := EdBodyOf(EdRecord, EdKeyFor(LibPath));
+        If EdPart(Body, Chr(2), 6) <> 'E' Then Exit;
+    End;
+    If Libs <> '' Then Libs := Libs + ',';
+    Libs := Libs + Quoted;
+End;
+
+{ The reply field for AddUnsavedLib's list, '' when it is empty. }
+Function UnsavedLibsField(Libs : String) : String;
+Begin
+    Result := '';
+    If Libs <> '' Then Result := ',"libraries_unsaved":[' + Libs + ']';
+End;
+
 {..............................................................................}
 { Gen_PlaceHarnessConnectors - put library parts on a harness wiring diagram  }
 { as harness connectors. A part placed the ordinary way lands as a plain      }
@@ -10195,6 +10224,7 @@ Var
     It : ISch_Iterator;
     Child, Dup, Pin : ISch_GraphicalObject;
     Remaining, Op, LibRef, LibPath, Desig, Why, Problem, Rows, Pins : String;
+    UnsavedLibs : String;
     X, Y : Double;
     Rotation, NPins, Placed, Failed, Total : Integer;
 Begin
@@ -10205,6 +10235,7 @@ Begin
         Exit;
     End;
     Remaining := ExtractJsonValue(Params, 'connectors');
+    UnsavedLibs := '';
     Rows := '';
     Placed := 0;
     Failed := 0;
@@ -10250,6 +10281,7 @@ Begin
         End;
         If Comp <> Nil Then
         Begin
+            AddUnsavedLib(LibPath, UnsavedLibs);
             Try Comp.Location := Src.Location; Except NoteWriteFailed('HarnessComponent.Location'); End;
             Try Comp.LibReference := Src.LibReference; Except NoteWriteFailed('HarnessComponent.LibReference'); End;
             Try Comp.SourceLibraryName := Src.SourceLibraryName; Except NoteWriteFailed('HarnessComponent.SourceLibraryName'); End;
@@ -10340,7 +10372,8 @@ Begin
         JsonInt('placed', Placed) + ','
         + JsonInt('failed', Failed) + ','
         + JsonInt('total', Total) + ','
-        + JsonRaw('connectors', '[' + Rows + ']')));
+        + JsonRaw('connectors', '[' + Rows + ']')
+        + UnsavedLibsField(UnsavedLibs)));
 End;
 
 {..............................................................................}
@@ -11470,7 +11503,7 @@ End;
 Function Gen_PlaceSchComponentFromLibrary(Params : String; RequestId : String) : String;
 Var
     LibPath, LibRef, DesigStr, FootprintStr, AvailHint, SheetPath : String;
-    ResolvedLib, LibReason : String;
+    ResolvedLib, LibReason, UnsavedLibs : String;
     Rotation, OrientationVal : Integer;
     X, Y : Double;
     SchDoc : ISch_Document;
@@ -11620,6 +11653,8 @@ Begin
             + 'unreadable rather than absent.');
         Exit;
     End;
+    UnsavedLibs := '';
+    AddUnsavedLib(LibPath, UnsavedLibs);
 
     SchBeginEdit(SchDoc, '');
 
@@ -11661,7 +11696,8 @@ Begin
         + '"lib_reference":"' + EscapeJsonString(LibRef) + '",'
         + '"x":' + FloatToJsonStr(X) + ',"y":' + FloatToJsonStr(Y) + ','
         + '"rotation":' + IntToStr(Rotation) + ','
-        + '"designator":"' + EscapeJsonString(DesigStr) + '"}');
+        + '"designator":"' + EscapeJsonString(DesigStr) + '"'
+        + UnsavedLibsField(UnsavedLibs) + '}');
 End;
 
 { A new parameter set at (X, Y) mils carrying 'Name=Value|Name=Value'.      }
@@ -15514,10 +15550,12 @@ Function SwapLoadedSymbol(SchDoc : ISch_Document; OldComp, NewComp : ISch_Compon
 Var
     OldMap, NewMap, Rest, Entry, D, V, NV : String;
     Missing, Moved, Added, OldParams, NewParams, Dropped : String;
-    OldId, NewId, OldLibRef : String;
+    OldId, NewId, OldLibRef, UnsavedLibs : String;
     OldX, OldY, Orient, PartId, P, Kept : Integer;
     Mirrored : Boolean;
 Begin
+    UnsavedLibs := '';
+    AddUnsavedLib(LibPath, UnsavedLibs);
     OldX := 0; OldY := 0; Orient := 0; PartId := 1; Mirrored := False;
     OldId := ''; OldLibRef := '';
     Try OldX := OldComp.Location.X; Except End;
@@ -15649,6 +15687,7 @@ Begin
         + '],"parameters_not_on_new_symbol":[' + NameListJson(Dropped)
         + '],"unique_id_kept":' + BoolToJsonStr((OldId <> '') And (NewId = OldId))
         + ',"unique_id":"' + EscapeJsonString(NewId) + '"'
+        + UnsavedLibsField(UnsavedLibs)
         + WorkspaceLinkJson(NewComp) + '}');
 End;
 
@@ -18777,17 +18816,7 @@ Begin
             { the compiled netlist listing every pin of the symbol on every   }
             { part, with the hidden pins joined into nets. Part 1 is written  }
             { too when it is asked for, never assumed.                         }
-            { A library with unsaved edits: on AD 23.3 the symbol placed is }
-            { the one last saved, so pins or graphics added since are not   }
-            { on the part. Named once in the reply; nothing is refused.     }
-            If (LibPath <> '') And DocIsModified(LibPath) Then
-            Begin
-                If Pos('"' + EscapeJsonString(LibPath) + '"', UnsavedLibs) = 0 Then
-                Begin
-                    If UnsavedLibs <> '' Then UnsavedLibs := UnsavedLibs + ',';
-                    UnsavedLibs := UnsavedLibs + '"' + EscapeJsonString(LibPath) + '"';
-                End;
-            End;
+            AddUnsavedLib(LibPath, UnsavedLibs);
             If PartId >= 1 Then
             Begin
                 Try Comp.SetState_CurrentPartID(PartId); Except { written and checked again on the sheet below } End;
@@ -18868,9 +18897,7 @@ Begin
     If FailedRefdes <> '' Then
         ResponseBody := ResponseBody + ',"failed_refdes":"'
             + EscapeJsonString(FailedRefdes) + '"';
-    If UnsavedLibs <> '' Then
-        ResponseBody := ResponseBody + ',"libraries_unsaved":[' + UnsavedLibs + ']';
-    ResponseBody := ResponseBody + '}';
+    ResponseBody := ResponseBody + UnsavedLibsField(UnsavedLibs) + '}';
     { A WRITE THAT DOES NOT DIRTY THE DOCUMENT DID NOT HAPPEN, as far as
       the rest of Altium is concerned. SmartCompile skips its recompile
       while the project still looks clean, so a later ERC or netlist read
@@ -22650,8 +22677,8 @@ Begin
 End;
 
 
-{ PlacementRefusal - the error of a placement aimed at anything but a sheet,  }
-{ '' when it may go on.                                                       }
+{ PlacementRefusal - the error of a sheet placement aimed at a schematic      }
+{ library, '' when it may go on.                                              }
 {                                                                             }
 { SchServer.GetCurrentSchDocument answers with a schematic LIBRARY when one   }
 { is in front, and the placement routines only asked whether it was Nil.      }
@@ -22671,6 +22698,8 @@ Var
 Begin
     Result := '';
     If (Copy(Action, 1, 6) <> 'place_') And (Action <> 'stub_pins') Then Exit;
+    { These draw on a wiring diagram and check it themselves. }
+    If (Action = 'place_harness_connectors') Or (Action = 'place_harness_wires') Then Exit;
 
     { The actions that place on a sheet named by path, loaded but not in front. }
     SheetPath := '';
@@ -22689,7 +22718,7 @@ Begin
 
     Kind := eSheet;
     Try Kind := SchDoc.ObjectId; Except Kind := eSheet; End;
-    If Kind = eSheet Then Exit;
+    If Kind <> eSchLib Then Exit;
 
     Where := '';
     Try Where := SchDoc.DocumentName; Except Where := ''; End;

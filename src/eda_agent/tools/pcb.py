@@ -11468,7 +11468,8 @@ def register_pcb_tools(mcp):
                 width_max_impedance / width_preferred_impedance (ohms) and
                 check_connected_copper: a Width rule;
                 matched_tolerance_mils, matched_mode ("group" or
-                "within_pair"): a Matched Lengths rule.
+                "within_pair"): a Matched Lengths rule. One set to delay
+                units reads ``matched_tolerance_ps`` and takes no mils.
                 These settings are read back in ``settings``; any that did
                 not take is in ``settings_not_applied``. A setting for a
                 rule of another kind is refused.

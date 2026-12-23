@@ -13,30 +13,51 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.pascal_source import functions, strip_comments
 
 _PAS = Path(__file__).resolve().parents[1] / "scripts" / "altium" / "Generic.pas"
 
 
-def _body():
-    return functions(strip_comments(_PAS.read_text(encoding="utf-8")))[
-        "Gen_PlaceSchComponentsFromLibrary"]
+@pytest.fixture(scope="module")
+def fns():
+    return functions(strip_comments(_PAS.read_text(encoding="utf-8")))
 
 
-def test_the_library_is_asked_once_a_part_is_loaded_and_before_it_is_put():
-    body = _body()
+def test_the_library_is_asked_once_a_part_is_loaded_and_before_it_is_put(fns):
+    body = fns["Gen_PlaceSchComponentsFromLibrary"]
     loaded = body.rindex("SchServer.LoadComponentFromLibrary(LibRef, LibPath)")
-    asked = body.index("If (LibPath <> '') And DocIsModified(LibPath) Then")
+    asked = body.index("AddUnsavedLib(LibPath, UnsavedLibs);")
     assert loaded < asked < body.index("PutLoadedComponent(SchDoc, Comp, X, Y, Rotation, Desig);")
 
 
-def test_a_library_is_named_once_and_only_when_there_is_one():
-    body = _body()
-    assert "If Pos('\"' + EscapeJsonString(LibPath) + '\"', UnsavedLibs) = 0 Then" in body
-    reply = body.index("If UnsavedLibs <> '' Then\n        ResponseBody := ResponseBody + ',\"libraries_unsaved\":['".replace("\n", "\r\n")
-                       if "\r\n" in body else
-                       "If UnsavedLibs <> '' Then\n        ResponseBody := ResponseBody + ',\"libraries_unsaved\":['")
-    assert reply < body.index("Result := BuildSuccessResponse(RequestId, ResponseBody);")
+def test_a_library_is_named_once_and_only_when_it_has_edits(fns):
+    body = fns["AddUnsavedLib"]
+    assert "If Not DocIsModified(LibPath) Then" in body
+    # Altium's flag misses edits made through the API: the bridge's record is asked too.
+    assert "EdBodyOf(EdRecord, EdKeyFor(LibPath))" in body
+    assert "If EdPart(Body, Chr(2), 6) <> 'E' Then Exit;" in body
+    assert "If Pos(Quoted, Libs) > 0 Then Exit;" in body
+    assert "If Libs <> '' Then Result := ',\"libraries_unsaved\":['" in fns["UnsavedLibsField"]
+
+
+@pytest.mark.parametrize("name", [
+    "Gen_PlaceSchComponentsFromLibrary", "Gen_PlaceSchComponentFromLibrary",
+    "Gen_PlaceHarnessConnectors", "SwapLoadedSymbol"])
+def test_every_way_a_library_symbol_reaches_a_sheet_says_it(fns, name):
+    body = fns[name]
+    start = body.index("UnsavedLibs := '';")
+    asked = body.index("AddUnsavedLib(LibPath, UnsavedLibs);")
+    assert start < asked < body.index("UnsavedLibsField(UnsavedLibs)")
+
+
+def test_every_loader_of_a_library_symbol_is_covered(fns):
+    load = "SchServer.LoadComponentFromLibrary("
+    assert {n for n, b in fns.items() if load in b} == {
+        "Gen_PlaceSchComponentsFromLibrary", "Gen_PlaceSchComponentFromLibrary",
+        "Gen_PlaceHarnessConnectors", "SwapSchSymbol"}
+    assert "Result := SwapLoadedSymbol(" in fns["SwapSchSymbol"]
 
 
 def test_the_tool_says_what_the_key_means():

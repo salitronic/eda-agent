@@ -4465,7 +4465,8 @@ def register_generic_tools(mcp):
 
         Returns:
             ``placed``, ``failed``, ``total`` and ``connectors`` [{designator,
-            lib_reference, placed, problem, pin_ends [{pin, name, x, y}]}].
+            lib_reference, placed, problem, pin_ends [{pin, name, x, y}]}];
+            ``libraries_unsaved`` as in sch_place_components.
         """
         ops: list[str] = []
         for c in connectors:
@@ -4723,7 +4724,8 @@ def register_generic_tools(mcp):
             ``parameters_not_on_new_symbol`` (old parameters the new
             symbol lacks, not copied), ``unique_id_kept``, and the new
             part's Design Item ID, ``vault_guid``, ``item_guid``,
-            ``revision_guid`` and ``linked``.
+            ``revision_guid`` and ``linked``; ``libraries_unsaved`` as
+            in sch_place_components.
         """
         if not new_lib_ref and not design_item_id:
             return {"ok": False, "reason": "give new_lib_ref, or design_item_id "
