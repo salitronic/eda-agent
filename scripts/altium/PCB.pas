@@ -405,6 +405,7 @@ Var
     ExistingClass : IPCB_ObjectClass;
     ClassExists : Boolean;
     CommaPos, AddedCount : Integer;
+    Unknown : String;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -456,6 +457,7 @@ Begin
 
     // Add nets to the class
     AddedCount := 0;
+    Unknown := '';
     Remaining := NetsStr;
     While Remaining <> '' Do
     Begin
@@ -470,12 +472,23 @@ Begin
             NetName := Remaining;
             Remaining := '';
         End;
+        NetName := Trim(NetName);
         If NetName <> '' Then
         Begin
-            PcbBeginEdit(0);
-            NetClass.AddMemberByName(NetName);
-            PcbEndEdit(0);
-            Inc(AddedCount);
+            { The class takes any text as a member, so a net the board does }
+            { not have is left out and named in the reply.                  }
+            If FindNetByName(Board, NetName) = Nil Then
+            Begin
+                If Unknown <> '' Then Unknown := Unknown + ',';
+                Unknown := Unknown + '"' + EscapeJsonString(NetName) + '"';
+            End
+            Else
+            Begin
+                PcbBeginEdit(0);
+                NetClass.AddMemberByName(NetName);
+                PcbEndEdit(0);
+                Inc(AddedCount);
+            End;
         End;
     End;
 
@@ -483,7 +496,8 @@ Begin
     Result := BuildSuccessResponse(RequestId,
         '{"class_name":"' + EscapeJsonString(ClassName) + '",'
         + '"class_created":' + BoolToJsonStr(Not ClassExists) + ','
-        + '"nets_added":' + IntToStr(AddedCount) + '}');
+        + '"nets_added":' + IntToStr(AddedCount) + ','
+        + '"unknown_nets":[' + Unknown + ']}');
 End;
 
 {..............................................................................}
@@ -5658,6 +5672,25 @@ Begin
     ViaSize := MilsToCoordF(ViaSizeMils);
     ViaHole := MilsToCoordF(ViaHoleMils);
     Clearance := MilsToCoordF(ClearanceMils);
+
+    { A step that rounds to nothing never reaches the far side, and one that }
+    { is tiny for its rectangle takes Altium with it for minutes.            }
+    If ExtractJsonValue(Params, 'points') = '' Then
+    Begin
+        If Spacing < 1 Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+                'spacing is too small to step by; nothing was placed');
+            Exit;
+        End;
+        If (((X2 - X1) * 1.0) / Spacing + 1) * (((Y2 - Y1) * 1.0) / Spacing + 1) > 200000 Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+                'that spacing gives more than 200000 places in the rectangle; '
+                + 'nothing was placed. Use a larger spacing or a smaller rectangle.');
+            Exit;
+        End;
+    End;
 
     Placed := 0;
     Skipped := 0;
@@ -16741,6 +16774,8 @@ Var
     DiffPair : IPCB_DifferentialPair;
     DPName, PosNet, NegNet : String;
     PosNetObj, NegNetObj : IPCB_Net;
+    Iter : IPCB_BoardIterator;
+    Taken : Boolean;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -16769,6 +16804,31 @@ Begin
     Begin
         Result := BuildErrorResponse(RequestId, 'NET_NOT_FOUND',
             'Could not find one or both nets on the board');
+        Exit;
+    End;
+
+    { A second pair of one name leaves two objects a rule cannot tell apart. }
+    Iter := Board.BoardIterator_Create;
+    Iter.AddFilter_ObjectSet(MkSet(eDifferentialPairObject));
+    Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+    Iter.AddFilter_Method(eProcessAll);
+    DiffPair := Iter.FirstPCBObject;
+    Taken := False;
+    While DiffPair <> Nil Do
+    Begin
+        If UpperCase(DiffPair.Name) = UpperCase(DPName) Then
+        Begin
+            Taken := True;
+            Break;
+        End;
+        DiffPair := Iter.NextPCBObject;
+    End;
+    Board.BoardIterator_Destroy(Iter);
+    If Taken Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'EXISTS',
+            'The board already has a differential pair named "' + DPName
+            + '"; nothing was made. Give another name.');
         Exit;
     End;
 
@@ -23793,14 +23853,15 @@ Begin
     OldMyMils := CoordToMilsF(Round(my));
 
     dxv := mx - fx; dyv := my - fy;
-    len2 := dxv * dxv + dyv * dyv;
+    { As reals: a variable given an Integer holds one, and its square overflows. }
+    len2 := (dxv * 1.0) * dxv + (dyv * 1.0) * dyv;
     If len2 = 0 Then
     Begin
         Result := BuildErrorResponse(RequestId, 'ZERO_LENGTH', 'Target track has zero length; slope undefined');
         Exit;
     End;
     tx := MilsToCoordF(ToX); ty := MilsToCoordF(ToY);
-    t := ((tx - fx) * dxv + (ty - fy) * dyv) / len2;
+    t := (((tx - fx) * 1.0) * dxv + ((ty - fy) * 1.0) * dyv) / len2;
     nx := fx + t * dxv;
     ny := fy + t * dyv;
     NewMx := Round(nx);
@@ -23826,13 +23887,13 @@ Begin
         + ',"layer":"' + EscapeJsonString(LayerDisplayName(Best.Layer)) + '"}');
 End;
 
-{ Squared-distance proximity test in internal coords, computed in Double to     }
-{ avoid 32-bit overflow on board-scale magnitudes.                              }
+{ Squared-distance proximity test in internal coords. Each product starts from  }
+{ a real, as an Integer product overflows 32 bits on board-scale distances.     }
 Function PointsNearC(Ax, Ay, Bx, By, TolC : Integer) : Boolean;
 Var dx, dy, tt : Double;
 Begin
     dx := Ax - Bx; dy := Ay - By; tt := TolC;
-    Result := (dx * dx + dy * dy) <= (tt * tt);
+    Result := ((dx * 1.0) * dx + (dy * 1.0) * dy) <= ((tt * 1.0) * tt);
 End;
 
 { Net name of a track, '' when it carries no net. }

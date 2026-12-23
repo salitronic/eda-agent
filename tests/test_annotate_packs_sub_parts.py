@@ -2,8 +2,8 @@
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """proj_annotate gives the sub-parts of one device one designator.
 
-A part with more than one sub-part (PartCount counts the shared part zero,
-so above 2) is keyed by its library reference and design item. A sub-part
+A part with more than one sub-part (PartCount above 1: it reads 2 for a
+two-part device) is keyed by its library reference and design item. A sub-part
 that arrived with a designator shares the new one with the sub-parts that
 shared its old one; a sub-part at "<prefix>?" joins the first device of its
 key numbered so far that lacks its sub-part, and takes a new number only
@@ -26,7 +26,7 @@ def body() -> str:
 
 
 def test_a_device_is_keyed_by_library_reference_and_design_item(body):
-    assert "If PartN > 2 Then PartKey := Comp.LibReference + '/' + Comp.DesignItemId;" in body
+    assert "If PartN > 1 Then PartKey := Comp.LibReference + '/' + Comp.DesignItemId;" in body
     assert "PartIds.Add(PartId);" in body and "OldDes.Add(Comp.Designator.Text);" in body
 
 

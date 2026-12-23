@@ -311,9 +311,11 @@ Begin
     Result := (Y >= Lo - Tol) And (Y <= Hi + Tol);
 End;
 
+{ Some Altium members hand back True as the number 1, which an If takes for }
+{ False; unlike False it still is.                                          }
 Function BoolToJsonStr(Value : Boolean) : String;
 Begin
-    If Value Then Result := 'true'
+    If Value <> False Then Result := 'true'
     Else Result := 'false';
 End;
 
@@ -2385,6 +2387,39 @@ Procedure PcbSelectFilterRestore(Board : IPCB_Board; Was : Boolean);
 Begin
     If Board = Nil Then Exit;
     Try Board.SelectedObjects_FilterDisabled := Was; Except NoteWriteFailed('restore the selection filter'); End;
+End;
+
+{ Clears the board's selection and returns how many objects are left in it. }
+{ Altium's own command leaves a part selected from a script on some boards,  }
+{ so what it leaves is cleared one by one, from the end of the list.         }
+Function PcbDeselectAll(Board : IPCB_Board) : Integer;
+Var
+    Obj : IPCB_Primitive;
+    FilterWas : Boolean;
+    I : Integer;
+Begin
+    Result := 0;
+    If Board = Nil Then Exit;
+    ResetParameters;
+    AddStringParameter('Scope', 'All');
+    RunProcess('PCB:DeSelect');
+    If Board.SelectecObjectCount = 0 Then Exit;
+    FilterWas := PcbSelectFilterOff(Board);
+    Try
+        For I := Board.SelectecObjectCount - 1 DownTo 0 Do
+        Begin
+            Obj := Nil;
+            If I < Board.SelectecObjectCount Then Obj := Board.SelectecObject[I];
+            If Obj <> Nil Then
+            Begin
+                Try Obj.Selected := False; Except NoteWriteFailed('clear the selection'); End;
+            End;
+        End;
+    Finally
+        PcbSelectFilterRestore(Board, FilterWas);
+    End;
+    Result := Board.SelectecObjectCount;
+    Board.GraphicallyInvalidate;
 End;
 
 { The names this board actually answers to, appended to an UNKNOWN_LAYER       }

@@ -378,7 +378,12 @@ Begin
         Compiled := LowerCase(Trim(ExtractJsonValue(Params, 'compile'))) <> 'false';
         If Compiled Then
         Begin
-            Try Project.DM_Compile; Except Compiled := False; End;
+            { A compile would rebuild and install a library package. }
+            If IsLibraryPackage(Project) Then Compiled := False
+            Else
+            Begin
+                Try Project.DM_Compile; Except Compiled := False; End;
+            End;
         End;
         RowsProfMark('compile');
 

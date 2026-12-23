@@ -1473,7 +1473,8 @@ def register_generic_tools(mcp):
         """Clear all object selection on the active document.
 
         Returns:
-            Dictionary confirming deselection
+            ``deselected``; on a board also ``still_selected``, how many
+            objects did not clear
         """
         bridge = get_bridge()
         result = await bridge.send_command_async("generic.deselect_all", {})

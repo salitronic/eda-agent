@@ -276,20 +276,19 @@ def test_the_in_sync_field_says_what_it_actually_measured():
     assert '"in_sync_note"' in body
 
 
-def test_the_focus_check_was_not_copied_into_the_untested_twin():
-    """Proj_UpdateSchematic is the OPPOSITE direction.
+def test_update_schematic_runs_the_compare_from_the_board():
+    """Proj_UpdateSchematic: the same focus, the opposite action.
 
-    Its correct focus has never been measured, so asserting one there
-    would be inventing a precondition and could refuse valid calls. The
-    twin rule cuts both ways: find the twin, then decide, rather than
-    mirroring the edit by reflex.
+    With the project's board in front, UpdateOther updates the schematic.
     """
     body = _function_body(PROJECT_PAS.read_text(encoding="utf-8"),
                           "Proj_UpdateSchematic")
-
-    assert "WRONG_FOCUS" not in body, (
-        "if this direction has since been measured, replace this test "
-        "with one asserting the measured behaviour")
+    code = re.sub(r"\{[^}]*\}|//[^\n]*", " ", body)
+    compare = code.index("RunProcess('WorkspaceManager:Compare')")
+    assert code.index("ResolvePCBBoard(PcbPath)") < code.index("WRONG_FOCUS") < compare
+    assert "AddStringParameter('Action', 'UpdateOther')" in code
+    assert "'UpdateMe'" not in code
+    assert '"components_in_sync"' in body and '"in_sync":' not in body
 
 
 def test_the_dashboard_treats_a_menu_dispatch_as_mutating(tmp_path, monkeypatch):

@@ -19171,6 +19171,11 @@ Begin
     Names.Duplicates := dupIgnore;
     Iter := Comp.SchIterator_Create;
     Try
+        { Pins and drawing only: a symbol also holds its parameters and models, }
+        { and one that has no OwnerPartId stops the script past any Try.        }
+        Iter.AddFilter_ObjectSet(MkSet(ePin, eLine, ePolyline, ePolygon, eRectangle,
+            eRoundRectangle, eArc, eEllipticalArc, eEllipse, eBezier, eLabel,
+            eTextFrame, eImage, eSymbol));
         Obj := Iter.FirstSchObject;
         While Obj <> Nil Do
         Begin

@@ -6613,10 +6613,32 @@ End;
 
 Function Gen_DeselectAll(RequestId : String) : String;
 Var
+    Workspace : IWorkspace;
+    Doc : IDocument;
     SchDoc : ISch_Document;
     Board : IPCB_Board;
+    Prim : IPCB_Primitive;
+    Kind, Cleared : String;
+    I, StillSel : Integer;
+    FilterWas : Boolean;
 Begin
-    SchDoc := SchServer.GetCurrentSchDocument;
+    { The document in front decides: the schematic server keeps a current    }
+    { sheet while a board is in front, and the board kept its selection.     }
+    Kind := '';
+    Workspace := GetWorkspace;
+    If Workspace <> Nil Then
+    Begin
+        Doc := Nil;
+        Try Doc := Workspace.DM_FocusedDocument; Except Doc := Nil; End;
+        If Doc <> Nil Then
+        Begin
+            Try Kind := UpperCase(Doc.DM_DocumentKind); Except Kind := ''; End;
+        End;
+    End;
+
+    SchDoc := Nil;
+    If (Kind <> 'PCB') And (Kind <> 'PCBLIB') Then
+        SchDoc := SchServer.GetCurrentSchDocument;
     If SchDoc <> Nil Then
     Begin
         SchDeselectAllObjects(SchDoc);
@@ -6631,7 +6653,24 @@ Begin
         ResetParameters;
         AddStringParameter('Scope', 'All');
         RunProcess('PCB:DeSelect');
-        Result := BuildSuccessResponse(RequestId, '{"deselected":true}');
+        { The command leaves a part selected from a script on some boards: what }
+        { it leaves is cleared one by one, from the end. Written out here: with }
+        { a call to PcbDeselectAll Altium did not load this unit.               }
+        FilterWas := PcbSelectFilterOff(Board);
+        Try
+            For I := Board.SelectecObjectCount - 1 DownTo 0 Do
+            Begin
+                Prim := Board.SelectecObject[I];
+                If Prim <> Nil Then Prim.Selected := False;
+            End;
+        Finally
+            PcbSelectFilterRestore(Board, FilterWas);
+        End;
+        StillSel := Board.SelectecObjectCount;
+        Cleared := 'true';
+        If StillSel > 0 Then Cleared := 'false';
+        Result := BuildSuccessResponse(RequestId, '{"deselected":' + Cleared
+            + ',"still_selected":' + IntToStr(StillSel) + '}');
         Exit;
     End;
 
@@ -15933,7 +15972,15 @@ Begin
         Exit;
     End;
 
-    Doc := SchDoc;
+    { The groups are on the project's document, not on the sheet object. }
+    Doc := DMDocumentForPath(SchDoc.DocumentName);
+    If Doc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_IN_PROJECT',
+            SchDoc.DocumentName + ' is not a document of the focused project, '
+            + 'and constraint groups are read from the project.');
+        Exit;
+    End;
     GroupCount := 0;
     Try GroupCount := Doc.DM_ConstraintGroupCount; Except End;
 

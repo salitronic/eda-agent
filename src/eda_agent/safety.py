@@ -225,7 +225,10 @@ _NO_EDIT_VERBS_EXACT = (
     "file_info", "pour_outline", "pours_at", "pour_copper",
     "object_outline", "part_outlines", "net_figures", "connected_copper",
     "special_strings", "rule_scope_check", "copper_layers",
-    "dump_free_primitives",
+    "dump_free_primitives", "vcs_binding",
+    # project_setup marks the project itself when it changes something, and
+    # step_options sets Altium's exporter, which no document holds
+    "project_setup", "step_options",
     # preferences and the view
     "editor_options", "sch_editor_options", "polygon_repour_mode", "view",
 )

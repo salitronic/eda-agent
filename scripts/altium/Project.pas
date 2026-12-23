@@ -1597,8 +1597,7 @@ Begin
         If Project <> Nil Then
         Begin
             { Explicit user-requested compile: invalidate cache then recompile. }
-            LastCompileTick := 0;
-            SmartCompile(Project);
+            CompileNow(Project);
             Result := BuildSuccessResponse(RequestId, '{"success":true}');
         End
         Else
@@ -1655,8 +1654,7 @@ Begin
         { this tool precisely when the in-editor state has diverged from    }
         { the cached netlist. Other projects are never written here.        }
         Try SaveProjectSheets(Project); Except End;
-        LastCompileTick := 0;
-        SmartCompile(Project);
+        CompileNow(Project);
     End;
 End;
 
@@ -2405,13 +2403,9 @@ Begin
         End;
         { IPCB_Board.ClearSelection is ALSO an undeclared identifier in       }
         { this Altium version (mirror of the ISch_Document.ClearSelection     }
-        { issue). Use the PCB:DeSelect process instead. Failure here is fine  }
-        { -- adding our selection on top of any prior is acceptable.          }
-        Try
-            ResetParameters;
-            AddStringParameter('Scope', 'All');
-            RunProcess('PCB:DeSelect');
-        Except End;
+        { issue), so PcbDeselectAll clears it. Failure here is fine -- adding }
+        { our selection on top of any prior is acceptable.                    }
+        Try PcbDeselectAll(Board); Except End;
         { Components switched off in the Selection Filter would otherwise }
         { not be selected, and PCB:Jump would have nothing to go to.      }
         FilterWas := PcbSelectFilterOff(Board);
@@ -2947,9 +2941,9 @@ Begin
                             DocIndices.Add(IntToStr(I));
                             PartN := 0;
                             Try PartN := Comp.PartCount; Except PartN := 0; End;
-                            { PartCount counts the shared part zero too. }
+                            { PartCount is the number of real parts: 2 for a dual. }
                             PartKey := '';
-                            If PartN > 2 Then PartKey := Comp.LibReference + '/' + Comp.DesignItemId;
+                            If PartN > 1 Then PartKey := Comp.LibReference + '/' + Comp.DesignItemId;
                             PartKeys.Add(PartKey);
                             PartId := '';
                             Try PartId := IntToStr(Comp.CurrentPartID); Except PartId := ''; End;
@@ -3192,75 +3186,29 @@ End;
 Function Proj_GenerateOutput(Params : String; RequestId : String) : String;
 Var
     OutputType, OutputPath : String;
-    ExpectDir, Appeared : Boolean;
 Begin
     OutputType := ExtractJsonValue(Params, 'output_type');
     OutputPath := ExtractJsonValue(Params, 'output_path');
 
     If OutputType = '' Then Begin Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'output_type is required'); Exit; End;
 
-    ExpectDir := False;
-
-    If OutputType = 'gerber' Then
-    Begin
-        ExpectDir := True;
-        ResetParameters;
-        If OutputPath <> '' Then AddStringParameter('OutputPath', OutputPath);
-        RunProcess('PCB:GenericExport');
-    End
-    Else If OutputType = 'drill' Then
-    Begin
-        ExpectDir := True;
-        ResetParameters;
-        If OutputPath <> '' Then AddStringParameter('OutputPath', OutputPath);
-        RunProcess('PCB:ExportDrill');
-    End
-    Else If OutputType = 'pick_place' Then
-    Begin
-        ResetParameters;
-        If OutputPath <> '' Then AddStringParameter('FileName', OutputPath);
-        RunProcess('PCB:ExportPickAndPlace');
-    End
-    Else If OutputType = 'ipc_netlist' Then
-    Begin
-        ResetParameters;
-        RunProcess('PCB:ExportIPC356Netlist');
-    End
-    Else
+    { No process does this without a person: the exporters Altium registers }
+    { open their own dialogs and take no output path. An OutJob container    }
+    { runs unattended and with the user's own settings.                      }
+    If (OutputType <> 'gerber') And (OutputType <> 'drill')
+        And (OutputType <> 'pick_place') And (OutputType <> 'ipc_netlist') Then
     Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_TYPE', 'Unknown output type: ' + OutputType + '. Use: gerber, drill, pick_place, ipc_netlist');
         Exit;
     End;
 
-    If OutputPath = '' Then
-    Begin
-        Result := BuildSuccessResponse(RequestId,
-            '{"generated":false,"dispatched":true,"output_type":"' + OutputType + '"'
-            + ',"reason":"the export process was launched, but with no '
-            + 'output_path there is nothing to check, so whether a file was '
-            + 'written is unknown. Pass output_path, or drive an OutJob with '
-            + 'proj_run_outjob for a result that can be confirmed"}');
-        Exit;
-    End;
-
-    Appeared := False;
-    If ExpectDir Then
-        Try Appeared := DirectoryExists(OutputPath); Except End
-    Else
-        Try Appeared := FileExists(OutputPath); Except End;
-
-    If Appeared Then
-        Result := BuildSuccessResponse(RequestId,
-            '{"generated":true,"output_type":"' + OutputType + '"'
-            + ',"output_path":"' + EscapeJsonString(OutputPath) + '"}')
-    Else
-        Result := BuildSuccessResponse(RequestId,
-            '{"generated":false,"dispatched":true,"output_type":"' + OutputType + '"'
-            + ',"output_path":"' + EscapeJsonString(OutputPath) + '"'
-            + ',"reason":"the export process was launched but nothing exists '
-            + 'at output_path afterwards. Altium''s exporters are '
-            + 'dialog-driven and cannot run unattended this way; configure an '
-            + 'OutJob and use proj_run_outjob"}');
+    Result := BuildSuccessResponse(RequestId,
+        '{"generated":false,"dispatched":false,"output_type":"' + OutputType + '"'
+        + ',"output_path":"' + EscapeJsonString(OutputPath) + '"'
+        + ',"reason":"nothing was written: Altium has no command that writes '
+        + 'this output unattended. Run a container of an OutJob with '
+        + 'proj_run_outjob; proj_create_outjob makes one from an OutJob the '
+        + 'user already has"}');
 End;
 
 {..............................................................................}
@@ -4430,21 +4378,19 @@ End;
 { Params: output_path (optional)                                              }
 {..............................................................................}
 
+{ Answers without exporting. Started from a script, Altium's DXF exporter   }
+{ faults (AD 26.12, through PCB:Export and through an OutJob alike) and       }
+{ takes the bridge's script down with it.                                     }
 Function Proj_ExportDXF(Params : String; RequestId : String) : String;
 Var
     OutputPath : String;
 Begin
     OutputPath := ExtractJsonValue(Params, 'output_path');
-
-    ResetParameters;
-    If OutputPath <> '' Then
-        AddStringParameter('FileName', OutputPath);
-    RunProcess('PCB:ExportToAutoCAD');
-
-    If OutputPath <> '' Then
-        Result := BuildSuccessResponse(RequestId, '{"success":true,"output_path":"' + EscapeJsonString(OutputPath) + '"}')
-    Else
-        Result := BuildSuccessResponse(RequestId, '{"success":true}');
+    Result := BuildSuccessResponse(RequestId,
+        '{"success":false,"generated":false,"output_path":"' + EscapeJsonString(OutputPath) + '"'
+        + ',"reason":"nothing was written: Altium''s DXF exporter faults when a '
+        + 'script starts it. Export it from the menu instead, File > Export > '
+        + 'DXF/DWG with the board in front"}');
 End;
 
 {..............................................................................}
@@ -7935,6 +7881,7 @@ Begin
         If Not DocOK Then NotApplied := NotApplied + '"class_gen_document",';
     End;
     If NotApplied <> '' Then NotApplied := Copy(NotApplied, 1, Length(NotApplied) - 1);
+    If Changed Then MarkDocDirtyByPath(Project.DM_ProjectFullPath);
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('project', Project.DM_ProjectFullPath) + ','
         + JsonBool('changed', Changed) + ','
@@ -8925,9 +8872,8 @@ Begin
       focus is checked, rather than refusing a schematic and leaving the
       caller to pick a document.
 
-      NOT applied to Proj_UpdateSchematic, which is the opposite
-      direction and whose correct focus has not been measured. Guessing
-      symmetry here would be inventing a precondition. }
+      Proj_UpdateSchematic focuses the same board: the action, not the
+      focus, sets its direction. }
     SmartCompile(Project);
     Ok := ComputeECODifferences(Project, MatchedBefore, ExtraSchBefore, ExtraPcbBefore, PcbPath);
     If Not Ok Then
@@ -9054,6 +9000,9 @@ Var
     PcbPath : String;
     Data : String;
     Ok : Boolean;
+    FocusedDoc : IDocument;
+    FocusedProject : IProject;
+    FocusedKind, FocusedPath : String;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
 
@@ -9072,13 +9021,46 @@ Begin
         Exit;
     End;
 
+    { The compare works on the focused document: with the project's board  }
+    { in front UpdateOther is board to schematic, as Proj_UpdatePCB's       }
+    { UpdateMe is the other way.                                            }
+    ResolvePCBBoard(PcbPath);
+    FocusedKind := '';
+    FocusedPath := '';
+    Try
+        FocusedDoc := Workspace.DM_FocusedDocument;
+        If FocusedDoc <> Nil Then
+        Begin
+            FocusedKind := FocusedDoc.DM_DocumentKind;
+            FocusedPath := FocusedDoc.DM_FullPath;
+        End;
+    Except
+        FocusedKind := '';
+    End;
+    FocusedProject := Nil;
+    Try FocusedProject := Workspace.DM_FocusedProject; Except FocusedProject := Nil; End;
+    If FocusedKind = 'PCB' Then
+    Begin
+        If PathKey(FocusedPath) <> PathKey(PcbPath) Then
+            FocusedKind := 'PCB ' + FocusedPath
+        Else If FocusedProject = Nil Then
+            FocusedKind := 'PCB of another project'
+        Else If PathKey(FocusedProject.DM_ProjectFullPath)
+            <> PathKey(Project.DM_ProjectFullPath) Then
+            FocusedKind := 'PCB of another project';
+    End;
+    If FocusedKind <> 'PCB' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'WRONG_FOCUS',
+            'The project''s PCB could not be focused (the focused document is '
+            + FocusedKind + '), and the update direction depends on it. Focus '
+            + PcbPath + ' with app_set_active_document, then call this again.');
+        Exit;
+    End;
     ResetParameters;
-    AddStringParameter('Action', 'Execute');
-    AddStringParameter('DisableDialog', 'True');
-    AddStringParameter('Silent', 'True');
-    AddStringParameter('NoConfirm', 'True');
-    AddStringParameter('AutoApply', '1');
-    RunProcess('PCB:UpdateSchematicFromPCB');
+    AddStringParameter('ObjectKind', 'Project');
+    AddStringParameter('Action', 'UpdateOther');
+    RunProcess('WorkspaceManager:Compare');
 
     Try SmartCompile(Project); Except End;
     ComputeECODifferences(Project, MatchedAfter, ExtraSchAfter, ExtraPcbAfter, PcbPath);
@@ -9093,10 +9075,11 @@ Begin
     Data := Data + ',"extra_in_pcb":' + IntToStr(ExtraPcbAfter) + '}';
     Data := Data + ',"components_added_to_schematic":' + IntToStr(ExtraPcbBefore - ExtraPcbAfter);
     Data := Data + ',"components_removed_from_schematic":' + IntToStr(ExtraSchBefore - ExtraSchAfter);
-    Data := Data + ',"in_sync":' + BoolToJsonStr((ExtraSchAfter = 0) And (ExtraPcbAfter = 0));
-    Data := Data + ',"dialog_may_have_opened":' +
-        BoolToJsonStr((ExtraSchBefore = ExtraSchAfter) And (ExtraPcbBefore = ExtraPcbAfter) And
-                      ((ExtraSchBefore + ExtraPcbBefore) > 0));
+    Data := Data + ',"components_in_sync":' + BoolToJsonStr((ExtraSchAfter = 0) And (ExtraPcbAfter = 0));
+    Data := Data + ',"in_sync_note":"Counts component PRESENCE only. '
+        + 'Parameter, footprint and net differences are NOT included, so '
+        + 'true here does NOT mean the documents agree."';
+    Data := Data + ',"dialog_outcome_verified":false';
     Data := Data + '}';
     Result := BuildSuccessResponse(RequestId, Data);
 End;
@@ -9506,6 +9489,22 @@ Begin
     End;
 End;
 
+{ The last violation type Altium knows. Past its table the description is   }
+{ empty and then whatever memory follows, so the first empty one ends it.   }
+Function ErcLastKind(Workspace : IWorkspace) : Integer;
+Var
+    Desc : String;
+Begin
+    Result := -1;
+    While Result < 400 Do
+    Begin
+        Desc := '';
+        Try Desc := Workspace.DM_ViolationTypeDescription(Result + 1); Except Desc := ''; End;
+        If Desc = '' Then Exit;
+        Inc(Result);
+    End;
+End;
+
 { The violation type with this exact description (case ignored), or a      }
 { number given as text. -1 when neither.                                    }
 Function ErcKindFromText(Workspace : IWorkspace; Text : String) : Integer;
@@ -9519,7 +9518,7 @@ Begin
         Result := StrToIntDef(Trim(Text), -1);
         Exit;
     End;
-    For I := 0 To 400 Do
+    For I := 0 To ErcLastKind(Workspace) Do
     Begin
         Desc := '';
         Try Desc := Workspace.DM_ViolationTypeDescription(I); Except Desc := ''; End;
@@ -9551,7 +9550,7 @@ Begin
     Match := LowerCase(ExtractJsonValue(Params, 'match'));
     Items := '';
     Count := 0;
-    For I := 0 To 400 Do
+    For I := 0 To ErcLastKind(Workspace) Do
     Begin
         Desc := '';
         Try Desc := Workspace.DM_ViolationTypeDescription(I); Except Desc := ''; End;
@@ -9624,7 +9623,7 @@ Begin
         Want := ErcLevelFromText(LevelText);
         Got := -1;
         Desc := '';
-        If Kind >= 0 Then
+        If (Kind >= 0) And (Kind <= ErcLastKind(Workspace)) Then
         Begin
             Try Desc := Workspace.DM_ViolationTypeDescription(Kind); Except Desc := ''; End;
         End;
@@ -9695,8 +9694,7 @@ Begin
         SaveProjectSheets(Project);
         Saved := SaveAttempts;
     Except End;
-    LastCompileTick := 0;
-    SmartCompile(Project);
+    CompileNow(Project);
     NewTick := LastCompileTick;
 
     Result := BuildSuccessResponse(RequestId,
@@ -10181,7 +10179,11 @@ Begin
     If SameText(ExtractFileExt(NewPath), '.SchDoc') Then
         Symbols := RenameSheetSymbolsIn(Project, OldPath, NewPath, Failed);
 
-    Try Project.DM_Compile; Except End;
+    { A compile would rebuild and install a library package. }
+    If Not IsLibraryPackage(Project) Then
+    Begin
+        Try Project.DM_Compile; Except End;
+    End;
     Note := '';
     If FileExists(OldPath) Then
         Note := 'The old file ' + OldPath + ' is still on disk; nothing here deletes files.';

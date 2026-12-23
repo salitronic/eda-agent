@@ -1722,16 +1722,18 @@ def register_project_tools(mcp):
         output_type: str,
         output_path: str = "",
     ) -> dict[str, Any]:
-        """Generate manufacturing output files from the active PCB.
+        """Say how to get a manufacturing output; it writes nothing itself.
 
-        Note: These may open Altium's export dialogs for configuration.
+        Altium has no command that writes one of these unattended. An
+        OutJob container does: proj_run_outjob runs one, and
+        proj_create_outjob makes an OutJob from one the user has.
 
         Args:
-            output_type: Type of output, "gerber", "drill", "pick_place", "ipc_netlist"
-            output_path: Optional output directory/file path
+            output_type: "gerber", "drill", "pick_place" or "ipc_netlist".
+            output_path: Where the output was wanted.
 
         Returns:
-            Dictionary confirming generation
+            ``generated`` (false) and ``reason``.
         """
         bridge = get_bridge()
         params: dict[str, Any] = {"output_type": output_type}
@@ -2167,16 +2169,17 @@ def register_project_tools(mcp):
 
     @mcp.tool()
     async def proj_export_dxf(output_path: str = "") -> dict[str, Any]:
-        """Export the active PCB to DXF (AutoCAD) format.
+        """Say how to export the active PCB to DXF; it writes nothing itself.
 
-        Requires an active PCB document. If output_path is omitted,
-        Altium may show a file-save dialog.
+        Altium's DXF exporter faults when a script starts it. The menu
+        command File > Export > DXF/DWG, with the board in front, is the
+        route left (app_menu).
 
         Args:
-            output_path: Full path for the output .dxf file (optional)
+            output_path: Where the .dxf file was wanted.
 
         Returns:
-            Dictionary confirming the export
+            ``success`` (false), ``generated`` (false) and ``reason``.
         """
         bridge = get_bridge()
         params: dict[str, Any] = {}
@@ -3054,15 +3057,16 @@ def register_project_tools(mcp):
         IPC-356, pick-and-place, assembly, BOM) and report every file produced.
 
         Those formats exist only as OutJob containers, so this runs every
-        container in the OutJob and lists the files each wrote; STEP and
-        DXF are optional extra exports. The OutJob's outputs must already
+        container in the OutJob and lists the files each wrote; STEP is
+        an optional extra export. The OutJob's outputs must already
         be enabled: a script cannot switch them on.
 
         Args:
             outjob_path: path to the .OutJob; omit to use the first one in the
                 focused project.
             include_step: also export a STEP 3D model of the active PCB.
-            include_dxf: also export a DXF of the active PCB.
+            include_dxf: ask for a DXF too. None is written (see
+                proj_export_dxf); ``extras`` gives the reason.
             fresh_window_seconds: files modified within this window before a
                 container ran still count as newly produced.
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing is
@@ -4926,12 +4930,15 @@ def register_project_tools(mcp):
     async def proj_sync_schematic() -> dict[str, Any]:
         """Push PCB changes back to schematic (back-annotate ECO).
 
-        Design > Update Schematic, compiled before and after. A change
-        order it opens is answered as in proj_sync_pcb.
+        Design > Update Schematic with the project's board in front,
+        compiled before and after. A change order it opens is answered
+        as in proj_sync_pcb.
 
         Returns:
             success, pcb_path, mapping counts, components added and
-            removed, in_sync, ``change_order``.
+            removed, ``components_in_sync`` (the same parts on both
+            sides; values, footprints and nets are not compared),
+            ``change_order``.
         """
         bridge = get_bridge()
         result, driven = await send_answering(

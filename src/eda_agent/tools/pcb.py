@@ -1594,7 +1594,9 @@ def register_pcb_tools(mcp):
                   (e.g., "VCC,GND,3V3")
 
         Returns:
-            Dictionary with class_name, class_created (bool), nets_added count
+            Dictionary with class_name, class_created (bool), nets_added
+            count and ``unknown_nets``: names the board has no net for,
+            which are not added
         """
         if isinstance(nets, (list, tuple)):
             nets = ",".join(str(n).strip() for n in nets)
@@ -10818,7 +10820,8 @@ def register_pcb_tools(mcp):
     ) -> dict[str, Any]:
         """Create a differential pair object from two existing nets.
 
-        Both nets must exist on the board.
+        Both nets must exist on the board, and the name must be free: one
+        already used is refused (EXISTS).
 
         A pair made only on the board is removed by the next schematic
         sync. To keep it, define it in the schematic too: net names ending

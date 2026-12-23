@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.22.1';
+    SCRIPT_VERSION = '2026.12.24.1';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -560,9 +560,34 @@ Begin
     End;
 End;
 
+{ Whether a project is an integrated library package. }
+Function IsLibraryPackage(Project : IProject) : Boolean;
+Begin
+    Result := False;
+    Try
+        Result := UpperCase(ExtractFileExt(Project.DM_ProjectFullPath)) = '.LIBPKG';
+    Except
+        Result := False;
+    End;
+End;
+
+{ Compile the project whatever was compiled before. }
+Procedure CompileNow(Project : IProject);
+Begin
+    If Project = Nil Then Exit;
+    Project.DM_Compile;
+    LastCompiledProject := Project;
+    LastCompileTick := GetTickCount;
+    CompiledAtSerial := WriteSerial;
+End;
+
+{ The compile a read needs. Compiling a library package writes its .IntLib    }
+{ and installs it, so a read leaves one alone: CompileNow is for a caller     }
+{ that asked for the compile.                                                 }
 Procedure SmartCompile(Project : IProject);
 Begin
     If Project = Nil Then Exit;
+    If IsLibraryPackage(Project) Then Exit;
     // Honour the TTL window only when nothing in the project has changed
     // since the last compile. An external UI edit invalidates the cache
     // immediately, so the next MCP call after the user clicked "Add part"

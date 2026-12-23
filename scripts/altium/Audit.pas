@@ -1588,8 +1588,12 @@ Var
     { Pipe-bracketed list of designators we've already emitted a violation }
     { for, to avoid duplicate entries when a designator appears 3+ times.   }
     ReportedSet : String;
-    Pos1, Pos2, AtPos, Count : Integer;
+    Pos1, Pos2, AtPos, Count, HitStart, HitEnd, PartCnt : Integer;
     Token, Des, Sheets : String;
+    { The part of a multi-part device an occurrence is, '' for any other. }
+    PartMark, DevKey : String;
+    { "|key@part" of every part met so far, and "|key" of every device. }
+    PartsSeen, DevsSeen : String;
     NetMark : String;
     First : Boolean;
 Begin
@@ -1608,6 +1612,8 @@ Begin
 
     Checked := 0;
     OccPairs := '';
+    PartsSeen := '|';
+    DevsSeen := '|';
 
     { Iterate the LOADED schematic sheets via SchServer (the same proven path
       Audit_FindPlaceholderValues uses). DM_Components on a logical doc returns
@@ -1638,8 +1644,31 @@ Begin
                     Inc(Checked);
                     Designator := '';
                     Try Designator := SchComp.Designator.Text; Except End;
-                    If Designator <> '' Then
+                    { The parts of one device share its designator by design: }
+                    { one is an occurrence only when it is the first of its  }
+                    { device, or the same part met again.                    }
+                    PartMark := '';
+                    PartCnt := 1;
+                    Try PartCnt := SchComp.PartCount; Except PartCnt := 1; End;
+                    If PartCnt > 1 Then
+                    Begin
+                        DevKey := Designator + '~' + SchComp.LibReference + '|';
+                        PartMark := Designator + '~' + SchComp.LibReference + '@'
+                            + IntToStr(SchComp.CurrentPartID) + '|';
+                    End;
+                    If (Designator <> '') And (PartMark <> '')
+                        And (Pos('|' + DevKey, DevsSeen) > 0)
+                        And (Pos('|' + PartMark, PartsSeen) = 0) Then
+                        PartsSeen := PartsSeen + PartMark
+                    Else If Designator <> '' Then
+                    Begin
                         OccPairs := OccPairs + '|' + Designator + '@' + SheetPath;
+                        If PartMark <> '' Then
+                        Begin
+                            DevsSeen := DevsSeen + DevKey;
+                            PartsSeen := PartsSeen + PartMark;
+                        End;
+                    End;
                 Except End;
                 SchComp := SchIter.NextSchObject;
             End;
@@ -1678,15 +1707,15 @@ Begin
         Begin
             Inc(Count);
             { Extract this occurrence's sheet (between @ and next |).       }
-            Pos2 := AtPos + Length('|' + Des + '@');
-            Pos1 := Pos2;
-            While (Pos1 <= Length(OccPairs)) And (OccPairs[Pos1] <> '|') Do
-                Inc(Pos1);
+            HitStart := AtPos + Length('|' + Des + '@');
+            HitEnd := HitStart;
+            While (HitEnd <= Length(OccPairs)) And (OccPairs[HitEnd] <> '|') Do
+                Inc(HitEnd);
             If Sheets <> '' Then Sheets := Sheets + ',';
-            Sheets := Sheets + Copy(OccPairs, Pos2, Pos1 - Pos2);
+            Sheets := Sheets + Copy(OccPairs, HitStart, HitEnd - HitStart);
             AtPos := Pos('|' + Des + '@',
-                         Copy(OccPairs, Pos1, Length(OccPairs) - Pos1 + 1));
-            If AtPos > 0 Then AtPos := AtPos + Pos1 - 1;
+                         Copy(OccPairs, HitEnd, Length(OccPairs) - HitEnd + 1));
+            If AtPos > 0 Then AtPos := AtPos + HitEnd - 1;
         End;
 
         ReportedSet := ReportedSet + Des + '|';
@@ -1701,7 +1730,6 @@ Begin
                 JsonStr('sheets', Sheets);
             ItemsJson := ItemsJson + JsonObj(EntryJson);
         End;
-        Pos1 := Pos2 + 1;  { advance past last consumed token's '|' }
     End;
 
     Result := BuildSuccessResponse(RequestId,
@@ -2581,7 +2609,9 @@ Begin
         MPN := Copy(Token, 1, FieldStart - 1);
         Designator := Copy(Token, FieldStart + 1, Length(Token));
 
-        GroupKey := LibRef + '~~' + Comment;
+        { The start of every record of this group, the '~' after the      }
+        { comment included, so a longer comment does not match a shorter. }
+        GroupKey := LibRef + '~' + Comment + '~';
         If Pos('|' + GroupKey + '|', ReportedGroups) > 0 Then Continue;
 
         { Walk all records again, accumulate MPN set + designator list  }
@@ -4366,7 +4396,9 @@ Begin
                             Hit := SpatIter.FirstSchObject;
                             While Hit <> Nil Do
                             Begin
-                                If Hit <> Obj Then
+                                { By address: two interfaces of one label do  }
+                                { not compare equal.                          }
+                                If Hit.I_ObjectAddress <> Obj.I_ObjectAddress Then
                                 Begin
                                     OtherLbl := Hit;
                                     Try

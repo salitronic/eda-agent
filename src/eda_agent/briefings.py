@@ -96,7 +96,7 @@ _TARGET_ALTIUM = (
 _OUTJOB_ALTIUM = (
     "proj_create_outjob makes an OutJob, proj_list_outjob_containers\n"
     "lists its outputs, proj_run_outjob runs one container and\n"
-    "proj_run_outjob_all every one; proj_run_output runs one output.\n"
+    "proj_run_outjob_all every one.\n"
 )
 
 _BRIEFINGS: dict[str, dict[str, str]] = {
