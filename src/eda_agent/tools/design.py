@@ -467,7 +467,8 @@ def register_design_tools(mcp) -> None:
         these checks, each with counts and findings in mils:
 
         - ``placement_audit``: body overlaps, pads under clearance, parts
-          on keepouts or off the board.
+          on keepouts or off the board. Lists, without failing, pads of
+          two parts on one net that overlap.
         - ``connectivity_summary``: routed / partial / unstarted nets.
         - ``drc``: the exact clearance check.
         - ``corner_audit``: bends sharper than 45 degrees.

@@ -134,6 +134,10 @@ def findings_of(result: dict[str, Any]) -> list[dict[str, Any]]:
     for o in pl.get("pad_gaps") or []:
         add("placement", "pad_gap", "error", f"pads too close: {o.get('a')} / {o.get('b')}",
             o, [o.get("a"), o.get("b")])
+    for o in pl.get("same_net_pad_overlaps") or []:
+        add("placement", "same_net_pads", "warning",
+            f"pads of two parts overlap on {o.get('net')}: {o.get('a')} / {o.get('b')}",
+            o, [o.get("a"), o.get("b"), o.get("net")])
     for key, kind, text in (("on_keepouts", "on_keepout", "on a keepout"),
                             ("on_mounting_holes", "on_hole", "on a mounting hole"),
                             ("off_board", "off_board", "off the board")):
