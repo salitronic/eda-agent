@@ -4273,7 +4273,9 @@ def register_pcb_tools(mcp):
             (Altium stopped early, so the run is not complete).
             ``rules``: what the check ran under, ``sheet`` (every rule's
             values, scopes, priority, enabled and drc_enabled),
-            ``fingerprint``, ``not_checked`` with why, pours set to ignore
+            ``fingerprint``, ``not_checked`` with why, ``not_in_batch``
+            (kinds with a rule on whose Batch box is not ticked, so this
+            check skipped them), pours set to ignore
             violations, and against the rules the user approved
             (pcb_drc_rules) ``changes_since_approval`` and the logged rule
             changes. ``verdict``: pass, pass_with_waivers,

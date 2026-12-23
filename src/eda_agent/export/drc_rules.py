@@ -177,27 +177,76 @@ def diff(approved: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[
     return out
 
 
+#: Rule kinds Altium's batch check reports on, as their descriptors begin.
+#: MEASURED on 26.12.2: each of these had a row in the report, violations or
+#: not, on boards that had its Batch box ticked. Component Clearance, Net
+#: Antennae, Silk to Silk and the drill pair rule were also seen unticked,
+#: and then had none. Fanout, testpoint, mask expansion and the like never
+#: had a row, so their absence says nothing. A kind missing here keeps the
+#: plain reason.
+BATCH_KINDS = frozenset({
+    "board clearance constraint", "clearance constraint",
+    "component clearance constraint", "height constraint",
+    "hole size constraint", "hole to hole clearance", "length constraint",
+    "matched lengths", "minimum annular ring", "minimum solder mask sliver",
+    "modified polygon", "net antennae",
+    "pads and vias to follow the drill pairs settings",
+    "power plane connect rule", "routing topology rule",
+    "short-circuit constraint", "silk to silk", "silk to solder mask",
+    "un-routed net constraint", "width constraint",
+})
+
+NOT_IN_BATCH = ("on, but the batch check skips its kind: the kind's Batch box is not "
+                "ticked in Tools > Design Rule Check")
+
+
+def _norm(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def _kind(descriptor: Any) -> str:
+    return _norm(str(descriptor or "").split("(")[0])
+
+
 def not_checked(rules: list[dict[str, Any]],
-                report_rules: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """Rules this DRC did not check, and why."""
+                report_rules: Optional[list[dict[str, Any]]],
+                complete: bool = True) -> list[dict[str, Any]]:
+    """Rules this DRC did not check, and why.
+
+    A rule that is on, of a kind the batch check reports on, with no row of
+    that kind in the report, belongs to a kind not ticked for the batch
+    check: ``NOT_IN_BATCH``. Only a ``complete`` report can say so; one
+    Altium cut short has rows missing for that reason instead.
+    """
     # Altium's report names each rule it checked by its descriptor
     # (MEASURED: "Hole Size Constraint (Min=1mil) (Max=130mil) (All)"),
     # with a row for every rule checked, violations or not.
-    def norm(text: Any) -> str:
-        return re.sub(r"\s+", " ", str(text or "")).strip().lower()
-
-    listed = None
+    listed, kinds = None, set()
     if report_rules is not None:
-        listed = {norm(r.get("rule", "")) for r in report_rules}
+        listed = {_norm(r.get("rule", "")) for r in report_rules}
+        kinds = {_kind(r.get("rule", "")) for r in report_rules}
     out = []
     for r in sheet(rules):
         if r.get("enabled") is False:
             out.append({"rule": r["name"], "why": "disabled"})
         elif r.get("drc_enabled") is False:
             out.append({"rule": r["name"], "why": "switched out of DRC"})
-        elif listed is not None and norm(r.get("descriptor")) not in listed:
-            out.append({"rule": r["name"], "why": "not in Altium's report"})
+        elif listed is not None and _norm(r.get("descriptor")) not in listed:
+            kind = _kind(r.get("descriptor"))
+            # An empty report proves nothing about what was ticked.
+            off = complete and listed and kind in BATCH_KINDS and kind not in kinds
+            out.append({"rule": r["name"],
+                        "why": NOT_IN_BATCH if off else "not in Altium's report"})
     return out
+
+
+def not_in_batch(rules: list[dict[str, Any]],
+                 unchecked: list[dict[str, Any]]) -> list[str]:
+    """The kinds behind ``not_checked``'s ``NOT_IN_BATCH`` rows, each once,
+    as Altium names them."""
+    skipped = {u["rule"] for u in unchecked if u["why"] == NOT_IN_BATCH}
+    return sorted({re.sub(r"\s+", " ", str(r.get("descriptor", "")).split("(")[0]).strip()
+                   for r in rules if str(r.get("name", "")) in skipped})
 
 
 def log_change(board_path: str, tool: str, args: dict[str, Any],
@@ -335,12 +384,16 @@ async def _enrich(bridge, result: dict[str, Any]) -> None:
     board = str(result.get("board_path") or (got or {}).get("board_path") or "")
     baseline = read_baseline(board)
     changes = diff(baseline["rules"], rules) if baseline else []
+    unchecked = not_checked(rules, result.get("report_rules"),
+                            complete=not result.get("report_stopped_at_limit"))
+    skipped = not_in_batch(rules, unchecked)
     section: dict[str, Any] = {
         "read": True,
         "count": len(rules),
         "fingerprint": fingerprint(rules),
         "sheet": sheet(rules),
-        "not_checked": not_checked(rules, result.get("report_rules")),
+        "not_checked": unchecked,
+        "not_in_batch": skipped,
         "approved": baseline is not None,
     }
     if baseline:
@@ -363,6 +416,9 @@ async def _enrich(bridge, result: dict[str, Any]) -> None:
     if word.startswith("pass") and section["pours_ignoring_violations"]:
         why += (f"; {len(section['pours_ignoring_violations'])} pour(s) are set "
                 "to ignore violations")
+    if word.startswith("pass") and skipped:
+        why += (f"; not checked, because the kind is not ticked for the batch check: "
+                f"{', '.join(skipped)}")
     result["verdict"] = word
     result["verdict_reason"] = why
 
