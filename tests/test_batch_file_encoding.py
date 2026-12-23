@@ -23,8 +23,10 @@ import pytest
 
 from eda_agent.tools.library import _batch_encoding, register_library_tools
 
-# In CP1252 (and most single-byte ANSI codepages) but NOT latin-1.
-_DASH = chr(0x2014)
+# The right single quote is in every Windows ANSI codepage, the East
+# Asian ones included, but NOT in latin-1. An em dash is not: cp932 and
+# cp949 have no U+2014, so it is correctly refused on those machines.
+_QUOTE = chr(0x2019)
 # In no ANSI codepage anywhere: outside the BMP entirely.
 _EMOJI = chr(0x1F600)
 
@@ -61,10 +63,10 @@ def batch_env(monkeypatch, tmp_path):
     return fake, workspace, _tools()
 
 
-def test_a_dash_value_survives_the_round_trip(batch_env):
+def test_a_curly_quote_value_survives_the_round_trip(batch_env):
     """The exact character class that crashed under latin-1 now works."""
     fake, workspace, tools = batch_env
-    value = f"10k {_DASH} do not fit"
+    value = f"10k {_QUOTE} do not fit"
     result = asyncio.run(tools["lib_batch_set_params"](
         assignments=[{"component_name": "RES_A", "param_name": "Note",
                       "param_value": value}]))
@@ -96,11 +98,11 @@ def test_an_unrepresentable_value_is_refused_before_writing(batch_env):
 def test_batch_rename_applies_the_same_contract(batch_env):
     fake, workspace, tools = batch_env
     ok_result = asyncio.run(tools["lib_batch_rename"](
-        assignments=[{"old_name": "OLD", "new_name": f"NEW{_DASH}1"}]))
+        assignments=[{"old_name": "OLD", "new_name": f"NEW{_QUOTE}1"}]))
     assert ok_result.get("ok", True) is not False, ok_result
     written = (workspace / "batch_rename.txt").read_text(
         encoding=_batch_encoding())
-    assert f"NEW{_DASH}1" in written
+    assert f"NEW{_QUOTE}1" in written
 
     bad = asyncio.run(tools["lib_batch_rename"](
         assignments=[{"old_name": "OLD", "new_name": f"NEW{_EMOJI}"}]))

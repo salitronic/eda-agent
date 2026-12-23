@@ -14,10 +14,12 @@ from eda_agent.diag import health
 from eda_agent.diag.checks import Status
 
 
-def test_pointer_with_an_accented_path_is_read_not_crashed(tmp_path,
+def test_pointer_with_a_non_ascii_path_is_read_not_crashed(tmp_path,
                                                           monkeypatch):
     pointer = tmp_path / "workspace.txt"
-    pointer.write_bytes("C:/Users/Jos\u00e9/EDA Agent/workspace".encode(
+    # U+2019 is in every Windows ANSI codepage; an accented letter is
+    # not (cp949 and cp932 have no U+00E9).
+    pointer.write_bytes("C:/Users/O\u2019Brien/EDA Agent/workspace".encode(
         _pointer_encoding()))
     monkeypatch.setenv("EDA_AGENT_POINTER_FILE", str(pointer))
     check = health._check_pointer_file()
