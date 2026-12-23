@@ -80,8 +80,12 @@ def find_kicad_cli(explicit: str = "") -> str:
 
 
 def _cli(cli: str, *args: str, timeout: float = 600.0) -> subprocess.CompletedProcess:
+    # kicad-cli writes UTF-8 in the language of the KiCad install, whatever
+    # the ANSI codepage is. Decoded as the codepage, a translated message
+    # kills subprocess's reader thread and leaves stdout/stderr None.
     from ...noconsole import no_window
     return subprocess.run([cli, *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace",
                           timeout=timeout, **no_window())
 
 
