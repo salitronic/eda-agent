@@ -28,7 +28,9 @@ Both are handled below.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -57,8 +59,18 @@ def kicad_cli():
 
 
 def _run(cli: Path, args: list[str]) -> str:
-    proc = subprocess.run([str(cli), *args], capture_output=True, text=True,
-                          timeout=180)
+    # The checks below read KiCad's English messages, and kicad-cli takes
+    # its language from its settings, not from LANG. A throwaway settings
+    # folder pins English and leaves the user's own settings alone.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+        for folder in (Path(home), Path(home) / cli.parents[1].name):
+            folder.mkdir(exist_ok=True)
+            (folder / "kicad_common.json").write_text(
+                '{"system": {"language": "English"}}', encoding="utf-8")
+        proc = subprocess.run(
+            [str(cli), *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=180,
+            env={**os.environ, "KICAD_CONFIG_HOME": home})
     return f"{proc.stdout}\n{proc.stderr}"
 
 
