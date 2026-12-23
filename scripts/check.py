@@ -19,7 +19,11 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from contextlib import chdir
+from importlib.util import find_spec
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
@@ -115,15 +119,13 @@ def main(argv: list[str]) -> int:
         if subprocess.run(step, cwd=ROOT).returncode:
             return 1
     tests = {TESTS / g for g in GUARDS} | targeted_tests(base, changed_files(base))
-    args = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-    try:
-        import xdist  # noqa: F401
+    args = ["-q", "-p", "no:cacheprovider"]
+    if find_spec("xdist") is not None:
         args += ["-n", "auto"]
-    except ImportError:
-        pass
     print(f"check: {len(tests)} test files", flush=True)
-    return subprocess.run(args + sorted(str(t) for t in tests if t.exists()),
-                          cwd=ROOT).returncode
+    # Hundreds of absolute test paths can exceed the Windows command line limit.
+    with chdir(ROOT):
+        return pytest.main(args + sorted(str(t) for t in tests if t.exists()))
 
 
 if __name__ == "__main__":
