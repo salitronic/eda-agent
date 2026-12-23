@@ -5531,7 +5531,8 @@ def register_generic_tools(mcp):
                 - object_type: Altium type name (e.g. "eNetLabel",
                   "eJunction", "eNoERC").
                 - properties: pipe-separated ``Name=Value`` list, same
-                  format as ``obj_create`` accepts.
+                  format as ``obj_create`` accepts. A value may contain
+                  ';' but not '|' or '~~'.
                 - container: "document" (default) or "component" (for
                   library-symbol contents when a lib is active).
 
@@ -5573,16 +5574,24 @@ def register_generic_tools(mcp):
             if not obj_type:
                 return {"ok": False, "reason": f"operations[{i}] needs "
                         "object_type; nothing was sent", "created": 0}
-            # `properties` is PIPE-separated ("Text=X|Location.X=100"),
-            # so ";" is not a legitimate separator inside it and "=" is.
-            # payload_safe leaves "=" alone for exactly that reason.
-            fields = [
-                f"scope={payload_safe(scope)}",
-                f"object_type={payload_safe(obj_type)}",
-                f"properties={payload_safe(props)}",
-            ]
+            # properties goes LAST and the script reads everything after
+            # ';properties=', so a value may hold ';' (Text=first;second),
+            # as set does in obj_batch_modify. The other fields cannot,
+            # and nothing can hold '~~'; same refusal as there.
+            for field, value, delims in (("object_type", obj_type, (";", "~~")),
+                                         ("container", container, (";", "~~")),
+                                         ("properties", props, ("~~",))):
+                hit = [d for d in delims if d in str(value)]
+                if hit:
+                    return {"ok": False, "reason":
+                            f"operations[{i}].{field} contains '{hit[0]}', a "
+                            "batch delimiter the wire format cannot carry "
+                            "there; nothing was sent",
+                            "created": 0}
+            fields = [f"scope={scope}", f"object_type={obj_type}"]
             if container:
-                fields.append(f"container={payload_safe(container)}")
+                fields.append(f"container={container}")
+            fields.append(f"properties={props}")
             op_strs.append(";".join(fields))
 
         if not op_strs:

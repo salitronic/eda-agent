@@ -18135,7 +18135,8 @@ Begin
             Scope := GetBatchField(Op, 'scope');
             If Scope = '' Then Scope := 'active_doc';
             ObjTypeStr := GetBatchField(Op, 'object_type');
-            PropsStr := GetBatchField(Op, 'properties');
+            { Last in the op and read to its end, so a value may hold ';'. }
+            PropsStr := GetBatchTail(Op, 'properties');
             ContainerStr := GetBatchField(Op, 'container');
             If ContainerStr = '' Then ContainerStr := 'document';
 

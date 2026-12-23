@@ -422,7 +422,7 @@ def test_extracted_pascal_single_and_mixed_batch_creation(tmp_path):
                         "SchMemberGate", "UnsupportedSchProperty"))
     creators = "\n".join(_routine(source, name) for name in
                          ("Gen_CreateObject", "Gen_BatchCreate"))
-    parsers = "\n".join(_routine(main, name) for name in ("NextBatchOp", "GetBatchField"))
+    parsers = "\n".join(_routine(main, name) for name in ("NextBatchOp", "GetBatchField", "GetBatchTail"))
     # The real edit helpers the creators open and close their edit with.
     parsers += ("\nvar SchEditOpen, SchHeldPath: String; SchBulkHold, SchHeld: Boolean;"
                 "\n    SchHeldDoc: TSchObject;\n"
