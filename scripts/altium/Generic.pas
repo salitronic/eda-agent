@@ -4659,8 +4659,10 @@ Var
     PipePos, EqPos : Integer;
     Loc : TLocation;
     Comp : ISch_Component;
-    HasX, HasY : Boolean;
-    NewX, NewY : Double;
+    ImgObj : ISch_Image;
+    HasX, HasY, HasCX, HasCY : Boolean;
+    NewX, NewY, NewCX, NewCY : Double;
+    Aspect : String;
 Begin
     { Reject the whole assignment list before even the coalesced move.
       Otherwise Location/Color can change before a later TextColor fails. }
@@ -4676,6 +4678,11 @@ Begin
     HasY := False;
     NewX := 0;
     NewY := 0;
+    HasCX := False;
+    HasCY := False;
+    NewCX := 0;
+    NewCY := 0;
+    Aspect := '';
     Remaining := SetStr;
     While Remaining <> '' Do
     Begin
@@ -4705,7 +4712,19 @@ Begin
         Begin
             HasY := True;
             NewY := StrToFloatDef(PropValue, 0);
-        End;
+        End
+        Else If (PropName = 'Corner.X') And (Obj.ObjectId = eImage) Then
+        Begin
+            HasCX := True;
+            NewCX := StrToFloatDef(PropValue, 0);
+        End
+        Else If (PropName = 'Corner.Y') And (Obj.ObjectId = eImage) Then
+        Begin
+            HasCY := True;
+            NewCY := StrToFloatDef(PropValue, 0);
+        End
+        Else If (PropName = 'KeepAspect') And (Obj.ObjectId = eImage) Then
+            Aspect := PropValue;
     End;
 
     { One positional write covering whichever axes were supplied. }
@@ -4732,6 +4751,27 @@ Begin
         End;
     End;
 
+    { An image's corner in one write and before FileName, the order of      }
+    { Gen_PlaceImage. Once the picture is loaded and KeepAspect is on, a    }
+    { corner written an axis at a time moved Location to 500,500.           }
+    { KeepAspect goes first: while it is on, Altium moves the corner to the }
+    { picture's own proportions.                                            }
+    If HasCX Or HasCY Then
+    Begin
+        If Aspect <> '' Then
+            If SetSchProperty(Obj, 'KeepAspect', Aspect) = 1 Then NoteSchWriteLanded(0);
+        Try
+            ImgObj := Obj;
+            Loc := ImgObj.Corner;
+            If HasCX Then Loc.X := MilsToCoordF(NewCX);
+            If HasCY Then Loc.Y := MilsToCoordF(NewCY);
+            ImgObj.Corner := Loc;
+            NoteSchWriteLanded(0);
+        Except
+            NotePropertyDiag('failed', 'Corner');
+        End;
+    End;
+
     { Pass 2: every non-positional property, in the order it was given. }
     Remaining := SetStr;
     While Remaining <> '' Do
@@ -4755,6 +4795,8 @@ Begin
 
         { Already applied above as part of the coalesced positional write. }
         If (PropName = 'Location.X') Or (PropName = 'Location.Y') Then Continue;
+        If (HasCX And (PropName = 'Corner.X')) Or (HasCY And (PropName = 'Corner.Y')) Then Continue;
+        If (HasCX Or HasCY) And (PropName = 'KeepAspect') And (Aspect <> '') Then Continue;
 
         If SetSchProperty(Obj, PropName, PropValue) = 1 Then NoteSchWriteLanded(0);
     End;
