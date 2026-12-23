@@ -14,16 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-
-def _csv_field(value: Any) -> str:
-    text = "" if value is None else str(value)
-    if any(ch in text for ch in (",", '"', "\n", "\r")):
-        return '"' + text.replace('"', '""') + '"'
-    return text
-
-
-def _csv_row(fields: list[Any]) -> str:
-    return ",".join(_csv_field(f) for f in fields)
+from eda_agent.export.csv_text import csv_row as _csv_row
 
 
 def format_variant_matrix_csv(matrix: dict[str, Any]) -> str:

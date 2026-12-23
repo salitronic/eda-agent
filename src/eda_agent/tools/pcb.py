@@ -23,6 +23,7 @@ from ..layout.stack_model import (
     read_stack_model,
 )
 from ..design import fab_library
+from ..export.csv_text import original_text
 from ..placement import (
     BoardRegion,
     PlaceComp,
@@ -569,7 +570,7 @@ def parse_tabular_netlist(text: str) -> dict[str, Any]:
         if len(row) != 4:
             skipped += 1
             continue
-        comp, pin, pin_name, net = (c.strip() for c in row)
+        comp, pin, pin_name, net = (original_text(c.strip()) for c in row)
         if not comp or not pin or not net:
             skipped += 1
             continue

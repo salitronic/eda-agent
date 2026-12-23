@@ -10,6 +10,7 @@ from ..units import MM_PER_MIL
 from .option_hints import project_option_collision
 from .datasheet_hints import tag_response
 from .bulk_hints import BulkHintTracker
+from ..export.csv_text import csv_row, text_cell
 from ..export.variant_bom import apply_variant, find_variant
 from ..ui import change_order
 from .answering import send_answering
@@ -1179,8 +1180,7 @@ def register_project_tools(mcp):
             default_name = "netlist.net"
         else:
             lines = ["component,pin,pin_name,net"]
-            for comp, pin, pin_name, net in sorted(nodes):
-                lines.append(f"{comp},{pin},{pin_name},{net}")
+            lines.extend(csv_row(node) for node in sorted(nodes))
             text = "\n".join(lines) + "\n"
             default_name = "netlist.csv"
 
@@ -1358,7 +1358,7 @@ def register_project_tools(mcp):
             w = csv.writer(fh)
             w.writerow(["Comment", "Designator", "Footprint", "LCSC Part #"])
             for (comment, fp, part), refs in groups.items():
-                w.writerow([comment, ",".join(refs), fp, part])
+                w.writerow([text_cell(v) for v in (comment, ",".join(refs), fp, part)])
         with open(cpl_path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
@@ -1366,7 +1366,7 @@ def register_project_tools(mcp):
                 x = (float(c.get("x", 0)) - ox) * MM_PER_MIL
                 y = (float(c.get("y", 0)) - oy) * MM_PER_MIL
                 side = "Bottom" if str(c.get("side", "")).lower().startswith("b") else "Top"
-                w.writerow([c["designator"], f"{x:.4f}mm", f"{y:.4f}mm", side,
+                w.writerow([text_cell(c["designator"]), f"{x:.4f}mm", f"{y:.4f}mm", side,
                             f"{float(c.get('rotation', 0)) % 360:g}"])
         out = {"ok": True, "board": board_doc, "bom_path": bom_path, "cpl_path": cpl_path,
                "parts": len(comps), "bom_rows": len(groups),

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from eda_agent.export.csv_text import csv_row as _csv_row
 from eda_agent.units import MM_PER_MIL
 
 # Conventional fab-report columns, in order.
@@ -28,18 +29,6 @@ _HEADER = [
     "thickness_mm",
     "dielectric_constant",
 ]
-
-
-def _csv_field(value: Any) -> str:
-    """Render one CSV field, quoting only when needed (comma/quote/newline)."""
-    text = "" if value is None else str(value)
-    if any(ch in text for ch in (",", '"', "\n", "\r")):
-        return '"' + text.replace('"', '""') + '"'
-    return text
-
-
-def _csv_row(fields: list[Any]) -> str:
-    return ",".join(_csv_field(f) for f in fields)
 
 
 def _mm(mils: float) -> str:

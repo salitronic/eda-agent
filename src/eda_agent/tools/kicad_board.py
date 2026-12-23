@@ -21,6 +21,7 @@ import tempfile
 from typing import Any, Callable, Iterable, Optional
 
 from ..bridge import kicad_api as api
+from ..export.csv_text import text_cell
 from ..bridge.kicad_bridge import (KiCadApiError, KiCadNotReachableError,
                                    get_kicad_bridge)
 
@@ -1804,7 +1805,7 @@ def register_kicad_board_tools(mcp) -> None:
             with open(path, "w", newline="", encoding="utf-8") as fh:
                 w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
                 w.writeheader()
-                w.writerows(rows)
+                w.writerows({k: text_cell(v) for k, v in row.items()} for row in rows)
             return {"ok": True, "output": os.path.abspath(path), "rows": rows}
         return _guard(body)
 

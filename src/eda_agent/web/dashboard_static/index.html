@@ -6554,8 +6554,14 @@ function sevTag(s) {
 // user sees (hide-pings, only-slow, text filter) -- as a CSV the browser
 // downloads. Lets an engineer post-mortem a long run without
 // screenshotting the feed. Client-side only; nothing leaves the machine.
+// A cell a spreadsheet would run as a formula gets a leading apostrophe,
+// the same rule as export/csv_text.py.
 function csvCell(v) {
-  return '"' + (v == null ? "" : String(v)).replace(/"/g, '""') + '"';
+  let text = v == null ? "" : String(v);
+  if (/^\s*[=@+\-＝＠＋－]/.test(text) && !/^[+-][\w .+\-\/#~]*$/.test(text)) {
+    text = "'" + text;
+  }
+  return '"' + text.replace(/"/g, '""') + '"';
 }
 function exportFeedCsv() {
   const cols = ["timestamp", "command", "dur_ms", "bytes", "severity",
