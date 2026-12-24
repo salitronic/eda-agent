@@ -56,10 +56,11 @@ def test_the_connector_adds_its_entries_inside_the_edit(fns):
 
 
 def test_a_connector_moves_with_its_entries(fns):
+    body = fns["SetSchLocation"]
+    assert "Else If Obj.ObjectId = eHarnessConnector Then" in body
+    assert "MoveHarnessConnector(Obj, X, Y)" in body
     for name in ("SetSchProperty", "ApplySetProperties"):
-        body = fns[name]
-        assert "Else If Obj.ObjectId = eHarnessConnector Then" in body, name
-        assert "MoveHarnessConnector(Obj, Loc.X, Loc.Y)" in body, name
+        assert "SetSchLocation(Obj, " in fns[name], name
 
 
 def test_the_signal_harness_is_built_like_a_wire_and_read_back(fns):

@@ -30,8 +30,8 @@ def _routine(unit: str, head: str) -> str:
 def test_a_modify_counts_only_the_writes_that_landed():
     apply = _routine("Generic.pas", "ApplySetProperties")
     assert "If SetSchProperty(Obj, PropName, PropValue) = 1 Then NoteSchWriteLanded(0);" in apply
-    assert apply.index("Obj.Location := Loc;") < apply.index("NoteSchWriteLanded(0);") \
-        < apply.index("NotePropertyDiag('failed', 'Location')")
+    assert ("If SetSchLocation(Obj, AtX, AtY) Then NoteSchWriteLanded(0)\n"
+            "            Else NotePropertyDiag('failed', 'Location');") in apply
     said = _routine("Generic.pas", "SchCallModified")
     assert "(Mode = 'modify') And (SchWritesLanded(0) = 0)" in said
     reset = _routine("Utils.pas", "ResetPropertyDiag")

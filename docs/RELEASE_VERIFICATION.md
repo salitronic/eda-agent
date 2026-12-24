@@ -1,4 +1,4 @@
-# Release verification: 2026.12.24.1
+# Release verification: 2026.12.24.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -94,7 +94,7 @@ works elsewhere cannot be an undeclared identifier:
 | 36, via hole edge | `SolderMaskExpansionFromHoleEdge` written on a via | only by `PCBGeneric.pas`, through the pad cast, itself new | high, the expansion assigned straight onto a via faults (measured again); this member and the cache route did not |
 | 36, mechanical enabled | `MechanicalLayerEnabled` read on a library layer | yes, `Lib_GetMechLayers` | low |
 | 36, rule gap | `Gap` read on a typed clearance rule | yes, `PCB_SetRuleProperties` | low |
-| 36, designator mirror | `Location` written on a placed designator | yes, `SetSchProperty` | low |
+| 36, designator mirror | `Location` written on a placed designator | yes, `SetSchLocation` | low |
 | 32, footprint on a placed part | `ModelName` on a footprint implementation | yes, `Lib_SetModelName` | medium, now on a placed part rather than a library symbol |
 | 32, footprint link name | `EntityName` on a model datafile link | yes, `Lib_NormalizeImplementations` | low |
 | 37, via tenting | `SetState_IsTenting_Top`, `SetState_IsTenting_Bottom` on a footprint via | yes, `PCB_SetViaTenting` | low, written and read back live both ways; dropped silently unless the mask is manual |
@@ -449,7 +449,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.24.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.24.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

@@ -163,6 +163,28 @@ Begin
         Or (Id = eSignalHarness);
 End;
 
+{ Where an object is, as Location.X / Location.Y read and write it: the     }
+{ first vertex of an object made of vertices, the Location of any other.    }
+{ A polygon's and a bezier's own Location is 0,0 wherever they are drawn.   }
+Function SchVertexCount(Obj : ISch_GraphicalObject) : Integer;
+Begin
+    Result := 0;
+    If SchHasVertexArray(Obj) Then
+        Try Result := Obj.GetState_VerticesCount; Except Result := 0; End;
+End;
+
+Function SchAnchorX(Obj : ISch_GraphicalObject) : Integer;
+Begin
+    If SchVertexCount(Obj) > 0 Then Result := Obj.GetState_Vertex(1).X
+    Else Result := Obj.Location.X;
+End;
+
+Function SchAnchorY(Obj : ISch_GraphicalObject) : Integer;
+Begin
+    If SchVertexCount(Obj) > 0 Then Result := Obj.GetState_Vertex(1).Y
+    Else Result := Obj.Location.Y;
+End;
+
 { Parse 'x1,y1,x2,y2,...' (mils) into two lists. False when the count is   }
 { odd or a value is not a number: an outline is refused, never guessed.    }
 Function ParseVertexList(Text : String; Xs, Ys : TStringList) : Boolean;
@@ -2795,8 +2817,8 @@ Begin
         // dispatch on Obj.ObjectId and narrow to a typed-local interface
         // that actually has Corner (R := Obj is a legal interface
         // narrowing in DelphiScript, same pattern as GetSchComponentSubText).
-        Else If PropName = 'Location.X'  Then Result := FloatToJsonStr(CoordToMilsF(Obj.Location.X))
-        Else If PropName = 'Location.Y'  Then Result := FloatToJsonStr(CoordToMilsF(Obj.Location.Y))
+        Else If PropName = 'Location.X'  Then Result := FloatToJsonStr(CoordToMilsF(SchAnchorX(Obj)))
+        Else If PropName = 'Location.Y'  Then Result := FloatToJsonStr(CoordToMilsF(SchAnchorY(Obj)))
         Else If (PropName = 'Corner.X') Or (PropName = 'Corner.Y') Then
         Begin
             Have := False;
@@ -3485,6 +3507,69 @@ Begin
     End;
 End;
 
+{ Put an object at (X, Y). True when it reads back there; a Location the    }
+{ object ignored reads the old place and answers False.                     }
+Function SetSchLocation(Obj : ISch_GraphicalObject; X : Integer; Y : Integer) : Boolean;
+Var
+    Comp : ISch_Component;
+    Vtx : TLocation;
+    Loc : TLocation;
+    Cnt, I, WasX, WasY, DX, DY : Integer;
+    Landed : Boolean;
+Begin
+    Landed := True;
+    { A COMPONENT owns child primitives (pins, designator, comment).        }
+    { Assigning Location moves only the component record and leaves every   }
+    { pin at its old coordinate, and it 16-bit-truncates coords. MoveToXY   }
+    { is the documented whole-component move and is what the placement path }
+    { (Gen_PlaceComponents) uses. An exception goes up to the caller, so a  }
+    { failed move is never reported as applied.                             }
+    If Obj.ObjectId = eSchComponent Then
+    Begin
+        Comp := Obj;
+        Comp.MoveToXY(X, Y);
+    End
+    { A harness connector carries its entries: Location alone read back     }
+    { moved while the connector stayed drawn where it was.                  }
+    Else If Obj.ObjectId = eHarnessConnector Then
+        MoveHarnessConnector(Obj, X, Y)
+    Else
+    Begin
+        WasX := SchAnchorX(Obj);
+        WasY := SchAnchorY(Obj);
+        Cnt := SchVertexCount(Obj);
+        { A wire, a bus or a polygon is its vertices: MEASURED (AD 26.12),  }
+        { a Location written to a wire, bus or polyline is dropped, and one }
+        { written to a polygon or bezier is kept while the shape stays. The }
+        { whole shape moves by what takes its first vertex to (X, Y).       }
+        If Cnt > 0 Then
+        Begin
+            DX := X - WasX;
+            DY := Y - WasY;
+            For I := 1 To Cnt Do
+            Begin
+                Vtx := Obj.GetState_Vertex(I);
+                Vtx.X := Vtx.X + DX;
+                Vtx.Y := Vtx.Y + DY;
+                Obj.SetState_Vertex(I, Vtx);
+            End;
+            Landed := (SchAnchorX(Obj) = X) And (SchAnchorY(Obj) = Y);
+        End
+        Else
+        Begin
+            Loc := Obj.Location;
+            Loc.X := X;
+            Loc.Y := Y;
+            Obj.Location := Loc;
+            { An object still being built has no vertices yet; its Location }
+            { says nothing.                                                 }
+            If ((X <> WasX) Or (Y <> WasY)) And (Not SchHasVertexArray(Obj)) Then
+                Landed := (SchAnchorX(Obj) <> WasX) Or (SchAnchorY(Obj) <> WasY);
+        End;
+    End;
+    Result := Landed;
+End;
+
 Function SetSchProperty(Obj : ISch_GraphicalObject; PropName : String; Value : String) : Integer;
 { Returns: 1 = handled, 0 = unknown property name, -1 = write threw.        }
 { Unknown and failed names are appended to the module-level _PropertyDiag   }
@@ -3546,46 +3631,9 @@ Begin
         // directly to `.X` / `.Y` on that copy is silently discarded. Read
         // the whole record, patch the target field, write it back.
         Else If PropName = 'Location.X' Then
-        Begin
-            Loc := Obj.Location;
-            Loc.X := MilsToCoordF(StrToFloatDef(Value, 0));
-            { A COMPONENT owns child primitives (pins, designator, comment). }
-            { Assigning Location moves only the component record and leaves  }
-            { every pin at its old coordinate, silently desynchronising the  }
-            { symbol from its own pins, and it 16-bit-truncates coords.      }
-            { MoveToXY is the documented whole-component move and is already }
-            { what the placement path (Gen_PlaceComponents) uses. Any        }
-            { exception propagates to the outer handler as Result = -1       }
-            { rather than being swallowed, so a failed move is never         }
-            { reported as applied.                                           }
-            If Obj.ObjectId = eSchComponent Then
-            Begin
-                Comp := Obj;
-                Comp.MoveToXY(Loc.X, Loc.Y);
-            End
-            { A harness connector carries its entries: Location alone read }
-            { back moved while the connector stayed drawn where it was.    }
-            Else If Obj.ObjectId = eHarnessConnector Then
-                MoveHarnessConnector(Obj, Loc.X, Loc.Y)
-            Else
-                Obj.Location := Loc;
-        End
+            WroteOK := SetSchLocation(Obj, MilsToCoordF(StrToFloatDef(Value, 0)), SchAnchorY(Obj))
         Else If PropName = 'Location.Y' Then
-        Begin
-            Loc := Obj.Location;
-            Loc.Y := MilsToCoordF(StrToFloatDef(Value, 0));
-            If Obj.ObjectId = eSchComponent Then
-            Begin
-                Comp := Obj;
-                Comp.MoveToXY(Loc.X, Loc.Y);
-            End
-            { A harness connector carries its entries: Location alone read }
-            { back moved while the connector stayed drawn where it was.    }
-            Else If Obj.ObjectId = eHarnessConnector Then
-                MoveHarnessConnector(Obj, Loc.X, Loc.Y)
-            Else
-                Obj.Location := Loc;
-        End
+            WroteOK := SetSchLocation(Obj, SchAnchorX(Obj), MilsToCoordF(StrToFloatDef(Value, 0)))
         // Corner lives on ISch_Rectangle, ISch_Line and ISch_TextFrame (a
         // note is a text frame) only (not on the base
         // ISch_GraphicalObject, the compiler rejects Obj.Corner regardless
@@ -4393,8 +4441,8 @@ Begin
         If Code = 101 Then Result := IntToStr(Obj.ObjectId)
         Else If (Code = 102) Or (Code = 103) Then
         Begin
-            If Code = 102 Then Coord := Obj.Location.X
-            Else Coord := Obj.Location.Y;
+            If Code = 102 Then Coord := SchAnchorX(Obj)
+            Else Coord := SchAnchorY(Obj);
             { A whole number of mils is written as FloatToStr writes it, }
             { with no fraction.                                           }
             If Coord Mod 10000 = 0 Then Result := IntToStr(Coord Div 10000)
@@ -4649,17 +4697,14 @@ Procedure ApplySetProperties(Obj : ISch_GraphicalObject; SetStr : String);
 { Location.X + Orientation interaction documented in SetSchProperty.          }
 {                                                                             }
 { Fix: parse the whole set FIRST, coalesce both axes into ONE positional      }
-{ write, then apply every remaining property. A component gets MoveToXY so    }
-{ its child pins travel with the body (see SetSchProperty); everything else   }
-{ owns no child primitives, so a plain Location assignment is correct for it  }
-{ (a net label in particular must NOT go through MoveToXY -- it has no        }
-{ MoveToXY and is not a component).                                           }
+{ write (SetSchLocation, which knows how each kind of object moves), then     }
+{ apply every remaining property.                                             }
 Var
     Remaining, Assignment, PropName, PropValue, UnsupportedProp : String;
     PipePos, EqPos : Integer;
     Loc : TLocation;
-    Comp : ISch_Component;
     ImgObj : ISch_Image;
+    AtX, AtY : Integer;
     HasX, HasY, HasCX, HasCY : Boolean;
     NewX, NewY, NewCX, NewCY : Double;
     Aspect : String;
@@ -4731,21 +4776,12 @@ Begin
     If HasX Or HasY Then
     Begin
         Try
-            Loc := Obj.Location;
-            If HasX Then Loc.X := MilsToCoordF(NewX);
-            If HasY Then Loc.Y := MilsToCoordF(NewY);
-            If Obj.ObjectId = eSchComponent Then
-            Begin
-                Comp := Obj;
-                Comp.MoveToXY(Loc.X, Loc.Y);
-            End
-            { A harness connector carries its entries: Location alone read }
-            { back moved while the connector stayed drawn where it was.    }
-            Else If Obj.ObjectId = eHarnessConnector Then
-                MoveHarnessConnector(Obj, Loc.X, Loc.Y)
-            Else
-                Obj.Location := Loc;
-            NoteSchWriteLanded(0);
+            AtX := SchAnchorX(Obj);
+            AtY := SchAnchorY(Obj);
+            If HasX Then AtX := MilsToCoordF(NewX);
+            If HasY Then AtY := MilsToCoordF(NewY);
+            If SetSchLocation(Obj, AtX, AtY) Then NoteSchWriteLanded(0)
+            Else NotePropertyDiag('failed', 'Location');
         Except
             NotePropertyDiag('failed', 'Location');
         End;

@@ -65,7 +65,7 @@ def _assert_preflight(code):
     assert "(PropName = 'TextColor') And (Not SchObjectHasTextColor(Obj))" in preflight
     apply = _routine(code, "ApplySetProperties")
     check = apply.index("UnsupportedSchProperty(Obj, SetStr)")
-    assert check < apply.index("Loc := Obj.Location")
+    assert check < apply.index("SetSchLocation(Obj, AtX, AtY)")
     assert check < apply.index("SetSchProperty(Obj, PropName, PropValue)")
     rejection = apply[check:apply.index("HasX := False")]
     assert "NotePropertyDiag('unknown', UnsupportedProp)" in rejection

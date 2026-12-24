@@ -202,7 +202,7 @@ def test_an_image_corner_is_one_write_after_its_location_and_aspect():
     # KeepAspect=False given last came too late to keep the corner asked for.
     body = _raw("ApplySetProperties")
     second = body.index("Remaining := SetStr;", body.index("Remaining := SetStr;") + 1)
-    location = body.index("Obj.Location := Loc;")
+    location = body.index("SetSchLocation(Obj, AtX, AtY)")
     aspect = body.index("SetSchProperty(Obj, 'KeepAspect', Aspect)")
     corner = body.index("ImgObj.Corner := Loc;")
     # FileName is written in the second pass.
