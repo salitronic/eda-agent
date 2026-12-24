@@ -2130,8 +2130,9 @@ def register_pcb_tools(mcp):
         Returns:
             ``count`` and ``xsignals``: ``name``, ``length_mils``,
             ``routed_length_mils``, ``unrouted_length_mils``,
-            ``node_count`` and ``items`` (the pins and parts it runs
-            through, as Altium names them).
+            ``delay_ps`` (Altium's figure, from the stack-up),
+            ``node_count``, ``track_count``, ``via_count`` and ``path``
+            (the pins and parts it runs through, as Altium names them).
         """
         return await get_bridge().send_command_async("pcb.get_xsignals", {})
 
@@ -9460,7 +9461,8 @@ def register_pcb_tools(mcp):
                 in ``limits``; change them later with
                 pcb_set_rule_properties. "matched_lengths" (value =
                 tolerance; scope a net / pair / xSignal class)
-                reads its settings back in ``settings``.
+                reads its settings back in ``settings``; a delay
+                tolerance or a target: pcb_set_rule_properties.
             value: Primary value, a length in the session's unit
                 (length_units) for the length kinds (the MIN for ranged
                 kinds).
@@ -11571,6 +11573,8 @@ def register_pcb_tools(mcp):
         max_signal_impedance_ohms: float | None = None,
         max_flight_time_ns: float | None = None,
         matched_tolerance_mils: float | None = None,
+        matched_tolerance_ps: float | None = None,
+        matched_target: str | None = None,
         matched_mode: str | None = None,
     ) -> dict[str, Any]:
         """Update metadata AND constraint values of a named PCB design rule.
@@ -11625,9 +11629,10 @@ def register_pcb_tools(mcp):
             width_impedance_driven, width_min_impedance /
                 width_max_impedance / width_preferred_impedance (ohms) and
                 check_connected_copper: a Width rule;
-                matched_tolerance_mils, matched_mode ("group" or
-                "within_pair"): a Matched Lengths rule. One set to delay
-                units reads ``matched_tolerance_ps`` and takes no mils.
+                matched_tolerance_mils or matched_tolerance_ps (one:
+                it sets length or delay units), matched_target (a net or
+                xSignal, "" for none), matched_mode ("group" or
+                "within_pair"): a Matched Lengths rule.
                 These settings are read back in ``settings``; any that did
                 not take is in ``settings_not_applied``. A setting for a
                 rule of another kind is refused.
@@ -11721,6 +11726,7 @@ def register_pcb_tools(mcp):
             ("max_signal_impedance_ohms", max_signal_impedance_ohms),
             ("max_flight_time_ns", max_flight_time_ns),
             ("matched_tolerance_mils", matched_tolerance_mils),
+            ("matched_tolerance_ps", matched_tolerance_ps),
         ]:
             if value is not None:
                 params[key] = str(value)
@@ -11742,8 +11748,17 @@ def register_pcb_tools(mcp):
                     "dp_max_uncoupled_length_mils"):
             if key in params and float(params[key]) < 0:
                 return {"ok": False, "reason": f"{key} is 0 or more"}
-        if "matched_tolerance_mils" in params and float(params["matched_tolerance_mils"]) <= 0:
-            return {"ok": False, "reason": "matched_tolerance_mils is more than 0"}
+        for key in ("matched_tolerance_mils", "matched_tolerance_ps"):
+            if key in params and float(params[key]) <= 0:
+                return {"ok": False, "reason": f"{key} is more than 0"}
+        if matched_tolerance_mils is not None and matched_tolerance_ps is not None:
+            return {"ok": False, "reason": "give matched_tolerance_mils or "
+                    "matched_tolerance_ps, not both: a rule uses one unit"}
+        if matched_target is not None:
+            if matched_target.strip():
+                params["matched_target"] = matched_target.strip()
+            else:
+                params["matched_no_target"] = "true"
         # Altium stores the relief angle as one of two values; any other
         # number written there corrupts the rule.
         if relief_angle is not None:

@@ -1543,7 +1543,33 @@ End;
 Function MatchedAsked(Params : String) : Boolean;
 Begin
     Result := (ExtractJsonValue(Params, 'matched_tolerance_mils') <> '')
+        Or (ExtractJsonValue(Params, 'matched_tolerance_ps') <> '')
+        Or (ExtractJsonValue(Params, 'matched_target') <> '')
+        Or (ExtractJsonValue(Params, 'matched_no_target') <> '')
         Or (ExtractJsonValue(Params, 'matched_mode') <> '');
+End;
+
+{ A Matched Lengths target is a net or an xSignal of the board. }
+Function MatchedTargetKnown(Board : IPCB_Board; Target : String) : Boolean;
+Var
+    Mgr : IPCB_PinPairsManager;
+    PP : IPCB_PinPair;
+    I : Integer;
+Begin
+    Result := FindNetByName(Board, Target) <> Nil;
+    If Result Then Exit;
+    Mgr := Board.PinPairsManager;
+    If Mgr = Nil Then Exit;
+    For I := 0 To Mgr.PinPairsCount - 1 Do
+    Begin
+        PP := Mgr.PinPairs[I];
+        If PP = Nil Then Continue;
+        If PP.Name = Target Then
+        Begin
+            Result := True;
+            Exit;
+        End;
+    End;
 End;
 
 { A Matched Lengths rule, kind 4 (eRule_MatchedLengths, written as a       }
@@ -1554,18 +1580,21 @@ End;
 { pairs, the xSignals and the other nets of the scope against each other,   }
 { the default). A write to one of the other three changes nothing. So the  }
 { mode is written through CheckNetsInDiffPair alone and all four are       }
-{ reported as read back. With UseDelayUnits on, Tolerance is a time: 1 ps  }
-{ is held as the number that would be 1000 mil. It is then reported in ps  }
-{ and not as mils, and a tolerance in mils is not written.                  }
+{ reported as read back. UseDelayUnits says which tolerance the rule uses:  }
+{ a length (Tolerance) or a time (DelayTolerance, in seconds). Giving a     }
+{ tolerance in ps switches the rule to time, one in mils to length.         }
 Function RuleExtrasMatched(Board : IPCB_Board; RuleName, Params : String; Var Missed : String) : String;
 Var
     Iter : IPCB_BoardIterator;
     R : IPCB_MatchedNetLengthsConstraint;
-    TolS, ModeS, ModeNow : String;
-    InDelay : Boolean;
+    TolS, DelayS, TargetS, ModeS, ModeNow : String;
+    InDelay, NoTarget : Boolean;
 Begin
     Result := '';
     TolS := ExtractJsonValue(Params, 'matched_tolerance_mils');
+    DelayS := ExtractJsonValue(Params, 'matched_tolerance_ps');
+    TargetS := ExtractJsonValue(Params, 'matched_target');
+    NoTarget := LowerCase(ExtractJsonValue(Params, 'matched_no_target')) = 'true';
     ModeS := LowerCase(ExtractJsonValue(Params, 'matched_mode'));
     Iter := Board.BoardIterator_Create;
     Try
@@ -1577,11 +1606,17 @@ Begin
         Begin
             If (R.RuleKind = 4) And (R.Name = RuleName) Then
             Begin
-                InDelay := R.UseDelayUnits;
-                If (TolS <> '') And InDelay Then
-                    Missed := Missed + '"matched_tolerance_mils",'
-                Else If TolS <> '' Then
+                If DelayS <> '' Then
                 Begin
+                    R.UseDelayUnits := True;
+                    R.DelayTolerance := StrToFloatDef(DelayS, 0) / 1000000000000;
+                    If (Not R.UseDelayUnits)
+                        Or (Abs(R.DelayTolerance * 1000000000000 - StrToFloatDef(DelayS, -1)) > 0.0001) Then
+                        Missed := Missed + '"matched_tolerance_ps",';
+                End;
+                If TolS <> '' Then
+                Begin
+                    R.UseDelayUnits := False;
                     R.Tolerance := MilsToCoordF(StrToFloatDef(TolS, 0));
                     If Not RuleMilsTook(R.Tolerance, TolS) Then Missed := Missed + '"matched_tolerance_mils",';
                 End;
@@ -1590,9 +1625,21 @@ Begin
                     R.CheckNetsInDiffPair := (ModeS = 'within_pair');
                     If R.CheckNetsInDiffPair <> (ModeS = 'within_pair') Then Missed := Missed + '"matched_mode",';
                 End;
+                If NoTarget Or (TargetS <> '') Then
+                Begin
+                    If NoTarget Then TargetS := '';
+                    If (TargetS <> '') And (Not MatchedTargetKnown(Board, TargetS)) Then
+                        Missed := Missed + '"matched_target",'
+                    Else
+                    Begin
+                        R.TargetSourceName := TargetS;
+                        If R.TargetSourceName <> TargetS Then Missed := Missed + '"matched_target",';
+                    End;
+                End;
+                InDelay := R.UseDelayUnits;
                 If R.CheckNetsInDiffPair Then ModeNow := 'within_pair' Else ModeNow := 'group';
                 If InDelay Then
-                    Result := '"matched_tolerance_ps":' + FloatToJsonStr(CoordToMilsF(R.Tolerance) / 1000)
+                    Result := '"matched_tolerance_ps":' + FloatToJsonStr(R.DelayTolerance * 1000000000000)
                 Else
                     Result := '"matched_tolerance_mils":' + FloatToJsonStr(CoordToMilsF(R.Tolerance));
                 Result := Result
@@ -1601,7 +1648,8 @@ Begin
                     + ',"pair_to_pair":' + BoolToJsonStr(R.CheckDiffPairVsDiffPair)
                     + ',"xsignals":' + BoolToJsonStr(R.CheckBetweenXSignals)
                     + ',"other_objects":' + BoolToJsonStr(R.CheckOtherElectricalObjects) + '}'
-                    + ',"matched_use_delay_units":' + BoolToJsonStr(InDelay);
+                    + ',"matched_use_delay_units":' + BoolToJsonStr(InDelay)
+                    + ',"matched_target":"' + EscapeJsonString(R.TargetSourceName) + '"';
                 Break;
             End;
             R := Iter.NextPCBObject;
@@ -25505,22 +25553,24 @@ Begin
         + JsonBool('written', (AgeAfter <> -1) And (AgeAfter <> AgeBefore))));
 End;
 
-{ One xSignal (pin pair) as JSON: its name, lengths in mils, node count, the }
+{ One xSignal (pin pair) as JSON: its name, lengths in mils, its delay in ps }
+{ from the stack-up (DelayTotal is in seconds), node count, the              }
 { pads and parts it runs through as Altium names them, and how many tracks,  }
 { arcs and vias carry it.                                                    }
 Function XSignalJson(Mgr : IPCB_PinPairsManager; PP : IPCB_PinPair; PairIdx : Integer) : String;
 Var
     Name, Items, Item : String;
-    Len, Routed, Unrouted : Double;
+    Len, Routed, Unrouted, Delay : Double;
     Nodes, Prims, I, Oid, Tracks, Vias : Integer;
     Prim : IPCB_Primitive;
 Begin
-    Name := ''; Len := 0; Routed := 0; Unrouted := 0; Nodes := 0; Prims := 0;
+    Name := ''; Len := 0; Routed := 0; Unrouted := 0; Delay := 0; Nodes := 0; Prims := 0;
     Tracks := 0; Vias := 0;
     Try Name := PP.Name; Except End;
     Try Len := PP.Length / 10000; Except End;
     Try Routed := PP.RoutedLength / 10000; Except End;
     Try Unrouted := PP.UnroutedLength / 10000; Except End;
+    Try Delay := PP.DelayTotal; Except End;
     Try Nodes := PP.NodeCount; Except End;
     Try Prims := PP.PrimitivesCount; Except End;
     Items := '';
@@ -25551,6 +25601,7 @@ Begin
         + JsonFloat('length_mils', Len) + ','
         + JsonFloat('routed_length_mils', Routed) + ','
         + JsonFloat('unrouted_length_mils', Unrouted) + ','
+        + JsonFloat('delay_ps', Delay * 1000000000000) + ','
         + JsonInt('node_count', Nodes) + ','
         + JsonInt('track_count', Tracks) + ','
         + JsonInt('via_count', Vias) + ','
