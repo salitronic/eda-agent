@@ -118,8 +118,9 @@ class _Bridge:
     """Answers as the script does: the board section names the file, a pad
     page does not."""
 
-    def __init__(self, board, rules, pads, files=None):
+    def __init__(self, board, rules, pads, files=None, text=None):
         self.board, self.rules, self.pads = str(board), rules, pads
+        self.text = text
         self.files = list(files or [])
         self.pages = 0
 
@@ -130,7 +131,12 @@ class _Bridge:
             return {"objects": []}
         assert command == "pcb.get_layout_model"
         if params["section"] == "board":
-            return {"file": self.files.pop(0) if self.files else self.board}
+            return {"file": self.files.pop(0) if self.files else self.board,
+                    "layers": [{"id": TOP, "kind": "signal"}]}
+        if params["section"] == "text":
+            if self.text is None:  # a script older than the text
+                raise RuntimeError("BAD_SECTION")
+            return {"path": str(self.text), "problem": ""}
         assert params["section"] == "pads"
         if self.pads is None:
             raise RuntimeError("timed out")
@@ -206,3 +212,42 @@ def test_a_board_that_changes_while_its_pads_are_read_is_refused():
     with pytest.raises(WrongBoard, match="Else.PcbDoc"):
         asyncio.run(read_pads(bridge, mine))
     assert bridge.pages == 1
+
+
+def _text(tmp_path, board, more=""):
+    pad = ("|RECORD=Pad|NET=0|COMPONENT={i}|LAYER=TOP|NAME=1|X={x}mil|Y=0mil|XSIZE=20mil|YSIZE=20mil"
+           "|SHAPE=RECTANGLE|HOLESIZE=0mil|ROTATION= 0.00000000000000E+0000|PLATED=FALSE|PADMODE=0"
+           "|OVERRIDEWITHV6_6SHAPES=FALSE|HOLETYPE=0|HOLEWIDTH=0mil"
+           "|HOLEROTATION= 0.00000000000000E+0000")
+    path = tmp_path / "board_text.txt"
+    path.write_bytes("\r\n".join([
+        f"|RECORD=Board|FILENAME={board}", "|RECORD=Net|ID=0|NAME=GND",
+        "|RECORD=Component|ID=0", "|RECORD=Component|ID=1",
+        "|RECORD=Text|COMPONENT=0|DESIGNATOR=True|TEXT=R1",
+        "|RECORD=Text|COMPONENT=1|DESIGNATOR=True|TEXT=C1",
+        pad.format(i=0, x=100), pad.format(i=1, x=110), more]).encode("latin-1"))
+    return path
+
+
+def test_the_pads_come_from_altiums_text_without_a_pad_page(tmp_path):
+    board = tmp_path / "B.PcbDoc"
+    path = _text(tmp_path, board)
+    bridge = _Bridge(board, [], None, text=path)
+    got = asyncio.run(drc_rules.pad_overlaps(bridge, str(board)))
+    assert got == {"checked": True, "pads": 2, "count": 1,
+                   "pairs": [{"a": "R1.1", "b": "C1.1", "net": "GND", "layer": TOP,
+                              "x_mils": 105.0, "y_mils": 0.0}]}
+    assert bridge.pages == 0 and not path.exists()
+
+
+@pytest.mark.parametrize("board_in_text, more", [
+    ("C:/other/Else.PcbDoc", ""),
+    (None, "|RECORD=Pad|LAYER=SOMENEWLAYER|NAME=2"),
+])
+def test_text_it_cannot_use_reads_the_pads_through_the_script(tmp_path, board_in_text, more):
+    board = tmp_path / "B.PcbDoc"
+    path = _text(tmp_path, board_in_text or board, more)
+    bridge = _Bridge(board, [], [_raw("R9", "1", 0)], text=path)
+    got = asyncio.run(read_pads(bridge, str(board)))
+    assert [p.comp for p in got] == ["R9"]
+    assert bridge.pages == 1 and not path.exists()

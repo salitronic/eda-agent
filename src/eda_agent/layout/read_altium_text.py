@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
-"""Tracks and arcs from Altium's own text form of the live board.
+"""Tracks, arcs and pads from Altium's own text form of the live board.
 
 Walking a board from a script costs about 0.26 ms an object in Altium
 before a single property is read, and tracks and arcs are nearly all of a
@@ -16,12 +16,16 @@ Mechanical16 and up, as the very entries the script's copper read sends
 for them; the rest of the board is read through the script. Anything it
 cannot account for (a layer it does not know, a link to nothing) raises
 ``TextUnusable``, and the caller reads those tracks through the script.
+
+Pads come the same way (``pads``), for a check that needs their copper and
+not their solder mask. The script takes about 5 ms a pad: 12.4 s for 2,386
+pads on Altium 26.12.2, where the text took 2.0 s to write.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Iterable
+from typing import Iterable, Optional
 
 #: Altium's internal units in one mil.
 _PER_MIL = 10000
@@ -179,3 +183,153 @@ def tracks_and_arcs(text: str, skip_layers: Iterable[str] = (),
                     "keepout": rec.get("KEEPOUT") == "TRUE", "in_polygon": poured,
                     "pour": pour, "pour_net": pour_net})
     return out
+
+
+# ---------------------------------------------------------------------------
+# Pads
+# ---------------------------------------------------------------------------
+
+_SHAPES = {"ROUND": "round", "RECTANGLE": "rect", "OCTAGONAL": "octagon",
+           "ROUNDEDRECTANGLE": "roundrect"}
+_HOLES = {"0": "round", "1": "square", "2": "slot"}
+_SHAPE_KEY = re.compile(r"(?:TOP|MID\d*|BOT)SHAPE")
+_OFFSET_KEY = re.compile(r"PAD[XY]OFFSET\d+")
+
+#: Altium's V7 ids of the copper layers, as REMOVEDPADS lists them: the top
+#: is this plus 1, mid layer n this plus n + 1, the bottom this plus 0xFFFF.
+_COPPER_ID = 0x01000000
+_REMOVED = re.compile(r"SerializeLayerHash\.Version=2,ClassName=CustomLayerHash,((?:\d+=[01],?)*)")
+
+
+def _copper_keys(layer: str) -> tuple[int, str, tuple[str, ...]]:
+    """Of a copper layer: its V7 id, how its shape and corner keys start,
+    and how its size keys start, the most particular first."""
+    if layer == "TopLayer":
+        return _COPPER_ID + 1, "TOPLAYER", ("TOP",)
+    if layer == "BottomLayer":
+        return _COPPER_ID + 0xFFFF, "BOTTOMLAYER", ("BOT",)
+    if layer.startswith("MidLayer") and layer[8:].isdigit() and 1 <= int(layer[8:]) <= 30:
+        n = int(layer[8:])
+        return _COPPER_ID + n + 1, f"MIDLAYER{n}", ("MID",) if n == 1 else (f"MID{n}", "MID")
+    raise TextUnusable(f"pad copper on {layer}")
+
+
+def _removed_layers(value: str) -> set[int]:
+    """The layers Altium removed an unconnected pad from, by V7 id."""
+    m = _REMOVED.fullmatch(value)
+    if not m:
+        raise TextUnusable(f"removed pads {value[:80]!r}")
+    pairs = (part.split("=") for part in m.group(1).split(",") if part)
+    return {int(layer) for layer, on in pairs if on == "1"}
+
+
+def _pad_size(rec: dict[str, str], axis: str, keys: Iterable[str]) -> int:
+    """A pad's size along one axis: XSIZE where every layer has the same,
+    else the layer's own. Each axis is written its own way."""
+    for key in (f"{axis}SIZE", *(k + axis + "SIZE" for k in keys)):
+        if key in rec:
+            return length(rec[key])
+    raise TextUnusable(f"a pad without {axis}SIZE")
+
+
+def _custom_size(rec: dict[str, str]) -> Optional[tuple[int, int]]:
+    """The width and height of a custom-shaped pad, None for a pad of a
+    plain shape. Its XSIZE and YSIZE are placeholders: the script reports
+    the extent of the outline. Taken from an outline of straight edges
+    centred on the pad only, the one kind compared with the script."""
+    if not any(re.match(r"S\d+\.", k) for k in rec):
+        return None
+    if any(re.match(r"S[1-9]\d*\.", k) for k in rec) or rec["LAYER"] == "MULTILAYER":
+        raise TextUnusable("a pad with several custom shapes")
+    count = int(rec.get("S0.VERTEXCOUNT", 0))
+    if count < 3 or any(rec.get(f"S0.KIND{i}") != "0" for i in range(count)):
+        raise TextUnusable("a custom pad with arcs")
+    size = []
+    for axis in "XY":
+        at = [length(rec[f"S0.V{axis}{i}"]) for i in range(count)]
+        if min(at) != -max(at):
+            raise TextUnusable("a custom pad off its own centre")
+        size.append(max(at) - min(at))
+    return size[0], size[1]
+
+
+def _pad_entry(rec: dict[str, str], signal: list[str], net: str, comp: str) -> dict:
+    layer = layer_name(rec["LAYER"])
+    through = layer == "MultiLayer"
+    if rec["PADMODE"] not in ("0", "1", "2"):
+        raise TextUnusable(f"pad mode {rec['PADMODE']!r}")
+    for key, value in rec.items():
+        # Neither was on any board the text was compared with the script on.
+        if _OFFSET_KEY.fullmatch(key) and length(value):
+            raise TextUnusable("a pad set off from its hole")
+        if _SHAPE_KEY.fullmatch(key):
+            raise TextUnusable("a pad whose shape differs by layer")
+    own = rec["OVERRIDEWITHV6_6SHAPES"] == "TRUE"
+    custom = _custom_size(rec)
+    removed = _removed_layers(rec["REMOVEDPADS"]) if "REMOVEDPADS" in rec else set()
+
+    def on(name: str) -> list:
+        layer_id, prefix, sizes = _copper_keys(name)
+        word = rec[prefix + "SHAPE"] if own else rec["SHAPE"]
+        if word not in _SHAPES:
+            raise TextUnusable(f"pad shape {word!r}")
+        corner = int(rec[prefix + "CRPCT"]) if own else 50
+        w, h = custom or (_pad_size(rec, "X", sizes), _pad_size(rec, "Y", sizes))
+        entry = [name, "custom" if custom else _SHAPES[word], w, h, corner, 0, 0]
+        return entry + [layer_id in removed] if through else entry
+
+    if rec["HOLETYPE"] not in _HOLES:
+        raise TextUnusable(f"hole type {rec['HOLETYPE']!r}")
+    if not rec["NAME"].isascii():
+        raise TextUnusable("a name outside ASCII")
+    return {"comp": comp, "name": rec["NAME"], "x": length(rec["X"]), "y": length(rec["Y"]),
+            "rotation": _number(_angle(rec["ROTATION"])), "layer": layer, "net": net,
+            "simple": rec["PADMODE"] == "0",
+            "top": on("TopLayer")[1:4], "mid": on("MidLayer1")[1:4],
+            "bot": on("BottomLayer")[1:4],
+            "copper": [on(name) for name in (signal if through else [layer])],
+            "hole": length(rec["HOLESIZE"]), "hole_type": _HOLES[rec["HOLETYPE"]],
+            "hole_width": length(rec["HOLEWIDTH"]),
+            "hole_rotation": _number(_angle(rec["HOLEROTATION"])),
+            "plated": rec["PLATED"] == "TRUE"}
+
+
+def pads(text: str, signal: Iterable[str]) -> tuple[str, list[dict]]:
+    """The file of the board the text is of, and its pads as the script's
+    pads read sends them, but for the solder mask (tent, from_hole, mask)
+    and the mode's number. ``signal`` is the board's signal layers, top
+    down: those a through pad has copper on."""
+    signal = list(signal)
+    file = ""
+    nets: dict[str, str] = {}
+    designators: dict[str, str] = {}
+    parts: set[str] = set()
+    found: list[dict[str, str]] = []
+    for rec in records(text):
+        kind = rec.get("RECORD")
+        if kind == "Pad":
+            found.append(rec)
+        elif kind == "Board":
+            file = file or rec.get("FILENAME", "")
+        elif kind == "Net":
+            nets[rec["ID"]] = rec.get("NAME", "")
+        elif kind == "Component":
+            parts.add(rec["ID"])
+        elif kind == "Text" and rec.get("DESIGNATOR") == "True" and "COMPONENT" in rec:
+            designators[rec["COMPONENT"]] = rec.get("TEXT", "")
+    if not all(name.isascii() for name in (*nets.values(), *designators.values())):
+        raise TextUnusable("a name outside ASCII")
+    out = []
+    for rec in found:
+        if "NET" in rec and rec["NET"] not in nets:
+            raise TextUnusable(f"net index {rec['NET']}")
+        if "COMPONENT" in rec and rec["COMPONENT"] not in parts:
+            raise TextUnusable(f"part index {rec['COMPONENT']}")
+        try:
+            out.append(_pad_entry(rec, signal, nets.get(rec.get("NET", ""), ""),
+                                  designators.get(rec.get("COMPONENT", ""), "")))
+        except (KeyError, ValueError) as exc:
+            if isinstance(exc, TextUnusable):
+                raise
+            raise TextUnusable(f"pad record: {exc!r}") from exc
+    return file, out
