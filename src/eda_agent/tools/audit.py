@@ -280,6 +280,59 @@ def _component_class_from_designator(des: str) -> str:
     return _DESIGNATOR_CLASSES.get(prefix, "other")
 
 
+
+def _managed_revision_mismatches(reply: dict[str, Any]) -> dict[str, Any]:
+    """Compare identities read from loaded source sheets, never compiled parts."""
+    rows = reply.get("objects")
+    if not isinstance(rows, list) or "error" in reply or reply.get("ok") is False:
+        return {"ok": False, "reason": "Component identities could not be read",
+                "source": reply}
+    groups: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    unchecked = 0
+    checked = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            unchecked += 1
+            continue
+        fields = ("Designator.Text", "VaultGUID", "ItemGUID", "RevisionGUID")
+        if any(field not in row for field in fields):
+            unchecked += 1
+            continue
+        des, vault, item, revision = (str(row.get(f) or "").strip() for f in fields)
+        # Blank identities belong to local library parts. Partial identities
+        # cannot establish that two parts are revisions of the same item.
+        if not (vault or item or revision):
+            continue
+        if not all((des, vault, item, revision)) or "?" in des:
+            unchecked += 1
+            continue
+        checked += 1
+        key = (des.casefold(), vault.casefold(), item.casefold())
+        groups.setdefault(key, []).append({
+            "designator": des, "vault_guid": vault, "item_guid": item,
+            "revision_guid": revision,
+            "design_item_id": str(row.get("DesignItemId") or ""),
+            "part_id": str(row.get("CurrentPartID") or ""),
+            "sheet": str(row.get("_doc") or ""),
+        })
+    items = []
+    for parts in groups.values():
+        if len({p["revision_guid"].casefold() for p in parts}) > 1:
+            first = parts[0]
+            items.append({"designator": first["designator"],
+                          "vault_guid": first["vault_guid"],
+                          "item_guid": first["item_guid"], "parts": parts})
+    # Keep the bridge's coverage and property diagnostics. An empty finding
+    # list is not proof that unloaded sheets or unreadable identities agree.
+    source = {k: v for k, v in reply.items() if k != "objects"}
+    properties = reply.get("properties") or {}
+    incomplete = (unchecked > 0 or not reply.get("sheets_processed")
+                  or bool(reply.get("sheets_skipped"))
+                  or any(properties.get(k) for k in ("unknown", "failed", "unreadable")))
+    return {"ok": True, "checked": checked, "unchecked": unchecked,
+            "complete": not incomplete, "violations": len(items),
+            "items": items, "source": source}
+
 def register_audit_tools(mcp):
     """Register design-lint / audit tools with the MCP server."""
 
@@ -1093,8 +1146,10 @@ def register_audit_tools(mcp):
         )
 
     @mcp.tool()
-    async def audit_find_designator_collisions() -> dict[str, Any]:
-        """Find schematic components that share a designator across sheets.
+    async def audit_find_designator_collisions(
+        include_managed_revisions: bool = False,
+    ) -> dict[str, Any]:
+        """Find repeated SCH designators.
 
         Annotation should make every designator unique across the project,
         but paste-from-another-sheet operations and post-annotate edits
@@ -1105,6 +1160,13 @@ def register_audit_tools(mcp):
         flattening would auto-disambiguate multichannel instances with
         channel suffixes, hiding the real source-level collision).
 
+        Args:
+            include_managed_revisions: Also read the managed identities on
+                loaded source sheets and report different revisions of the
+                same Workspace item under one designator. Does not update
+                components or choose a latest revision. Load all sheets with
+                proj_load_sheets first for a project-wide check.
+
         Returns:
             Dict with:
               - ``checked``: total components inspected
@@ -1112,12 +1174,29 @@ def register_audit_tools(mcp):
                 more than once
               - ``items``: per-collision `{designator, count, sheets}`
                 where ``sheets`` is a comma-joined sheet-filename list
+              - optional ``managed_revisions``: checked/unchecked identity
+                counts, complete, violations, items with each part's sheet,
+                part ID and revision, and source coverage diagnostics. Its
+                findings are separate from the existing collision count.
         """
         bridge = get_bridge()
-        return await bridge.send_command_async(
-            "audit.find_designator_collisions",
-            {},
-        )
+        result = await bridge.send_command_async(
+            "audit.find_designator_collisions", {})
+        if (not include_managed_revisions or not isinstance(result, dict)
+                or "error" in result or result.get("ok") is False):
+            return result
+        try:
+            reply = await bridge.send_command_async("generic.query_objects", {
+                "scope": "project", "object_type": "eSchComponent", "filter": "",
+                "properties": "Designator.Text,VaultGUID,ItemGUID,RevisionGUID,DesignItemId,CurrentPartID",
+                "limit": "0",
+            }, timeout=300.0)
+            detail = _managed_revision_mismatches(reply) if isinstance(reply, dict) else {
+                "ok": False, "reason": "Component identities could not be read"}
+        except Exception as exc:
+            detail = {"ok": False, "reason": str(exc)}
+        return {**result, "managed_revisions": detail}
+
 
     @mcp.tool()
     async def audit_find_via_antennas() -> dict[str, Any]:
