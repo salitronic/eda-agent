@@ -4689,6 +4689,8 @@ def register_generic_tools(mcp):
         design_item_id: str = "",
         vault: str = "",
         lib_identifier_kind: Optional[int] = None,
+        all_parts: bool = False,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
         """Replace a part on the active sheet with another library part.
 
@@ -4717,13 +4719,21 @@ def register_generic_tools(mcp):
             library_path: .SchLib holding ``new_lib_ref``; swaps the symbol.
             allow_pin_changes: Swap even when pins move or disappear; the
                 wires on those pins are then left unconnected.
-            design_item_id: A Workspace item to swap the part for.
+            design_item_id: A Workspace item to swap the part for, with
+                its revision ("CMP-001-00012-3"), to move a part to it.
             vault: The Workspace name; usually read off managed parts on
                 an open sheet. If refused, ask the user, don't invent it.
             lib_identifier_kind: Load kind, default 4 (VaultName).
+            all_parts: Swap every part of a multi-part device, on all
+                sheets of the focused project. All are compared first, and
+                none is swapped if a pin of any would move.
+            dry_run: Change nothing; the reply has the pins and links as
+                after a swap. Needs ``library_path`` or a Design Item ID.
 
         Returns:
-            ``symbol_replaced``. After a swap: ``pins_kept``,
+            ``symbol_replaced``, and with ``all_parts`` one entry per
+            symbol in ``parts``. After a swap: ``old_design_item_id``,
+            ``old_revision_guid``, ``pins_kept``,
             ``pins_missing``, ``pins_moved``, ``pins_added``,
             ``parameters_not_on_new_symbol`` (old parameters the new
             symbol lacks, not copied), ``unique_id_kept``, and the new
@@ -4737,6 +4747,10 @@ def register_generic_tools(mcp):
         if design_item_id and library_path:
             return {"ok": False, "reason": "give library_path or design_item_id, "
                     "not both; nothing was changed"}
+        if (all_parts or dry_run) and not (design_item_id or library_path):
+            return {"ok": False, "reason": "all_parts and dry_run compare symbols, "
+                    "so they need library_path or design_item_id; "
+                    "nothing was changed"}
         bridge = get_bridge()
         params: dict[str, Any] = {"designator": designator}
         if new_lib_ref:
@@ -4753,6 +4767,11 @@ def register_generic_tools(mcp):
         if library_path:
             params["library_path"] = library_path
             params["allow_pin_changes"] = "true" if allow_pin_changes else "false"
+        if all_parts:
+            from .part_swap import swap_every_part
+            return await swap_every_part(bridge, params, dry_run)
+        if dry_run:
+            params["dry_run"] = "true"
         result = await bridge.send_command_async(
             "generic.replace_component", params
         )

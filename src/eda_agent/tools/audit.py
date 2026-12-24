@@ -1112,12 +1112,25 @@ def register_audit_tools(mcp):
                 more than once
               - ``items``: per-collision `{designator, count, sheets}`
                 where ``sheets`` is a comma-joined sheet-filename list
+              - ``mixed_revisions``: devices whose parts are linked to
+                different library items or revisions, which ERC reports as
+                duplicate designators; proj_replace_component with
+                ``all_parts`` brings them to one. ``mixed_revisions_not_read``
+                has the reason when this could not be checked
         """
+        from .part_swap import mixed_items, placed_parts
+
         bridge = get_bridge()
-        return await bridge.send_command_async(
+        out = await bridge.send_command_async(
             "audit.find_designator_collisions",
             {},
         )
+        if not isinstance(out, dict):
+            return out
+        rows, problem = await placed_parts(bridge, extra=",DesignItemId,RevisionGUID")
+        if problem:
+            return {**out, "mixed_revisions_not_read": problem}
+        return {**out, "mixed_revisions": mixed_items(rows)}
 
     @mcp.tool()
     async def audit_find_via_antennas() -> dict[str, Any]:

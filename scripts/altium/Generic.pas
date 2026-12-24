@@ -15661,10 +15661,13 @@ Begin
         + ',"linked":' + BoolToJsonStr((VaultGuid <> '') And (ItemGuid <> ''));
 End;
 
+{ With DryRun the new symbol is posed and compared without ever going on    }
+{ the sheet, and what the swap would do to the pins is the reply.          }
 Function SwapLoadedSymbol(SchDoc : ISch_Document; OldComp, NewComp : ISch_Component;
-    Designator, LibPath, LibRef : String; AllowPinChanges : Boolean;
+    Designator, LibPath, LibRef : String; AllowPinChanges, DryRun : Boolean;
     RequestId : String) : String;
 Var
+    OldItem, OldRev : String;
     OldMap, NewMap, Rest, Entry, D, V, NV : String;
     Missing, Moved, Added, OldParams, NewParams, Dropped : String;
     OldId, NewId, OldLibRef, UnsavedLibs : String;
@@ -15682,17 +15685,27 @@ Begin
     Try PartId := OldComp.CurrentPartID; Except End;
     Try OldId := OldComp.UniqueId; Except End;
     Try OldLibRef := OldComp.LibReference; Except End;
+    OldItem := ''; OldRev := '';
+    Try OldItem := OldComp.DesignItemId; Except End;
+    Try OldRev := OldComp.RevisionGUID; Except End;
     OldMap := SchPinMap(OldComp);
     OldParams := SchParamNames(OldComp);
 
-    SchBeginEdit(SchDoc, '');
+    { The part goes on before the symbol joins the sheet, as placement does, }
+    { and part 1 too: a loaded symbol shows the part its library showed last. }
+    If PartId < 1 Then PartId := 1;
+    Try NewComp.SetState_CurrentPartID(PartId); Except { written again on the sheet below } End;
+    Try NewComp.CurrentPartID := PartId; Except { written again on the sheet below } End;
+
+    If Not DryRun Then SchBeginEdit(SchDoc, '');
     Try
-        Try SchDoc.AddSchObject(NewComp); Except NoteWriteFailed('swap: add new symbol'); End;
-        SchRegisterObject(SchDoc, NewComp);
-        If PartId > 1 Then
+        If Not DryRun Then
         Begin
-            Try NewComp.CurrentPartID := PartId; Except NoteWriteFailed('swap: CurrentPartID'); End;
+            Try SchDoc.AddSchObject(NewComp); Except NoteWriteFailed('swap: add new symbol'); End;
+            SchRegisterObject(SchDoc, NewComp);
         End;
+        Try NewComp.SetState_CurrentPartID(PartId); Except { the next line writes it too } End;
+        Try NewComp.CurrentPartID := PartId; Except NoteWriteFailed('swap: CurrentPartID'); End;
         Try NewComp.MoveToXY(OldX, OldY); Except NoteWriteFailed('swap: MoveToXY'); End;
         Try NewComp.SetState_Orientation(Orient); Except NoteWriteFailed('swap: Orientation'); End;
         If Mirrored Then
@@ -15741,6 +15754,24 @@ Begin
             If PinMapValue(OldMap, D) = '' Then Added := Added + D + ';';
         End;
 
+        If DryRun Then
+        Begin
+            Result := BuildSuccessResponse(RequestId,
+                '{"success":true,"dry_run":true,"symbol_replaced":false,"designator":"'
+                + EscapeJsonString(Designator)
+                + '","part_id":' + IntToStr(PartId)
+                + ',"old_lib_ref":"' + EscapeJsonString(OldLibRef)
+                + '","old_design_item_id":"' + EscapeJsonString(OldItem)
+                + '","old_revision_guid":"' + EscapeJsonString(OldRev)
+                + '","pins_kept":' + IntToStr(Kept)
+                + ',"pins_missing":[' + NameListJson(Missing)
+                + '],"pins_moved":[' + NameListJson(Moved)
+                + '],"pins_added":[' + NameListJson(Added) + ']'
+                + WorkspaceLinkJson(NewComp) + '}');
+            Try SchServer.DestroySchObject(NewComp); Except End;
+            Exit;
+        End;
+
         If ((Missing <> ';') Or (Moved <> ';')) And (Not AllowPinChanges) Then
         Begin
             Try SchDoc.RemoveSchObject(NewComp); SchRegisterObject(SchDoc, NewComp); Except NoteWriteFailed('swap: take the new symbol back off'); End;
@@ -15762,7 +15793,7 @@ Begin
         End;
     Finally
         { Committed now, even inside a bulk call, for the check below. }
-        SchCommitEdit(SchDoc, 'Edit');
+        If Not DryRun Then SchCommitEdit(SchDoc, 'Edit');
     End;
     { AGAIN AFTER THE COMMIT. Measured: the stamp inside the transaction    }
     { held on one swap and was reminted at PostProcess on another (the new  }
@@ -15794,7 +15825,10 @@ Begin
 
     Result := BuildSuccessResponse(RequestId,
         '{"success":true,"symbol_replaced":true,"designator":"' + EscapeJsonString(Designator)
-        + '","old_lib_ref":"' + EscapeJsonString(OldLibRef)
+        + '","part_id":' + IntToStr(PartId)
+        + ',"old_lib_ref":"' + EscapeJsonString(OldLibRef)
+        + '","old_design_item_id":"' + EscapeJsonString(OldItem)
+        + '","old_revision_guid":"' + EscapeJsonString(OldRev)
         + '","new_lib_ref":"' + EscapeJsonString(LibRef)
         + '","library_path":"' + EscapeJsonString(LibPath)
         + '","pins_kept":' + IntToStr(Kept)
@@ -15810,7 +15844,7 @@ End;
 
 { Swap a placed part's symbol for one from a .SchLib (SwapLoadedSymbol). }
 Function SwapSchSymbol(SchDoc : ISch_Document; OldComp : ISch_Component;
-    Designator, LibPath, LibRef : String; AllowPinChanges : Boolean;
+    Designator, LibPath, LibRef : String; AllowPinChanges, DryRun : Boolean;
     RequestId : String) : String;
 Var
     NewComp : ISch_Component;
@@ -15855,14 +15889,14 @@ Begin
         Exit;
     End;
     Result := SwapLoadedSymbol(SchDoc, OldComp, NewComp, Designator, LibPath, LibRef,
-        AllowPinChanges, RequestId);
+        AllowPinChanges, DryRun, RequestId);
 End;
 
 { Swap a placed part for a Workspace item, loaded by Design Item ID as   }
 { Gen_PlaceSchVaultComponents loads one (SwapLoadedSymbol).             }
 Function SwapVaultSymbol(SchDoc : ISch_Document; OldComp : ISch_Component;
     Designator, Vault, DesignItemId : String; Kind : Integer;
-    AllowPinChanges : Boolean; RequestId : String) : String;
+    AllowPinChanges, DryRun : Boolean; RequestId : String) : String;
 Var
     NewComp : ISch_Component;
     VaultName, Note : String;
@@ -15895,7 +15929,7 @@ Begin
         Exit;
     End;
     Result := SwapLoadedSymbol(SchDoc, OldComp, NewComp, Designator, VaultName,
-        DesignItemId, AllowPinChanges, RequestId);
+        DesignItemId, AllowPinChanges, DryRun, RequestId);
 End;
 
 {..............................................................................}
@@ -15905,18 +15939,17 @@ End;
 { Without either: relinks the part to another library item, leaving its      }
 { symbol.                                                                     }
 { Params: designator, new_lib_ref, new_library, library_path, design_item_id, }
-{         vault, lib_identifier_kind, allow_pin_changes                       }
+{         vault, lib_identifier_kind, allow_pin_changes, sheet_path,          }
+{         location_x and location_y (one part of a multi-part device), dry_run }
 {..............................................................................}
 
 Function Gen_ReplaceComponent(Params : String; RequestId : String) : String;
 Var
     AmbigTotal : Integer;
-    Designator, NewLibRef, NewLibrary, LibPath, ItemId : String;
+    Designator, NewLibRef, NewLibrary, LibPath, ItemId, SheetPath, LocX, LocY : String;
     SchDoc : ISch_Document;
-    Iterator : ISch_Iterator;
-    Obj : ISch_GraphicalObject;
-    Comp, Target : ISch_Component;
-    Found : Boolean;
+    Target : ISch_Component;
+    Found, DryRun, AllowPins : Boolean;
 Begin
     Designator := ExtractJsonValue(Params, 'designator');
     NewLibRef := ExtractJsonValue(Params, 'new_lib_ref');
@@ -15935,76 +15968,77 @@ Begin
             'new_lib_ref, or design_item_id for a Workspace item, is required');
         Exit;
     End;
+    SheetPath := ExtractJsonValue(Params, 'sheet_path');
+    LocX := ExtractJsonValue(Params, 'location_x');
+    LocY := ExtractJsonValue(Params, 'location_y');
+    AllowPins := ExtractJsonValue(Params, 'allow_pin_changes') = 'true';
+    DryRun := ExtractJsonValue(Params, 'dry_run') = 'true';
+    If DryRun And (LibPath = '') And (ItemId = '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'dry_run compares pins, so it needs library_path or design_item_id');
+        Exit;
+    End;
 
-    SchDoc := SchServer.GetCurrentSchDocument;
+    SchDoc := Nil;
+    If SheetPath <> '' Then
+    Begin
+        Try SchDoc := SchServer.GetSchDocumentByPath(SheetPath); Except SchDoc := Nil; End;
+        If SchDoc = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'SHEET_NOT_LOADED',
+                'No SchDoc loaded at ' + SheetPath);
+            Exit;
+        End;
+    End
+    Else
+        SchDoc := SchServer.GetCurrentSchDocument;
     If SchDoc = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC', 'No schematic document is active');
         Exit;
     End;
-    { A multi-part device gives every sub-part the same designator, so a
-      first-match here wrote whichever symbol the iterator reached and
-      called it success. Refuse instead, and hand back the candidates. }
+    { A multi-part device gives every sub-part the same designator, so
+      without a location the candidates are handed back. }
     AmbigTotal := SchComponentCount(SchDoc, Designator);
-    If AmbigTotal > 1 Then
+    If (AmbigTotal > 1) And ((LocX = '') Or (LocY = '')) Then
     Begin
         Result := AmbiguousDesignator(SchDoc, Designator, AmbigTotal, RequestId);
         Exit;
     End;
 
-
-    Found := False;
-    Iterator := SchDoc.SchIterator_Create;
-    Iterator.AddFilter_ObjectSet(MkSet(eSchComponent));
-
-    Obj := Iterator.FirstSchObject;
-    While Obj <> Nil Do
+    Target := SchComponentAt(SchDoc, Designator, LocX, LocY);
+    Found := Target <> Nil;
+    If Found And (LibPath = '') And (ItemId = '') Then
     Begin
+        SchBeginEdit(SchDoc, '');
         Try
-            Comp := Obj;   // cast through the strongly-typed local so
-                           // Comp.Designator.Text resolves correctly
-            If (Comp.Designator.Text = Designator) And ((LibPath <> '') Or (ItemId <> '')) Then
-            Begin
-                Target := Comp;
-                Found := True;
-            End
-            Else If Comp.Designator.Text = Designator Then
-            Begin
-                SchBeginEdit(SchDoc, '');
-                Comp.LibReference := NewLibRef;
-                { DesignItemId must follow the new library reference or
-                  the part keeps re-matching against the OLD library item
-                  and shows <Not Found> after a re-link. Measured: a
-                  replace that updated only LibReference/SourceLibraryName
-                  left every re-linked part in that state. }
-                Try Comp.DesignItemId := NewLibRef; Except NoteWriteFailed('replace: DesignItemId'); End;
-                If NewLibrary <> '' Then
-                    Comp.SourceLibraryName := NewLibrary;
-                SchEndEdit(SchDoc, 'Edit');
-                Found := True;
-            End;
-        Except
-            { An object that is not a component has no Designator: skip it. }
+            Target.LibReference := NewLibRef;
+            { DesignItemId must follow the new library reference or
+              the part keeps re-matching against the OLD library item
+              and shows <Not Found> after a re-link. Measured: a
+              replace that updated only LibReference/SourceLibraryName
+              left every re-linked part in that state. }
+            Try Target.DesignItemId := NewLibRef; Except NoteWriteFailed('replace: DesignItemId'); End;
+            If NewLibrary <> '' Then
+                Target.SourceLibraryName := NewLibrary;
+        Finally
+            SchEndEdit(SchDoc, 'Edit');
         End;
-        { A Break inside the Try would not leave the loop. }
-        If Found Then Break;
-        Obj := Iterator.NextSchObject;
     End;
-    SchDoc.SchIterator_Destroy(Iterator);
 
     If Found And (ItemId <> '') Then
     Begin
         Result := SwapVaultSymbol(SchDoc, Target, Designator,
             ExtractJsonValue(Params, 'vault'), ItemId,
             StrToIntDef(ExtractJsonValue(Params, 'lib_identifier_kind'), LIB_IDENT_KIND_VAULT_NAME),
-            ExtractJsonValue(Params, 'allow_pin_changes') = 'true', RequestId);
+            AllowPins, DryRun, RequestId);
         Exit;
     End;
     If Found And (LibPath <> '') Then
     Begin
-        { After the iterator is gone: the swap adds and removes parts. }
         Result := SwapSchSymbol(SchDoc, Target, Designator, LibPath, NewLibRef,
-            ExtractJsonValue(Params, 'allow_pin_changes') = 'true', RequestId);
+            AllowPins, DryRun, RequestId);
         Exit;
     End;
 

@@ -498,7 +498,7 @@ _RECIPES: tuple[dict[str, Any], ...] = (
             "reads each back, with dry_run to preview. It changes the link "
             "only; app_update_from_libraries then brings the drawn symbol "
             "and parameters in line. proj_replace_component swaps the "
-            "symbol itself."),
+            "symbol itself, all_parts for every part of a device."),
     },
     {
         "task": "Mirror or flip a placed schematic component",

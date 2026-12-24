@@ -29,8 +29,10 @@ def test_a_library_path_goes_to_the_swap():
     body = _fns()["Gen_ReplaceComponent"]
     assert "ExtractJsonValue(Params, 'library_path')" in body
     swap = body.index("Result := SwapSchSymbol(")
-    # After the iterator is destroyed: the swap adds and removes parts.
-    assert body.index("SchDoc.SchIterator_Destroy(Iterator);") < swap
+    # Found by a function that has let go of its iterator: the swap adds
+    # and removes parts.
+    assert body.index("Target := SchComponentAt(") < swap
+    assert "SchIterator_Create" not in body
 
 
 def test_the_relink_says_the_symbol_stayed():
@@ -96,8 +98,34 @@ def test_the_swap_is_defined_before_its_caller():
 def test_a_design_item_id_goes_to_the_workspace_swap():
     body = _fns()["Gen_ReplaceComponent"]
     assert "ExtractJsonValue(Params, 'design_item_id')" in body
-    assert body.index("SchDoc.SchIterator_Destroy(Iterator);") < body.index(
+    assert body.index("Target := SchComponentAt(") < body.index(
         "Result := SwapVaultSymbol(")
+
+
+def test_the_part_is_set_before_the_symbol_joins_the_sheet():
+    """A loaded symbol shows the part its library showed last, part 1 of a
+    device included, and one set only after the add leaves the netlist
+    with every pin on every part."""
+    body = _fns()["SwapLoadedSymbol"]
+    first = body.index("NewComp.CurrentPartID := PartId;")
+    assert first < body.index("SchDoc.AddSchObject(NewComp);")
+    assert "If PartId > 1" not in body
+
+
+def test_a_dry_run_never_puts_the_symbol_on_the_sheet():
+    body = _fns()["SwapLoadedSymbol"]
+    add = body.index("SchDoc.AddSchObject(NewComp);")
+    assert "If Not DryRun Then" in body[add - 120:add]
+    reply = body.index('"dry_run":true')
+    assert reply < body.index("SchDoc.RemoveSchObject(")
+    assert "Exit;" in body[reply:body.index("SchDoc.RemoveSchObject(")]
+
+
+def test_one_part_of_a_device_is_chosen_by_location():
+    body = _fns()["Gen_ReplaceComponent"]
+    assert "SchComponentAt(SchDoc, Designator, LocX, LocY)" in body
+    refuse = body.index("AmbiguousDesignator(")
+    assert "(LocX = '') Or (LocY = '')" in body[refuse - 200:refuse]
 
 
 def test_replicate_reports_success_when_the_id_was_kept():
