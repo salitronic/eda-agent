@@ -347,6 +347,21 @@ def recover(workspace_dir, pid: int, command: str, request_id: str,
 ORPHAN_GRACE_S = 5.0
 
 
+#: The ids the loop ran while another program kept their request file from
+#: being deleted, upper case, each between pipes (Main.pas TakeRequestFile).
+TAKEN_FILE = "taken_requests.txt"
+
+
+def left_undeleted(workspace_dir, request_id: str) -> bool:
+    """Whether the loop took this request but could not delete its file."""
+    try:
+        text = (Path(workspace_dir) / TAKEN_FILE).read_text(
+            encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return f"|{request_id.upper()}|" in text
+
+
 def halted_request(workspace_dir) -> str:
     """The id of the request a halted handler left behind, or "".
 
@@ -362,8 +377,9 @@ def halted_request(workspace_dir) -> str:
         return ""
     for marker in markers:
         rid = marker.stem[len("progress_"):]
-        if ((folder / f"request_{rid}.json").exists()
-                or (folder / f"response_{rid}.json").exists()):
+        if (folder / f"response_{rid}.json").exists() or (
+                (folder / f"request_{rid}.json").exists()
+                and not left_undeleted(folder, rid)):
             continue
         try:
             stamp = marker.stat().st_mtime

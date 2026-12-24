@@ -2080,10 +2080,13 @@ class AltiumBridge:
         workspace_dir = self.config.workspace_dir
         request_path = self._request_path(request.id)
         withdrawn = False
+        from .script_crash import left_undeleted
         try:
             if request_path.exists():
+                # Asked first: the loop drops the id once the file is gone.
+                taken = left_undeleted(workspace_dir, request.id)
                 request_path.unlink()
-                withdrawn = True
+                withdrawn = not taken
         except OSError:
             withdrawn = False
         details = exc.details if isinstance(exc.details, dict) else {}

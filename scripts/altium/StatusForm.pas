@@ -3721,8 +3721,8 @@ Begin
 
     // Read the request file
     RequestContent := ReadFileContent(RequestPath);
-    // Remove the request file regardless of read outcome so we never reprocess
-    DeleteFile(RequestPath);
+    // Remove the request file regardless of read outcome, so it runs once
+    TakeRequestFile(RequestPath, RequestId);
 
     If RequestContent = '' Then
     Begin

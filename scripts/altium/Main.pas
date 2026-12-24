@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.24.1';
+    SCRIPT_VERSION = '2026.12.24.2';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -287,6 +287,10 @@ Var
     HoldStartTick : Integer;
     LastDoneTick : Integer;
     JustPicked : Boolean;
+
+    { Requests already run whose file could not be deleted: ids in upper  }
+    { case, each between pipes. See TakeRequestFile.                      }
+    StuckRequests : String;
 
     { Silent cast-failure counter, incremented every time a defensive       }
     { Try/Except in an iteration helper swallows an interface cast that      }
@@ -3819,6 +3823,55 @@ Begin
     End;
 End;
 
+{ Requests that ran and whose file is still on disk. The list is kept in a  }
+{ file as well, so a restarted loop does not run them again.                }
+Function StuckRequestsPath(Dummy : Integer) : String;
+Begin
+    Result := WorkspaceDir + 'taken_requests.txt';
+End;
+
+Function IsStuckRequest(IdPart : String) : Boolean;
+Begin
+    Result := (StuckRequests <> '')
+        And (Pos('|' + UpperCase(IdPart) + '|', StuckRequests) > 0);
+End;
+
+Procedure SaveStuckRequests(Dummy : Integer);
+Begin
+    Try
+        If StuckRequests <> '' Then
+            WriteFileContent(StuckRequestsPath(0), StuckRequests)
+        Else If FileExists(StuckRequestsPath(0)) Then
+            DeleteFile(StuckRequestsPath(0));
+    Except End;
+End;
+
+{ Remove a request file that has been read. DeleteFile answers False, and    }
+{ raises nothing, while another program holds the file open without sharing  }
+{ deletion; the id is then remembered and the scan passes the file over, so  }
+{ a request is never run twice.                                              }
+Procedure TakeRequestFile(FilePath : String; IdPart : String);
+Begin
+    Try DeleteFile(FilePath); Except End;
+    If Not FileExists(FilePath) Then Exit;
+    If IsStuckRequest(IdPart) Then Exit;
+    If StuckRequests = '' Then StuckRequests := '|';
+    StuckRequests := StuckRequests + UpperCase(IdPart) + '|';
+    SaveStuckRequests(0);
+    AppendLog(FormatLogStamp(0) + ',0,_request_not_deleted,' + IdPart + ',0,');
+End;
+
+{ Try again to delete a request file that was passed over. }
+Procedure RetryStuckRequest(FilePath : String; IdPart : String);
+Begin
+    Try DeleteFile(FilePath); Except End;
+    If FileExists(FilePath) Then Exit;
+    StuckRequests := StringReplace(StuckRequests, '|' + UpperCase(IdPart) + '|', '|',
+        MkSet(rfReplaceAll));
+    If StuckRequests = '|' Then StuckRequests := '';
+    SaveStuckRequests(0);
+End;
+
 { Pick up the next request. Python writes per-request file request_<id>.json.}
 { The script enumerates request_*.json files via FindFiles (the documented   }
 { Altium DelphiScript helper; SysUtils FindFirst is not exposed to scripts)  }
@@ -4065,7 +4118,9 @@ Begin
                (UpperCase(Copy(Name, NameLen - 4, 5)) = '.JSON') Then
             Begin
                 IdPart := Copy(Name, 9, NameLen - 13);
-                If IsValidRequestId(IdPart) Then
+                If IsStuckRequest(IdPart) Then
+                    RetryStuckRequest(WorkspaceDir + Name, IdPart)
+                Else If IsValidRequestId(IdPart) Then
                 Begin
                     Tag := 'legacy';
                     Seq := '';
@@ -4208,7 +4263,12 @@ Procedure CleanupOrphanRequests(Dummy : Integer);
 Var
     Files, Flags : TStringList;
     I, Purged : Integer;
+    Name : String;
 Begin
+    { What the loop before this one ran and could not delete. }
+    StuckRequests := '';
+    If FileExists(StuckRequestsPath(0)) Then
+        StuckRequests := Trim(ReadFileContent(StuckRequestsPath(0)));
     { A new loop starts with no tool call holding the turn. }
     HoldCall := '';
     DocOwners := '';
@@ -4229,10 +4289,12 @@ Begin
     Try
         FindFiles(WorkspaceDir, 'request_*.json', 63, False, Files);
         For I := 0 To Files.Count - 1 Do
-            Try
-                DeleteFile(Files[I]);
-                Inc(Purged);
-            Except End;
+        Begin
+            { One that cannot be deleted is passed over, not run. }
+            Name := ExtractFileName(Files[I]);
+            TakeRequestFile(WorkspaceDir + Name, Copy(Name, 9, Length(Name) - 13));
+            Inc(Purged);
+        End;
         Flags := TStringList.Create;
         Try
             FindFiles(WorkspaceDir, 'callend_*.flag', 63, False, Flags);

@@ -59,6 +59,8 @@ SESSION = {
     "SlotSession", "SlotStartTick", "QueueNoteTick",
     # The tool call holding the turn, and when its last command finished.
     "HoldCall", "HoldStartTick", "LastDoneTick", "JustPicked",
+    # Requests already run whose file could not be deleted yet.
+    "StuckRequests",
     # Dashboard.
     "AltiumUiLanguage", "CurrentUiLanguage", "LanguageMode", "LastNoticeText",
     "CopyCommandDone",
