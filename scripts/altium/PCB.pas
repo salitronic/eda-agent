@@ -534,6 +534,170 @@ Begin
     End;
 End;
 
+{ The class of one kind named Name, built-in ones included, or Nil. }
+Function FindClassOfKind(Board : IPCB_Board; Name : String; Kind : Integer) : IPCB_ObjectClass;
+Var
+    Iter : IPCB_BoardIterator;
+    Cls : IPCB_ObjectClass;
+    Found : Boolean;
+Begin
+    Result := Nil;
+    Found := False;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.SetState_FilterAll;
+        Iter.AddFilter_ObjectSet(MkSet(eClassObject));
+        Cls := Iter.FirstPCBObject;
+        While (Cls <> Nil) And (Not Found) Do
+        Begin
+            If (Cls.MemberKind = Kind) And (Cls.Name = Name) Then
+            Begin
+                Result := Cls;
+                Found := True;
+            End
+            Else
+                Cls := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
+{..............................................................................}
+{ PCB_ReduceClass - take members out of a net or component class, or delete  }
+{ the class. The nets and parts themselves stay. Params: name; kind (net or  }
+{ component); members (comma separated) or delete=true.                      }
+{..............................................................................}
+Function PCB_ReduceClass(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    Cls : IPCB_ObjectClass;
+    Net : IPCB_Net;
+    Comp : IPCB_Component;
+    ClassName, KindStr, Remaining, Member, Quoted : String;
+    Removed, NotMembers, NotRemoved : String;
+    Kind, P, Count : Integer;
+    Whole, IsIn, StillIn : Boolean;
+Begin
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+    ClassName := ExtractJsonValue(Params, 'name');
+    KindStr := LowerCase(ExtractJsonValue(Params, 'kind'));
+    Whole := LowerCase(ExtractJsonValue(Params, 'delete')) = 'true';
+    Remaining := ExtractJsonValue(Params, 'members');
+    If (ClassName = '') Or ((KindStr <> 'net') And (KindStr <> 'component'))
+        Or ((Not Whole) And (Trim(Remaining) = '')) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+            'name, kind (net or component), and members or delete are required');
+        Exit;
+    End;
+    Kind := eClassMemberKind_Net;
+    If KindStr = 'component' Then Kind := eClassMemberKind_Component;
+    Cls := FindClassOfKind(Board, ClassName, Kind);
+    If Cls = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_CLASS',
+            'The board has no ' + KindStr + ' class named ' + ClassName);
+        Exit;
+    End;
+    If Cls.SuperClass Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'SUPER_CLASS',
+            '"' + ClassName + '" is a built-in class; Altium fills it by itself');
+        Exit;
+    End;
+
+    If Whole Then
+    Begin
+        PcbBeginEdit(0);
+        Try
+            Board.RemovePCBObject(Cls);
+        Finally
+            PcbEndEdit(0);
+        End;
+        MarkDocDirtyByPath(Board.FileName);
+        StillIn := FindClassOfKind(Board, ClassName, Kind) <> Nil;
+        Result := BuildSuccessResponse(RequestId, '{"class_name":"' + EscapeJsonString(ClassName)
+            + '","deleted":' + BoolToJsonStr(Not StillIn) + '}');
+        Exit;
+    End;
+
+    Removed := '';
+    NotMembers := '';
+    NotRemoved := '';
+    Count := 0;
+    PcbBeginEdit(0);
+    Try
+        While Remaining <> '' Do
+        Begin
+            P := Pos(',', Remaining);
+            If P > 0 Then
+            Begin
+                Member := Trim(Copy(Remaining, 1, P - 1));
+                Remaining := Copy(Remaining, P + 1, Length(Remaining));
+            End
+            Else
+            Begin
+                Member := Trim(Remaining);
+                Remaining := '';
+            End;
+            If Member = '' Then Continue;
+            Quoted := '"' + EscapeJsonString(Member) + '"';
+            Net := Nil;
+            Comp := Nil;
+            IsIn := False;
+            StillIn := False;
+            If KindStr = 'net' Then
+            Begin
+                Net := FindNetByName(Board, Member);
+                If Net <> Nil Then IsIn := Cls.IsMember(Net);
+                If IsIn Then
+                Begin
+                    Cls.RemoveMember(Net);
+                    StillIn := Cls.IsMember(Net);
+                End;
+            End
+            Else
+            Begin
+                Comp := Board.GetPcbComponentByRefDes(Member);
+                If Comp <> Nil Then IsIn := Cls.IsMember(Comp);
+                If IsIn Then
+                Begin
+                    Cls.RemoveMember(Comp);
+                    StillIn := Cls.IsMember(Comp);
+                End;
+            End;
+            If Not IsIn Then
+            Begin
+                If NotMembers <> '' Then NotMembers := NotMembers + ',';
+                NotMembers := NotMembers + Quoted;
+            End
+            Else If StillIn Then
+            Begin
+                If NotRemoved <> '' Then NotRemoved := NotRemoved + ',';
+                NotRemoved := NotRemoved + Quoted;
+            End
+            Else
+            Begin
+                If Removed <> '' Then Removed := Removed + ',';
+                Removed := Removed + Quoted;
+                Inc(Count);
+            End;
+        End;
+    Finally
+        PcbEndEdit(0);
+    End;
+    If Count > 0 Then MarkDocDirtyByPath(Board.FileName);
+    Result := BuildSuccessResponse(RequestId, '{"class_name":"' + EscapeJsonString(ClassName)
+        + '","removed":[' + Removed + '],"not_members":[' + NotMembers
+        + '],"not_removed":[' + NotRemoved + ']}');
+End;
+
 { The user component classes Comp is in, each name followed by a pipe. The  }
 { built-in superclasses (All Components, Top Side Components...) follow the  }
 { part by themselves and are left out.                                       }
@@ -36021,6 +36185,7 @@ Begin
         'create_net_class':        Result := PCB_CreateNetClass(Params, RequestId);
         'get_component_classes':   Result := PCB_GetComponentClasses(Params, RequestId);
         'create_component_class':  Result := PCB_CreateComponentClass(Params, RequestId);
+        'reduce_class':            Result := PCB_ReduceClass(Params, RequestId);
         'get_design_rules':        Result := PCB_GetDesignRules(Params, RequestId);
         'get_rule_properties':     Result := PCB_GetRuleProperties(Params, RequestId);
         'set_rule_properties':     Result := PCB_SetRuleProperties(Params, RequestId);

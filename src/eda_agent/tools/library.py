@@ -513,7 +513,7 @@ def _payload_safe(value: object) -> str:
 #: id: the id, its position guard and every field the id writer takes.
 _PAD_CALL_FIELDS = (
     "footprint_name", "library_path", "units", "id", "x_mm", "y_mm",
-    "x_size", "y_size", "bottom_x_size", "bottom_y_size", "shape",
+    "x_size", "y_size", "bottom_x_size", "bottom_y_size", "shape", "bottom_shape",
     "corner_radius_pct", "stack_mode", "rotation", "hole_type", "hole_size",
     "hole_width", "hole_rotation", "plated", "paste_expansion",
     "paste_manual", "mask_expansion", "mask_bottom_expansion",
@@ -9039,6 +9039,7 @@ def register_library_tools(mcp):
         bottom_x_size: Optional[float] = None,
         bottom_y_size: Optional[float] = None,
         shape: Optional[str] = None,
+        bottom_shape: Optional[str] = None,
         corner_radius_pct: Optional[float] = None,
         stack_mode: Optional[str] = None,
         rotation: Optional[float] = None,
@@ -9092,7 +9093,10 @@ def register_library_tools(mcp):
             x_size, y_size: Copper size (top size on a stacked pad).
             bottom_x_size, bottom_y_size: Bottom size; makes the pad
                 top-middle-bottom.
-            shape: "round", "rectangular", "octagonal" or "roundrect".
+            shape: "round", "rectangular", "octagonal" or "roundrect", on
+                every copper layer the pad has.
+            bottom_shape: Another shape for the bottom alone; makes the
+                pad top-middle-bottom.
             corner_radius_pct: Roundrect corner, 0 to 100 % of half the
                 shorter side; 25 when roundrect and not given.
             stack_mode: "simple" or "top-middle-bottom", written first.
@@ -9124,7 +9128,8 @@ def register_library_tools(mcp):
 
         Returns:
             ``pads_changed``, ``pads_with_a_failed_write``, ``note`` and
-            ``pads`` as read back (sizes, shape, corner, stack, rotation,
+            ``pads`` as read back (sizes, shape, ``middle_shape`` and
+            ``bottom_shape`` of a stacked pad, corner, stack, rotation,
             hole, plating, expansions and their state, flags,
             ``all_writes_ran``); by id also ``rows`` and ``repeats``.
         """
@@ -9206,6 +9211,8 @@ def register_library_tools(mcp):
                 params[key] = float(value)
         if shape is not None:
             params["shape"] = shape
+        if bottom_shape is not None:
+            params["bottom_shape"] = bottom_shape
         if corner_radius_pct is not None:
             params["corner_radius_pct"] = float(corner_radius_pct)
         if stack_mode is not None:
@@ -9244,7 +9251,7 @@ def register_library_tools(mcp):
         Each row names its pad by ``id`` (from ``lib_get_pad_geometry``)
         and carries the fields to write, under the names
         ``lib_set_pad_properties`` uses: x_size, y_size, bottom_x_size,
-        bottom_y_size, shape, corner_radius_pct, stack_mode, rotation,
+        bottom_y_size, shape, bottom_shape, corner_radius_pct, stack_mode, rotation,
         hole_type, hole_size, hole_width, hole_rotation, plated,
         paste_expansion, paste_manual, mask_expansion,
         mask_bottom_expansion, mask_separate, mask_manual,
@@ -9284,7 +9291,7 @@ def register_library_tools(mcp):
                    "x_mm", "y_mm"}
         flags = {"plated", "paste_manual", "mask_separate", "mask_manual",
                  "mask_from_hole_edge", "paste_top_enabled", "clear_name"}
-        words = {"id", "shape", "stack_mode", "hole_type", "new_name",
+        words = {"id", "shape", "bottom_shape", "stack_mode", "hole_type", "new_name",
                  "mask_shape", "paste_shape"}
         known = lengths | numbers | flags | words
         ops = []

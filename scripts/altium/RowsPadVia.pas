@@ -706,9 +706,7 @@ Begin
     Else If Shape <> '' Then
     Begin
         Try
-            If Shape = 'rectangular' Then Pad.TopShape := eRectangular
-            Else If Shape = 'octagonal' Then Pad.TopShape := eOctagonal
-            Else Pad.TopShape := eRounded;
+            If Not SetPadPlainShape(Pad, Shape) Then Ok := False;
         Except Ok := False; End;
     End;
     If Rot <> '' Then Try Pad.Rotation := RowsAngleDeg(Rot); Except Ok := False; End;

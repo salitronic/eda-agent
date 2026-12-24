@@ -566,6 +566,8 @@ GAPS: dict[str, str] = {
     "pcb_add_testpoints_for_net_class": "test point footprints need placing from a library",
     "pcb_get_component_classes": "KiCad component classes come from rules and fields; no tool reads them yet",
     "pcb_create_component_class": "KiCad component classes come from rules and fields; no tool sets them yet",
+    "pcb_remove_from_class": "kicad_set_net_classes writes a class's nets; no tool takes single ones out yet",
+    "pcb_delete_class": "kicad_set_net_classes writes net classes; no tool deletes one yet",
     "pcb_audit_pad_center_connected": "not ported to the KiCad item model",
     "pcb_pours_at": "point-in-zone query not written",
     "pcb_find_dominant_rule": "per-item rule resolution has no API; not written from files",

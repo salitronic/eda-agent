@@ -1665,6 +1665,57 @@ Begin
     End;
 End;
 
+{ A round, rectangular or octagonal pad, on every copper layer: TopShape is }
+{ the whole of a simple pad, and the top alone of a stacked one.            }
+{ True when each reads back.                                                }
+Function SetPadPlainShape(Pad : IPCB_Pad; Shape : String) : Boolean;
+Var
+    Wanted : TShape;
+Begin
+    Wanted := eRounded;
+    If Shape = 'rectangular' Then Wanted := eRectangular
+    Else If Shape = 'octagonal' Then Wanted := eOctagonal;
+    Pad.TopShape := Wanted;
+    If Pad.Mode <> ePadMode_Simple Then
+    Begin
+        Pad.MidShape := Wanted;
+        Pad.BotShape := Wanted;
+        Result := (Pad.TopShape = Wanted) And (Pad.MidShape = Wanted)
+            And (Pad.BotShape = Wanted);
+    End
+    Else
+        Result := (Pad.TopShape = Wanted);
+End;
+
+{ The bottom copper alone of a stacked pad. Pct is a roundrect's corner. }
+Function SetPadBottomShape(Pad : IPCB_Pad; Shape : String; Pct : Integer) : Boolean;
+Var
+    Wanted : TShape;
+Begin
+    Wanted := eRounded;
+    If Shape = 'rectangular' Then Wanted := eRectangular
+    Else If Shape = 'octagonal' Then Wanted := eOctagonal
+    Else If Shape = 'roundrect' Then Wanted := eRoundedRectangular;
+    If Shape = 'roundrect' Then
+    Begin
+        Pad.SetState_StackShapeOnLayer(eBottomLayer, Wanted);
+        Pad.SetState_StackCRPctOnLayer(eBottomLayer, Pct);
+    End
+    Else
+        Pad.BotShape := Wanted;
+    Result := (Pad.BotShape = Wanted);
+End;
+
+{ The shape word of one copper shape. }
+Function PadShapeWord(Shape : TShape) : String;
+Begin
+    Result := 'round';
+    If Shape = eRectangular Then Result := 'rectangular'
+    Else If Shape = eOctagonal Then Result := 'octagonal'
+    Else If Shape = eRoundedRectangular Then Result := 'roundrect'
+    Else If ShapeIsCustom(Shape) Then Result := 'custom';
+End;
+
 { The shape words every pad writer takes: round, rectangular, octagonal
   and roundrect. Case and surrounding spaces are ignored, and the rounded
   rectangle spellings roundrectangle, roundedrect and rounded_rectangular
@@ -14516,14 +14567,21 @@ Begin
                 + 'side; nothing was changed');
             Exit;
         End;
-        If (Shape <> '') And (Shape <> 'roundrect') Then
+        If (Shape <> '') And (Shape <> 'roundrect')
+            And (CanonicalPadShape(PadArg(Src, IsOp, 'bottom_shape')) <> 'roundrect') Then
         Begin
             Code := 'BAD_PARAM';
             Result := ('corner_radius_pct needs shape roundrect; nothing was changed');
             Exit;
         End;
     End;
-    If (Shape = 'roundrect') And (CornerPct < 0) Then CornerPct := 25;
+    Shape := CanonicalPadShape(PadArg(Src, IsOp, 'bottom_shape'));
+    If Copy(Shape, 1, 1) = '?' Then
+    Begin
+        Code := 'INVALID_SHAPE';
+        Result := 'bottom_' + PadShapeRefusal(Copy(Shape, 2, Length(Shape)));
+        Exit;
+    End;
     StackStr := LowerCase(PadArg(Src, IsOp, 'stack_mode'));
     If (StackStr <> '') And (StackStr <> 'simple') And (StackStr <> 'top-middle-bottom') Then
     Begin
@@ -14532,10 +14590,10 @@ Begin
         Exit;
     End;
     If (StackStr = 'simple') And ((PadArg(Src, IsOp, 'bottom_x_size') <> '')
-        Or (PadArg(Src, IsOp, 'bottom_y_size') <> '')) Then
+        Or (PadArg(Src, IsOp, 'bottom_y_size') <> '') Or (Shape <> '')) Then
     Begin
         Code := 'BAD_PARAM';
-        Result := ('A simple pad has one size: a bottom size needs top-middle-bottom; '
+        Result := ('A simple pad has one size and shape: a bottom one needs top-middle-bottom; '
             + 'nothing was changed');
         Exit;
     End;
@@ -14593,7 +14651,7 @@ End;
 Function ApplyPadEdit(Pad : IPCB_Pad; Src : String; IsOp : Boolean; XOrg : Integer;
     YOrg : Integer; UnitsStr : String; MayMove : Boolean; Var Notes : String) : Boolean;
 Var
-    Str, Shape, CornerStr, StackStr, NewName, XStr, YStr : String;
+    Str, Shape, BotShape, CornerStr, StackStr, NewName, XStr, YStr : String;
     HoleTypeStr, PlatedStr, EdgeStr, MaskManualStr, PasteManualStr : String;
     CornerPct : Integer;
     Cache : TPadCache;
@@ -14606,7 +14664,9 @@ Begin
     CornerPct := -1;
     If (CornerStr <> '') And IsFloatStr(CornerStr) Then
         CornerPct := Round(StrToFloatDef(CornerStr, -1));
-    If (Shape = 'roundrect') And (CornerPct < 0) Then CornerPct := 25;
+    BotShape := CanonicalPadShape(PadArg(Src, IsOp, 'bottom_shape'));
+    If ((Shape = 'roundrect') Or (BotShape = 'roundrect')) And (CornerPct < 0) Then
+        CornerPct := 25;
     StackStr := LowerCase(PadArg(Src, IsOp, 'stack_mode'));
     NewName := Trim(PadArg(Src, IsOp, 'new_name'));
     XStr := PadArg(Src, IsOp, 'x');
@@ -14630,7 +14690,7 @@ Begin
     End
     Else If (StackStr = 'top-middle-bottom')
         Or (PadArg(Src, IsOp, 'bottom_x_size') <> '')
-        Or (PadArg(Src, IsOp, 'bottom_y_size') <> '') Then
+        Or (PadArg(Src, IsOp, 'bottom_y_size') <> '') Or (BotShape <> '') Then
     Begin
         Try
             If Pad.Mode = ePadMode_Simple Then Pad.Mode := ePadMode_LocalStack;
@@ -14662,7 +14722,7 @@ Begin
         Try Pad.BotYSize := CoordFromUnits(StrToFloatDef(Str, 0), UnitsStr);
         Except Ok := False; End;
     End;
-    If (Shape = 'roundrect') Or ((Shape = '') And (CornerPct >= 0)) Then
+    If (Shape = 'roundrect') Or ((Shape = '') And (BotShape = '') And (CornerPct >= 0)) Then
     Begin
         { The per-layer route the pad creators use: TopShape
           alone left a through-hole pad round, corner 0. }
@@ -14674,9 +14734,13 @@ Begin
     Else If Shape <> '' Then
     Begin
         Try
-            If Shape = 'rectangular' Then Pad.TopShape := eRectangular
-            Else If Shape = 'octagonal' Then Pad.TopShape := eOctagonal
-            Else Pad.TopShape := eRounded;
+            If Not SetPadPlainShape(Pad, Shape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+    If BotShape <> '' Then
+    Begin
+        Try
+            If Not SetPadBottomShape(Pad, BotShape, CornerPct) Then Ok := False;
         Except Ok := False; End;
     End;
     Str := PadArg(Src, IsOp, 'rotation');
@@ -14881,7 +14945,7 @@ End;
 Function PadEditJson(Pad : IPCB_Pad; XOrg : Integer; YOrg : Integer;
     Ok : Boolean) : String;
 Var
-    Str, ModeName, EdgeStr : String;
+    Str, ModeName, EdgeStr, Layers : String;
     CornerPct : Integer;
 Begin
     ModeName := 'unknown';
@@ -14891,11 +14955,12 @@ Begin
         Else If Pad.Mode = ePadMode_ExternalStack Then ModeName := 'full-stack';
     Except End;
     Str := 'round';
+    Try Str := PadShapeWord(Pad.TopShape); Except End;
+    Layers := '';
     Try
-        If Pad.TopShape = eRectangular Then Str := 'rectangular'
-        Else If Pad.TopShape = eOctagonal Then Str := 'octagonal'
-        Else If Pad.TopShape = eRoundedRectangular Then Str := 'roundrect'
-        Else If ShapeIsCustom(Pad.TopShape) Then Str := 'custom';
+        If Pad.Mode <> ePadMode_Simple Then
+            Layers := ',"middle_shape":"' + PadShapeWord(Pad.MidShape) + '"'
+                + ',"bottom_shape":"' + PadShapeWord(Pad.BotShape) + '"';
     Except End;
     CornerPct := 0;
     If Str = 'roundrect' Then
@@ -14910,7 +14975,7 @@ Begin
         + ',"h_mm":' + FloatToJsonStr(CoordToMM(Pad.TopYSize))
         + ',"bottom_w_mm":' + FloatToJsonStr(CoordToMM(Pad.BotXSize))
         + ',"bottom_h_mm":' + FloatToJsonStr(CoordToMM(Pad.BotYSize))
-        + ',"shape":"' + Str + '"'
+        + ',"shape":"' + Str + '"' + Layers
         + ',"corner_radius_pct":' + IntToStr(CornerPct)
         + ',"stack_mode":"' + ModeName + '"'
         + ',"rotation":' + FloatToJsonStr(Pad.Rotation)

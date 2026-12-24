@@ -59,7 +59,7 @@ Begin
     If (PropName = 'HolePositiveTolerance') Or (PropName = 'HoleNegativeTolerance') Or
        (PropName = 'PasteMaskExpansionMode') Or (PropName = 'SolderMaskExpansionMode') Or
        (PropName = 'PasteMaskUsePercent') Or (PropName = 'PasteMaskPercent') Or
-       (PropName = 'PasteMaskEnabled') Then Result := 1
+       (PropName = 'PasteMaskEnabled') Or (PropName = 'RemovedPadLayers') Then Result := 1
     Else If PropName = 'IsCounterHole' Then Result := 2
     Else If (PropName = 'BarCodeKind') Or (PropName = 'BarCodeRenderMode') Or
             (PropName = 'BarCodeFullWidth') Or (PropName = 'BarCodeFullHeight') Or
@@ -135,6 +135,129 @@ Begin
         Or ((Owner = 10) And (Oid = eEmbeddedBoardObject));
 End;
 
+{ RemovedPadLayers: the copper layers a through-hole pad or a via has its   }
+{ shape taken off, comma separated, '' for none. Writing gives the whole     }
+{ list: a layer named in it loses its shape and every other gets it back.    }
+Function PCBRemovedPadLayers(Obj : IPCB_Primitive) : String;
+Var
+    Board : IPCB_Board;
+    Stack : IPCB_LayerStack_V7;
+    LayerObj : IPCB_LayerObject;
+    Pad : IPCB_Pad;
+    Via : IPCB_Via;
+    Lyr : TLayer;
+    Off : Boolean;
+    Names : String;
+Begin
+    Names := '';
+    Board := Obj.Board;
+    If (Board <> Nil) And (Obj.Layer = eMultiLayer) Then
+    Begin
+        Stack := Board.LayerStack_V7;
+        LayerObj := Stack.FirstLayer;
+        While LayerObj <> Nil Do
+        Begin
+            Lyr := LayerObj.LayerID;
+            Off := False;
+            If LayerUtils.IsElectricalLayer(Lyr) Then
+            Begin
+                If Obj.ObjectId = ePadObject Then
+                Begin
+                    Pad := Obj;
+                    Off := Pad.IsPadRemoved(Lyr);
+                End
+                Else
+                Begin
+                    Via := Obj;
+                    If Via.IntersectLayer(Lyr) Then Off := Via.IsPadRemoved(Lyr);
+                End;
+            End;
+            If Off Then
+            Begin
+                If Names <> '' Then Names := Names + ',';
+                Names := Names + LayerDisplayName(Lyr);
+            End;
+            LayerObj := Stack.NextLayer(LayerObj);
+        End;
+    End;
+    Result := Names;
+End;
+
+{ False with nothing written when Obj is not on every layer or a name is no  }
+{ copper layer of the board; False too when a layer does not read back.      }
+Function PCBSetRemovedPadLayers(Obj : IPCB_Primitive; Value : String) : Boolean;
+Var
+    Board : IPCB_Board;
+    Stack : IPCB_LayerStack_V7;
+    LayerObj : IPCB_LayerObject;
+    Pad : IPCB_Pad;
+    Via : IPCB_Via;
+    Lyr : TLayer;
+    Remaining, Name, Wanted : String;
+    P : Integer;
+    Off, Ok : Boolean;
+Begin
+    Ok := False;
+    Board := Obj.Board;
+    If (Board <> Nil) And (Obj.Layer = eMultiLayer) Then
+    Begin
+        Ok := True;
+        Wanted := '|';
+        Remaining := Value;
+        While Remaining <> '' Do
+        Begin
+            P := Pos(',', Remaining);
+            If P = 0 Then
+            Begin
+                Name := Trim(Remaining);
+                Remaining := '';
+            End
+            Else
+            Begin
+                Name := Trim(Copy(Remaining, 1, P - 1));
+                Remaining := Copy(Remaining, P + 1, Length(Remaining));
+            End;
+            If Name <> '' Then
+            Begin
+                Lyr := ResolveLayerId(Board, Name);
+                If (Lyr = eNoLayer) Or (Not LayerUtils.IsElectricalLayer(Lyr)) Then Ok := False
+                Else Wanted := Wanted + IntToStr(Lyr) + '|';
+            End;
+        End;
+        If Ok Then
+        Begin
+            Stack := Board.LayerStack_V7;
+            LayerObj := Stack.FirstLayer;
+            While LayerObj <> Nil Do
+            Begin
+                Lyr := LayerObj.LayerID;
+                If LayerUtils.IsElectricalLayer(Lyr) Then
+                Begin
+                    Off := Pos('|' + IntToStr(Lyr) + '|', Wanted) > 0;
+                    If Obj.ObjectId = ePadObject Then
+                    Begin
+                        Pad := Obj;
+                        If Pad.IsPadRemoved(Lyr) <> Off Then Pad.SetState_IsPadRemoved(Lyr, Off);
+                        If Pad.IsPadRemoved(Lyr) <> Off Then Ok := False;
+                    End
+                    Else
+                    Begin
+                        Via := Obj;
+                        If Via.IntersectLayer(Lyr) Then
+                        Begin
+                            If Via.IsPadRemoved(Lyr) <> Off Then Via.SetState_IsPadRemoved(Lyr, Off);
+                            If Via.IsPadRemoved(Lyr) <> Off Then Ok := False;
+                        End
+                        Else If Off Then Ok := False;
+                    End;
+                End;
+                LayerObj := Stack.NextLayer(LayerObj);
+            End;
+        End;
+    End;
+    Result := Ok;
+End;
+
 { The value, '' when Obj is not the type that carries it. }
 Function PCBGetExtra(Obj : IPCB_Primitive; PropName : String) : String;
 Var
@@ -151,6 +274,11 @@ Begin
     Result := '';
     Oid := Obj.ObjectId;
     If Not ExtraPCBPropertyFits(Oid, PropName) Then Exit;
+    If PropName = 'RemovedPadLayers' Then
+    Begin
+        Result := PCBRemovedPadLayers(Obj);
+        Exit;
+    End;
     If ExtraPCBPropertyOwner(PropName) = 10 Then
     Begin
         Emb := Obj;
@@ -351,6 +479,11 @@ Begin
        (PropName = 'InvRectWidth') Or (PropName = 'InvRectHeight') Then Exit;
     { What the text was typed as; writing Text sets it. }
     If PropName = 'UnderlyingString' Then Exit;
+    If PropName = 'RemovedPadLayers' Then
+    Begin
+        If PCBSetRemovedPadLayers(Obj, Value) Then Result := 1;
+        Exit;
+    End;
     Owner := ExtraPCBPropertyOwner(PropName);
     If ((PropName = 'HolePositiveTolerance') Or (PropName = 'HoleNegativeTolerance'))
         And (LowerCase(Value) = 'unset') Then
@@ -2864,7 +2997,7 @@ Begin
         + 'GroupNum, SwappedPadName, OwnerPart_ID, OverrideColor, Texture, '
         + 'TextureRotation, IsPreRoute, UserRouted, PasteMaskExpansionMode, '
         + 'SolderMaskExpansionMode, PasteMaskUsePercent, PasteMaskPercent, '
-        + 'PasteMaskEnabled, DrillType, IsVirtualPin, FlippedOnLayer, ComponentKind, '
+        + 'PasteMaskEnabled, DrillType, IsVirtualPin, RemovedPadLayers, FlippedOnLayer, ComponentKind, '
         + 'BorderSpaceType, DocumentPath, RowCount, ColCount, RowSpacing, ColSpacing';
 End;
 

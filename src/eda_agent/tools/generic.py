@@ -1089,6 +1089,9 @@ def register_generic_tools(mcp):
                 own colour, not the model's), Texture (an image file) and
                 TextureRotation; on a board pad DrillType (0 drilled,
                 1 punched, 2 laser, 3 plasma) and IsVirtualPin (reads);
+                on a through-hole pad or a via RemovedPadLayers, the
+                copper layers without its shape ("MidLayer1,MidLayer3";
+                the whole list, "" puts every shape back);
                 on a placed part FlippedOnLayer (reads: "flip on layer",
                 not its side) and ComponentKind (as on a symbol); on
                 board text BorderSpaceType (Altium's number).

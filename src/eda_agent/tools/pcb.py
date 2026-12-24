@@ -737,6 +737,24 @@ def scope_problem(expr: str) -> tuple[str, str]:
         f"||, which bind after comparisons. Nothing was sent."), fixed
 
 
+_TRACK_KEYS = frozenset({"x1", "y1", "x2", "y2", "width", "layer", "net",
+                         "net_name", "stub"})
+
+
+def _track_problem(tracks: list) -> str:
+    """Why a list of tracks cannot be placed as given, or ''."""
+    for n, t in enumerate(tracks):
+        if not isinstance(t, dict):
+            return f"tracks[{n}] is not a dict"
+        unknown = sorted(set(t) - _TRACK_KEYS)
+        if unknown:
+            return (f"tracks[{n}] has {', '.join(map(repr, unknown))}, which is "
+                    f"not read; a track takes {', '.join(sorted(_TRACK_KEYS))}")
+        if t.get("net") and t.get("net_name") and t["net"] != t["net_name"]:
+            return f"tracks[{n}] names two nets, {t['net']!r} and {t['net_name']!r}"
+    return ""
+
+
 def _scope_refusal(expr: str, **extra: Any) -> Optional[dict[str, Any]]:
     """The reply for a scope Altium would misread, or None to go ahead."""
     reason, fixed = scope_problem(expr)
@@ -1721,6 +1739,63 @@ def register_pcb_tools(mcp):
             "pcb.create_component_class",
             {"name": name, "components": components},
         )
+
+    async def _reduce_class(name: str, kind: str, **params: Any) -> dict[str, Any]:
+        if kind not in ("net", "component"):
+            return {"ok": False, "reason": "kind is net or component"}
+        if not name.strip():
+            return {"ok": False, "reason": "name is required"}
+        return await get_bridge().send_command_async(
+            "pcb.reduce_class", {"name": name.strip(), "kind": kind, **params})
+
+    @mcp.tool()
+    async def pcb_remove_from_class(
+        name: str,
+        members: str | list[str],
+        kind: str = "net",
+    ) -> dict[str, Any]:
+        """Take nets out of a net class, or parts out of a component class.
+
+        The nets and parts stay on the board, and so does the class, even
+        when its last member goes (pcb_delete_class removes it).
+
+        Args:
+            name: The class, as pcb_get_net_classes or
+                pcb_get_component_classes gives it.
+            members: Net names or designators, as a list or comma-separated.
+            kind: "net" (default) or "component".
+
+        Returns:
+            Dictionary with class_name, ``removed``, ``not_members`` (not
+            in the class or not on the board) and ``not_removed`` (still
+            read back as members). A built-in class is refused.
+        """
+        if isinstance(members, (list, tuple)):
+            if any("," in str(m) for m in members):
+                return {"ok": False, "reason": "a name cannot hold a comma"}
+            members = ",".join(str(m).strip() for m in members)
+        if not members.strip(" ,"):
+            return {"ok": False, "reason": "members is empty"}
+        return await _reduce_class(name, kind, members=members)
+
+    @mcp.tool()
+    async def pcb_delete_class(name: str, kind: str = "net") -> dict[str, Any]:
+        """Delete a net class or a component class from the active PCB.
+
+        Its nets or parts stay. A rule that names the class then matches
+        nothing: pcb_get_design_rules shows the scopes. A class the
+        schematic declares comes back with the next board update.
+
+        Args:
+            name: The class, as pcb_get_net_classes or
+                pcb_get_component_classes gives it.
+            kind: "net" (default) or "component".
+
+        Returns:
+            Dictionary with class_name and ``deleted`` (read back). A
+            built-in class is refused.
+        """
+        return await _reduce_class(name, kind, delete="true")
 
     @mcp.tool()
     async def pcb_create_nets_from_list(nets: list[str]) -> dict[str, Any]:
@@ -8791,14 +8866,14 @@ def register_pcb_tools(mcp):
         pass ``file`` instead, or create them with pcb_apply_geometry_map.
 
         Args:
-            tracks: List of track dicts. Each dict supports:
+            tracks: List of track dicts; another key is refused. Each takes:
                 x1, y1, x2, y2 (required, in the session's unit,
                 length_units; decimals are kept)
                 width (the session's unit, default 10 mil; decimals are
                 kept, so a 0.1 mm rule stays 0.1 mm), layer (default "TopLayer"; "current" =
                 the editor's current layer, see pcb_layer_view),
-                net_name (optional, empty = no net; a net the board does
-                not have skips the track), stub (true marks a track
+                net_name or net (optional, empty = no net; a net the board
+                does not have skips the track), stub (true marks a track
                 shorter than its width as a real stub into a pad or via)
             board_path: The board to place on, taken by its path and
                 refused when it is not open; empty acts on the board in
@@ -8828,6 +8903,11 @@ def register_pcb_tools(mcp):
         if refusal:
             return refusal
         from ..layout import staircase
+        bad = _track_problem(tracks)
+        if bad:
+            return {"ok": False, "error": "BAD_TRACK", "reason": bad, "placed": 0}
+        tracks = [{**t, "net_name": t.get("net_name") or t.get("net") or ""}
+                  for t in tracks]
         # Routing is judged by its shape; a drawing with no net (a curve
         # on the overlay, a dot) is not.
         routed = [t for t in tracks if str(t.get("net_name") or "").strip()]
@@ -8845,7 +8925,7 @@ def register_pcb_tools(mcp):
             y2 = _mils(t["y2"])
             width = _mils(t.get("width", 10))
             layer = str(t.get("layer", "TopLayer"))
-            net = str(t.get("net_name", ""))
+            net = str(t["net_name"])
             parts.append(f"{x1},{y1},{x2},{y2},{width},{layer},{net}")
         bridge = get_bridge()
         params = {"tracks": "|".join(parts)}
