@@ -2466,7 +2466,7 @@ def register_project_tools(mcp):
                                  details=f"Altium answered {add!r}")
                 else:
                     run = await _send_run(bridge, {"container_name": dp.CONTAINER,
-                                                   "outjob_path": outjob}, 120.0)
+                                                   "outjob_path": outjob}, 120.0, work)
                     if isinstance(run, dict):
                         for key in ("dialog", "dialog_message", "run_raised"):
                             if run.get(key):
@@ -2627,9 +2627,11 @@ def register_project_tools(mcp):
         if refusal:
             return {"success": False, "container_name": container_name, **refusal}
         params: dict[str, Any] = {"container_name": container_name}
+        folder = ""
         if outjob_path:
             params["outjob_path"] = outjob_path
-            busy = _locked_outputs(await _outjob_output_dir(bridge, outjob_path, container_name))
+            folder = await _outjob_output_dir(bridge, outjob_path, container_name)
+            busy = _locked_outputs(folder)
             if busy:
                 return {"success": False, "container_name": container_name,
                         "files_in_use": busy, "reason": (
@@ -2638,7 +2640,7 @@ def register_project_tools(mcp):
                             "it cannot overwrite one: close them and run again. "
                             "Nothing was run.")}
         started_at = _time.time()
-        result = await _send_run(bridge, params, 120.0, overwrite)
+        result = await _send_run(bridge, params, 120.0, folder, overwrite)
         judged = _judge_outjob_run(result, started_at, fresh_window_seconds)
         if isinstance(judged, dict) and checked:
             judged = {**judged, **checked}
@@ -2817,19 +2819,18 @@ def register_project_tools(mcp):
                 break
         return busy
 
-    async def _send_run(bridge, params, timeout, overwrite=False):
+    async def _send_run(bridge, params, timeout, folder, overwrite=False):
         """One container run. A dialog Altium raises during or after the
         run comes back as a reply to judge, not an exception: the output is
         often written already (a NullReference error after a full Gerber
-        set, 2026-10-21), and only the folder can say so."""
+        set, 2026-10-21), and only ``folder``, the container's own, can say
+        so. The caller asks for it before the run: once a dialog holds
+        Altium, nothing can be asked."""
         from ..bridge.exceptions import AltiumTimeoutError
         from ..ui.dialog_answer import Pass
         from .answering import send_carrying_on
 
         outjob = params.get("outjob_path", "")
-        # Asked before the run: once a dialog holds Altium, nothing can be.
-        folder = await _outjob_output_dir(
-            bridge, outjob, params["container_name"]) if outjob else ""
         try:
             if overwrite:
                 # OCR reads "overwrite" as "ovenvrite" in a system font, so
@@ -3073,16 +3074,18 @@ def register_project_tools(mcp):
                 continue
             started_at = _time.time()
             params: dict[str, Any] = {"container_name": name}
+            folder = ""
             if outjob_path:
                 params["outjob_path"] = outjob_path
-                busy = _locked_outputs(await _outjob_output_dir(bridge, outjob_path, name))
+                folder = await _outjob_output_dir(bridge, outjob_path, name)
+                busy = _locked_outputs(folder)
                 if busy:
                     per_container.append({
                         "container": name, "ok": False, "files_in_use": busy,
                         "reason": "outputs open in another program; close them "
                                   "and run again (not run)"})
                     continue
-            run = await _send_run(bridge, params, 300.0, overwrite)
+            run = await _send_run(bridge, params, 300.0, folder, overwrite)
             judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
@@ -3196,16 +3199,18 @@ def register_project_tools(mcp):
                 continue
             started_at = _time.time()
             params: dict[str, Any] = {"container_name": name}
+            folder = ""
             if outjob_path:
                 params["outjob_path"] = outjob_path
-                busy = _locked_outputs(await _outjob_output_dir(bridge, outjob_path, name))
+                folder = await _outjob_output_dir(bridge, outjob_path, name)
+                busy = _locked_outputs(folder)
                 if busy:
                     per_container.append({
                         "container": name, "ok": False, "files_in_use": busy,
                         "reason": "outputs open in another program; close them "
                                   "and run again (not run)"})
                     continue
-            run = await _send_run(bridge, params, 300.0, overwrite)
+            run = await _send_run(bridge, params, 300.0, folder, overwrite)
             judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
