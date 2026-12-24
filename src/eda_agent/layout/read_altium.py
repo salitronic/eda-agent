@@ -666,22 +666,44 @@ def read_board(send: Send, page: int = PAGE,
 
 
 async def read_pads(bridge, expect_file: str, page: int = PAGE) -> list[Pad]:
-    """The named board's pads alone, for a check that needs no other copper.
+    """The named board's pads alone, for a check that needs their copper
+    and nothing else: their solder mask is left unread.
 
-    Refused like ``read_board`` when another board is focused, and asked
-    again at the end: the pad pages do not name their board, and the focus
-    can move between two of them.
+    From Altium's text of the board (read_altium_text) where it gives every
+    pad exactly, else through the script, several times slower. Refused
+    like ``read_board`` when another board is focused.
     """
+    from . import read_altium_text
+
     async def ask(**params: str) -> dict:
         return await bridge.send_command_async(COMMAND, params, timeout=120.0) or {}
 
-    async def check() -> None:
-        file = str((await ask(section="board")).get("file", ""))
+    async def check() -> dict:
+        head = await ask(section="board")
+        file = str(head.get("file", ""))
         if not _same_file(file, expect_file):
             raise WrongBoard(f"asked to read {expect_file or '(no board named)'} but the "
                              f"focused board is {file or '(none)'}")
+        return head
 
-    await check()
+    head = await check()
+    try:
+        signal = [str(l["id"]) for l in head.get("layers") or []
+                  if l.get("kind", "signal") == "signal"]
+        file, entries = read_altium_text.pads(_board_text(await ask(section="text")), signal)
+        # The text names its board, so the focus moving after the check
+        # cannot pass another board's pads off as this one's.
+        if not _same_file(file, expect_file):
+            raise read_altium_text.TextUnusable(f"the text is of {file or '(no board)'}")
+        return [_pad(p) for p in entries]
+    except Exception:  # noqa: BLE001 - any failure: the pads through the script
+        return await _script_pads(ask, check, page)
+
+
+async def _script_pads(ask, check, page: int) -> list[Pad]:
+    """``read_pads`` through the script. The pad pages do not name their
+    board and the focus can move between two of them, so the board is
+    asked again at the end."""
     raw: list[dict] = []
     while True:
         reply = await ask(section="pads", offset=str(len(raw)), limit=str(page))
@@ -694,6 +716,23 @@ async def read_pads(bridge, expect_file: str, page: int = PAGE) -> list[Pad]:
             raise ValueError(f"an empty page after {len(raw)} pads, with more to come")
     await check()
     return [_pad(p) for p in raw]
+
+
+def _board_text(reply: Optional[dict]) -> str:
+    """The text file a ``text`` section reply names, read and deleted."""
+    from . import read_altium_text
+
+    got = reply or {}
+    path = got.get("path") or ""
+    if not path or got.get("problem"):
+        raise read_altium_text.TextUnusable(got.get("problem") or "no text")
+    try:
+        # Altium writes the text in the system's code page; every name
+        # taken from it must be ASCII (read_altium_text), so the bytes
+        # are read one for one.
+        return Path(path).read_bytes().decode("latin-1")
+    finally:
+        Path(path).unlink(missing_ok=True)
 
 
 def _layers_named(head: dict) -> list[str]:
@@ -720,17 +759,7 @@ def _copper_items(send: Send, page: int, layers: list[str]) -> tuple[list[dict],
     from . import read_altium_text
 
     try:
-        got = send(COMMAND, {"section": "text"}) or {}
-        path = got.get("path") or ""
-        if not path or got.get("problem"):
-            raise read_altium_text.TextUnusable(got.get("problem") or "no text")
-        try:
-            # Altium writes the text in the system's code page; every name
-            # taken from it must be ASCII (read_altium_text), so the bytes
-            # are read one for one.
-            text = Path(path).read_bytes().decode("latin-1")
-        finally:
-            Path(path).unlink(missing_ok=True)
+        text = _board_text(send(COMMAND, {"section": "text"}))
         lines = read_altium_text.tracks_and_arcs(text, mechanical=False)
         size = max(page, COPPER_PAGE)
         unplaced = read_altium_text.text_cannot_place
