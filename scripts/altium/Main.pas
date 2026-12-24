@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.24.3';
+    SCRIPT_VERSION = '2026.12.24.4';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -1541,6 +1541,25 @@ Begin
             + StringReplace(StringReplace(Where, '\', '/', MkSet(rfReplaceAll)),
                             '"', '''', MkSet(rfReplaceAll)) + '"';
     End;
+End;
+
+{ A loaded symbol carries the UniqueId stored in its library, and            }
+{ AddSchObject keeps it while it is free on that sheet: the same part would   }
+{ have one id on every sheet of a project, and Altium matches parts to the    }
+{ board by it. Call this before a loaded component joins a sheet.             }
+Procedure SchGiveNewUniqueId(Comp : ISch_Component);
+Var
+    NewId, IdBack : String;
+Begin
+    NewId := '';
+    IdBack := '';
+    Try NewId := GetWorkspace.DM_GenerateUniqueID; Except NewId := ''; End;
+    If NewId <> '' Then
+    Begin
+        Try Comp.SetState_UniqueId(NewId); Except { read back below } End;
+        Try IdBack := Comp.UniqueId; Except IdBack := ''; End;
+    End;
+    If (NewId = '') Or (IdBack <> NewId) Then NoteWriteFailed('component UniqueId');
 End;
 
 Procedure MarkDocDirtyByPath(FilePath : String);

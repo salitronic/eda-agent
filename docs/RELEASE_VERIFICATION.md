@@ -1,4 +1,4 @@
-# Release verification: 2026.12.24.3
+# Release verification: 2026.12.24.4
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -30,7 +30,7 @@ works elsewhere cannot be an undeclared identifier:
 | 14, polygon pour options | `RemoveDead`, `RemoveNarrowNecks`, `RemoveIslandsByArea` | new here, and in two places at once | high, and it can stop the loop |
 | 15, 3D body on a board | `StandoffHeight` on a free body | only by step 5, itself unverified | highest, shared with step 5 |
 | 16, region kind | `Kind` on a region | read by four reference scripts, written by none | high, and it can stop the loop |
-| 17, component UniqueId | `UniqueId` on a placed component | no, nowhere | highest, and a wrong id costs the next Update PCB |
+| 17, component UniqueId | `UniqueId` on a placed component | yes, `SwapLoadedSymbol` | highest, and a wrong id costs the next Update PCB |
 | 18, pin owner part | `OwnerPartId` | yes, by two independent reference scripts | medium, behavioural not declarative |
 | 6, mirrored text | `MirrorFlag` | yes, `PCB.pas` | lowest |
 | 20, bulk vias | `Size`, `HoleSize`, `LowLayer`, `HighLayer` on a via | yes, `PCB_PlaceVia` | low |
@@ -275,6 +275,7 @@ works elsewhere cannot be an undeclared identifier:
 | 102, read-only files are not saved | `FileGetAttr` on a document before it is saved | no | low; a misread attribute leaves a file unsaved and names it |
 | 103, a named library is the one worked on | `NamedLibraryProblem` before the commands that use the current library | no | low; a library Altium will not bring forward is refused and nothing is changed |
 | 104, reading a saved project file leaves the open sheets alone | `DropStandIns` and the stand-in files under the workspace | no | medium; a project with documents on another drive still shares those with the copy |
+| 105, a placed part gets its own id | `DM_GenerateUniqueID` on the workspace, for the id a placed part gets | no, new | medium, a wrong id costs the next Update PCB; ran live on AD 26.12 on scratch sheets from a .SchLib, not run for a DbLib, a Workspace part or a harness connector |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -449,7 +450,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.24.3`, `version_match` =
+Expect `altium_script_version` = `2026.12.24.4`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5026,3 +5027,16 @@ workspace, so it no longer shares the project's open sheets.
    the project with `proj_remove_document`: `success` true, the label is
    still there, and the same sheet is in front.
 3. **Nothing left.** The workspace has no `project_read` folder afterwards.
+
+## 105. A placed part gets its own id
+
+Changed: a part loaded from a library gets a new UniqueId before it joins a
+sheet, in place of the one stored in the library.
+
+1. **Two sheets.** Place the same symbol from a .SchLib on two empty sheets.
+   `obj_query` with `properties=UniqueId` reads a different id on each.
+2. **A swap keeps the id.** Place both units of a two-part symbol and note
+   their ids. Swap each with `proj_replace_component` and a `library_path`:
+   `unique_id_kept` is true and both ids are as they were.
+3. **Other sources.** Repeat step 1 with a part from a DbLib and one from a
+   Workspace.

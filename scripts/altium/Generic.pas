@@ -10449,6 +10449,7 @@ Begin
             End;
             SchBeginEdit(SchDoc, '');
             Try
+                SchGiveNewUniqueId(Comp);
                 SchDoc.AddSchObject(Comp);
                 Comp.MoveToXY(MilsToCoordF(X), MilsToCoordF(Y));
                 If Rotation = 90 Then Comp.SetState_Orientation(1)
@@ -11775,6 +11776,7 @@ Begin
 
     SchBeginEdit(SchDoc, '');
 
+    SchGiveNewUniqueId(Comp);
     Try SchDoc.AddSchObject(Comp); Except NoteWriteFailed('add component to sheet'); End;
     Try Comp.MoveToXY(MilsToCoordF(X), MilsToCoordF(Y)); Except NoteWriteFailed('component MoveToXY'); End;
 
@@ -15701,6 +15703,8 @@ Begin
     Try
         If Not DryRun Then
         Begin
+            { A new id until the old part is off the sheet and its own is free. }
+            SchGiveNewUniqueId(NewComp);
             Try SchDoc.AddSchObject(NewComp); Except NoteWriteFailed('swap: add new symbol'); End;
             SchRegisterObject(SchDoc, NewComp);
         End;
@@ -18705,6 +18709,7 @@ Procedure PutLoadedComponent(SchDoc : ISch_Document; Comp : ISch_Component;
 Var
     Orientation : Integer;
 Begin
+    SchGiveNewUniqueId(Comp);
     Try SchDoc.AddSchObject(Comp); Except NoteWriteFailed('add component to sheet'); End;
     Try Comp.MoveToXY(MilsToCoordF(X), MilsToCoordF(Y)); Except NoteWriteFailed('component MoveToXY'); End;
     Orientation := 0;

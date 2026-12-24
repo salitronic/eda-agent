@@ -23698,6 +23698,7 @@ Begin
     End;
 
     SchBeginEdit(SchDoc, '');
+    SchGiveNewUniqueId(Comp);
     Try SchDoc.AddSchObject(Comp); Except NoteWriteFailed('add component to sheet'); End;
     Try Comp.MoveToXY(MilsToCoordF(X), MilsToCoordF(Y)); Except NoteWriteFailed('component MoveToXY'); End;
     OrientationVal := 0;
