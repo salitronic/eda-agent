@@ -15,7 +15,7 @@ import contextlib
 import threading
 from typing import Any, Optional
 
-from ..ui.dialog_answer import Step, answer
+from ..ui.dialog_answer import Step, answer, carry_on
 
 
 def driver(title: str, steps: list[Step],
@@ -34,6 +34,30 @@ def driver(title: str, steps: list[Step],
     stop = threading.Event()
     return (lambda: answer(pid, title, steps, stop, on_the_way=on_the_way,
                            after=after)), stop
+
+
+async def send_carrying_on(bridge, command: str, params: dict,
+                           questions: dict[str, Any], timeout: float,
+                           ) -> tuple[Any, list[dict]]:
+    """The command's reply, and the questions answered while it ran.
+    ``questions``: a dialog title to the button to press, or a ``Pass``
+    that also names what the dialog must say."""
+    from ..preferences import dialogs_auto
+    from .uiauto import _altium_pid
+    pid, problem = _altium_pid() if dialogs_auto() else (0, "left to the user")
+    if problem:
+        return await bridge.send_command_async(command, params, timeout=timeout), []
+    stop = threading.Event()
+    pressing = asyncio.get_running_loop().run_in_executor(
+        None, lambda: carry_on(pid, questions, stop))
+    try:
+        with contextlib.ExitStack() as expected:
+            for name in questions:
+                expected.enter_context(bridge.expecting(name))
+            result = await bridge.send_command_async(command, params, timeout=timeout)
+    finally:
+        stop.set()
+    return result, await pressing
 
 
 async def send_answering(bridge, command: str, params: dict, title: str,

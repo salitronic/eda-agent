@@ -2571,6 +2571,7 @@ def register_project_tools(mcp):
         fab_tier: str = "standard",
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
+        overwrite: bool = False,
     ) -> dict[str, Any]:
         """Execute a specific output container from an OutJob file.
 
@@ -2608,6 +2609,9 @@ def register_project_tools(mcp):
                 (min_track, min_gap, min_drill, min_annular_ring,
                 min_hole_to_hole, min_mask_sliver, copper_to_edge;
                 copper_layer_counts a list), for a fab with no data here.
+            overwrite: answer Yes when Altium asks to overwrite an output
+                that is already there (``overwrite_answered``). Off, the
+                question comes back as ``dialog``.
 
         Returns:
             ``success``, ``container_name``, ``container_type``,
@@ -2634,7 +2638,7 @@ def register_project_tools(mcp):
                             "it cannot overwrite one: close them and run again. "
                             "Nothing was run.")}
         started_at = _time.time()
-        result = await _send_run(bridge, params, 120.0)
+        result = await _send_run(bridge, params, 120.0, overwrite)
         judged = _judge_outjob_run(result, started_at, fresh_window_seconds)
         if isinstance(judged, dict) and checked:
             judged = {**judged, **checked}
@@ -2813,20 +2817,43 @@ def register_project_tools(mcp):
                 break
         return busy
 
-    async def _send_run(bridge, params, timeout):
+    async def _send_run(bridge, params, timeout, overwrite=False):
         """One container run. A dialog Altium raises during or after the
         run comes back as a reply to judge, not an exception: the output is
         often written already (a NullReference error after a full Gerber
         set, 2026-10-21), and only the folder can say so."""
         from ..bridge.exceptions import AltiumTimeoutError
+        from ..ui.dialog_answer import Pass
+        from .answering import send_carrying_on
 
         outjob = params.get("outjob_path", "")
         # Asked before the run: once a dialog holds Altium, nothing can be.
         folder = await _outjob_output_dir(
             bridge, outjob, params["container_name"]) if outjob else ""
         try:
-            return await bridge.send_command_async(
-                "project.run_outjob", params, timeout=timeout)
+            if overwrite:
+                # OCR reads "overwrite" as "ovenvrite" in a system font, so
+                # the match is on the sentence before it.
+                reply, answered = await send_carrying_on(
+                    bridge, "project.run_outjob", params,
+                    {"Confirm": Pass("Yes", says="already exists")}, timeout)
+            else:
+                reply, answered = await bridge.send_command_async(
+                    "project.run_outjob", params, timeout=timeout), []
+            if not isinstance(reply, dict):
+                return reply
+            reply = dict(reply)
+            if answered:
+                reply["overwrite_answered"] = answered
+            # The first run after an OutJob is loaded can write to another
+            # folder than the one it named before: Altium settles the path
+            # as it runs.
+            ran = reply.get("outjob_path") or outjob
+            wrote = await _outjob_output_dir(
+                bridge, ran, params["container_name"]) if ran else ""
+            if wrote and wrote != reply.get("output_dir"):
+                reply["output_dir"] = wrote
+            return reply
         except AltiumTimeoutError as exc:
             dialogs = (exc.details or {}).get("dialogs")
             if not dialogs:
@@ -2991,6 +3018,7 @@ def register_project_tools(mcp):
         fab_tier: str = "standard",
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
+        overwrite: bool = False,
     ) -> dict[str, Any]:
         """Run every container in an OutJob and report what each produced.
 
@@ -3007,6 +3035,7 @@ def register_project_tools(mcp):
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing runs
                 when a container writes fab files and the board is
                 outside the fab's limits.
+            overwrite: as proj_run_outjob.
 
         Returns:
             Dict with ``ok``, ``outjob_path``, ``containers_run``
@@ -3053,7 +3082,7 @@ def register_project_tools(mcp):
                         "reason": "outputs open in another program; close them "
                                   "and run again (not run)"})
                     continue
-            run = await _send_run(bridge, params, 300.0)
+            run = await _send_run(bridge, params, 300.0, overwrite)
             judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
@@ -3107,6 +3136,7 @@ def register_project_tools(mcp):
         fab_tier: str = "standard",
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
+        overwrite: bool = False,
     ) -> dict[str, Any]:
         """Generate a fabrication package from an OutJob (Gerbers, NC drill,
         IPC-356, pick-and-place, assembly, BOM) and report every file produced.
@@ -3126,6 +3156,7 @@ def register_project_tools(mcp):
                 container ran still count as newly produced.
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing is
                 generated while the board is outside the fab's limits.
+            overwrite: as proj_run_outjob.
 
         Returns:
             {"ok", "outjob_path", "containers_run", "results" (per-container
@@ -3174,7 +3205,7 @@ def register_project_tools(mcp):
                         "reason": "outputs open in another program; close them "
                                   "and run again (not run)"})
                     continue
-            run = await _send_run(bridge, params, 300.0)
+            run = await _send_run(bridge, params, 300.0, overwrite)
             judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")

@@ -137,6 +137,32 @@ def answer(pid: int, title: str, steps: list[Step],
             comtypes.CoUninitialize()
 
 
+def carry_on(pid: int, questions: dict[str, Union[str, "Pass"]],
+             stop: threading.Event, poll: float = 0.2) -> list[dict[str, Any]]:
+    """Answer the questions a command may or may not raise, until ``stop``.
+
+    ``questions`` is as ``on_the_way`` in :func:`answer`. Returns what was
+    pressed; empty when nothing was asked.
+    """
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+        owned = True
+    except Exception:                            # noqa: BLE001 - a read then fails
+        owned = False
+    out: dict[str, Any] = {}
+    heard: dict[int, str] = {}
+    pressed: dict[int, float] = {}
+    try:
+        while not stop.is_set():
+            _pass(pid, questions, heard, out, pressed)
+            stop.wait(poll)
+    finally:
+        if owned:
+            comtypes.CoUninitialize()
+    return out.get("passed", [])
+
+
 def _answer(pid: int, title: str, steps: list[Step], stop: threading.Event,
             appear_within: float, run_within: float, poll: float,
             on_the_way: dict[str, Union[str, Pass]]) -> dict[str, Any]:
