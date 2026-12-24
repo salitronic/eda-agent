@@ -32,7 +32,9 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import urllib.parse
+from datetime import UTC, datetime
 from typing import Any
 
 from eda_agent.libimport.providers._distributor import (
@@ -48,6 +50,48 @@ __all__ = [
     "NexarProvider",
     "TmeProvider",
 ]
+
+
+def _quantity(value: Any, *, stock: bool = False) -> int | None:
+    """Read a whole count. Only a stock count can carry an in-stock label."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if type(value) is int:
+        return value if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(
+        r"([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(\s+in\s+stock)?",
+        value.strip(), re.IGNORECASE)
+    if not match or (match[2] and not stock):
+        return None
+    try:
+        return int(match[1].replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _text(source: Any, key: str) -> str:
+    """Keep catalogue text and numeric codes, excluding booleans and objects."""
+    value = source.get(key) if isinstance(source, dict) else None
+    if isinstance(value, str):
+        return value.strip()
+    number = _quantity(value)
+    return str(number) if number is not None else ""
+
+
+def _product_url(value: Any) -> str:
+    """Keep only an absolute product link supplied in the reply."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if re.search(r"\s", value):
+        return ""
+    try:
+        url = urllib.parse.urlsplit(value)
+        return value if url.scheme in ("https", "http") and url.hostname else ""
+    except ValueError:
+        return ""
 
 
 class DigiKeyProvider(DistributorProvider):
@@ -90,6 +134,27 @@ class DigiKeyProvider(DistributorProvider):
             f"{self.name} accepted the credential exchange but returned no "
             f"access_token")
 
+    @staticmethod
+    def _variations(items: Any) -> list[dict[str, str | int]]:
+        """Keep each order code with its own packaging and quantities."""
+        variations = []
+        if not isinstance(items, list):
+            return variations
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            fields = {
+                "packaging": _text(item.get("PackageType"), "Name"),
+                "distributor_pn": _text(item, "DigiKeyProductNumber"),
+                "moq": _quantity(item.get("MinimumOrderQuantity")),
+                "stock": _quantity(item.get("QuantityAvailableforPackageType"),
+                                   stock=True),
+            }
+            variation = {k: v for k, v in fields.items() if v not in (None, "")}
+            if variation:
+                variations.append(variation)
+        return variations
+
     def search(self, query: str, limit: int = 20) -> list[PartHit]:
         token = self._token()
         creds = self._credentials()
@@ -105,6 +170,7 @@ class DigiKeyProvider(DistributorProvider):
                 "X-DIGIKEY-Client-Id": creds["DIGIKEY_CLIENT_ID"],
                 "Content-Type": "application/json",
             })
+        as_of = datetime.now(UTC).isoformat()
         products = payload.get("Products") or payload.get("products") or []
         hits = []
         for product in products[:limit]:
@@ -125,6 +191,12 @@ class DigiKeyProvider(DistributorProvider):
                     ("DetailedDescription",)),
                 datasheet=first_string(product, ("DatasheetUrl",),
                                        ("PrimaryDatasheet",)),
+                stock=_quantity(product.get("QuantityAvailable"), stock=True),
+                lifecycle=_text(product.get("ProductStatus"), "Status"),
+                lead_time=_text(product, "ManufacturerLeadWeeks"),
+                product_url=_product_url(product.get("ProductUrl")),
+                variations=self._variations(product.get("ProductVariations")),
+                as_of=as_of,
             ))
         return hits
 
@@ -162,6 +234,7 @@ class MouserProvider(DistributorProvider):
                         {"apiKey": creds["MOUSER_API_KEY"]}),
             method="POST", body=body,
             headers={"Content-Type": "application/json"})
+        as_of = datetime.now(UTC).isoformat()
         results = (payload.get("SearchResults") or {})
         parts = results.get("Parts") or []
         hits = []
@@ -169,12 +242,24 @@ class MouserProvider(DistributorProvider):
             mpn = first_string(part, ("ManufacturerPartNumber",))
             if not mpn:
                 continue
+            stock = _quantity(part.get("AvailabilityInStock"), stock=True)
+            if stock is None:
+                stock = _quantity(part.get("Availability"), stock=True)
+            order_code = _text(part, "MouserPartNumber")
             hits.append(self._hit(
-                mpn,
+                self._order_id(mpn, order_code),
                 mpn=mpn,
                 manufacturer=first_string(part, ("Manufacturer",)),
                 description=first_string(part, ("Description",)),
                 datasheet=first_string(part, ("DataSheetUrl",)),
+                distributor_pn=order_code,
+                stock=stock,
+                lifecycle=_text(part, "LifecycleStatus"),
+                moq=_quantity(part.get("Min")),
+                mult=_quantity(part.get("Mult")),
+                lead_time=_text(part, "LeadTime"),
+                product_url=_product_url(part.get("ProductDetailUrl")),
+                as_of=as_of,
             ))
         return hits
 
@@ -279,6 +364,10 @@ class Element14Provider(DistributorProvider):
     #: store, so this changes which parts and prices come back.
     _DEFAULT_STORE = "uk.farnell.com"
 
+    # Only these release codes state a lifecycle. Stocking is separate.
+    _LIFECYCLE = {"4": "Active", "6": "To be Discontinued",
+                  "7": "Discontinued"}
+
     def search(self, query: str, limit: int = 20) -> list[PartHit]:
         import os
 
@@ -295,8 +384,10 @@ class Element14Provider(DistributorProvider):
             "resultsSettings.responseGroup": "large",
         })
         payload = self._request(url)
-        products = ((payload.get("premierFarnellPartNumberReturn") or {})
-                    .get("products") or [])
+        as_of = datetime.now(UTC).isoformat()
+        result = (payload.get("keywordSearchReturn")
+                  or payload.get("premierFarnellPartNumberReturn") or {})
+        products = result.get("products") or []
         hits = []
         for product in products[:limit]:
             mpn = first_string(product, ("translatedManufacturerPartNumber",),
@@ -307,8 +398,17 @@ class Element14Provider(DistributorProvider):
             datasheet = ""
             if isinstance(datasheets, list) and datasheets:
                 datasheet = first_string(datasheets[0], ("url",))
+            stock = product.get("stock")
+            if not isinstance(stock, dict):
+                stock = {}
+            lead = _quantity(stock.get("leastLeadTime"))
+            code = _text(product, "releaseStatusCode")
+            lifecycle = self._LIFECYCLE.get(code, "")
+            if product.get("productStatus") == "NO_LONGER_MANUFACTURED":
+                lifecycle = "NO_LONGER_MANUFACTURED"
+            order_code = _text(product, "sku")
             hits.append(self._hit(
-                mpn,
+                self._order_id(mpn, order_code),
                 mpn=mpn,
                 manufacturer=first_string(product, ("brandName",),
                                           ("vendorName",)),
@@ -316,6 +416,15 @@ class Element14Provider(DistributorProvider):
                     product, ("displayName",),
                     ("productOverview", "description")),
                 datasheet=datasheet,
+                distributor_pn=order_code,
+                packaging=_text(product, "packageName"),
+                stock=_quantity(stock.get("level"), stock=True),
+                lifecycle=lifecycle,
+                moq=_quantity(product.get("translatedMinimumOrderQuality")),
+                mult=_quantity(product.get("orderMultiples")),
+                lead_time=str(lead) if lead is not None else "",
+                product_url=_product_url(product.get("productURL")),
+                as_of=as_of,
             ))
         return hits
 

@@ -76,6 +76,17 @@ class PartHit:
     license: str = ""
     #: Anything provider-specific a later fetch needs.
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Catalogue data from one reply. A missing quantity differs from zero.
+    distributor_pn: str = ""
+    packaging: str = ""
+    stock: int | None = None
+    lifecycle: str = ""
+    moq: int | None = None
+    mult: int | None = None
+    lead_time: str = ""
+    product_url: str = ""
+    as_of: str = ""
+    variations: list[dict[str, str | int]] = field(default_factory=list)
 
     def sort_key(self) -> tuple[str, str, str]:
         """Neutral ordering: provider, then MPN, then id.
@@ -103,7 +114,7 @@ class PartHit:
         return f"{self.provider}:{self.part_id}"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "ref": self.ref,
             "provider": self.provider,
             "part_id": self.part_id,
@@ -115,6 +126,13 @@ class PartHit:
             "provenance": self.provenance,
             "license": self.license,
         }
+        for name in ("distributor_pn", "packaging", "stock", "lifecycle",
+                     "moq", "mult", "lead_time", "product_url", "as_of",
+                     "variations"):
+            value = getattr(self, name)
+            if value not in (None, "", []):
+                out[name] = value
+        return out
 
 
 @runtime_checkable

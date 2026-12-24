@@ -209,9 +209,17 @@ class DistributorProvider:
         """
         fields.setdefault(
             "provenance",
-            f"{self.name} catalogue entry; identity and datasheet only, "
-            f"no symbol or footprint")
+            f"{self.name} catalogue entry, no symbol or footprint")
         return PartHit(provider=self.name, part_id=str(part_id), **fields)
+
+    @staticmethod
+    def _order_id(mpn: str, order_code: str) -> str:
+        """An id for one order code: ``mpn@order_code``.
+
+        A distributor can sell one MPN under several order codes. The MPN
+        stays in the id because it is what a fetch searches for.
+        """
+        return f"{mpn}@{order_code}" if order_code else mpn
 
     # ---- contract ----------------------------------------------------
 
@@ -222,20 +230,33 @@ class DistributorProvider:
         """Detail for one part.
 
         The default re-runs the search and matches exactly, which every
-        catalogue here supports without a second endpoint.
+        catalogue here supports without a second endpoint. An id from
+        :meth:`_order_id` selects its own order code. A plain MPN can match
+        several products; the first is returned and the rest are listed in
+        ``other_matches``.
         """
-        for hit in self.search(part_id, limit=50):
-            if hit.part_id == part_id or hit.mpn == part_id:
-                detail = hit.to_dict()
-                detail["kind"] = self.kind
-                detail["files"] = {}
-                detail["note"] = (
-                    f"{self.name} supplies part identity and a datasheet, "
-                    f"NOT a symbol or footprint. Build the part from the "
-                    f"datasheet, or find geometry through a library "
-                    f"provider.")
-                return detail
-        raise ProviderError(f"{self.name} has no part {part_id!r}")
+        mpn, sep, _code = part_id.rpartition("@")
+        hits = self.search(mpn if sep and mpn else part_id, limit=50)
+        matches = ([hit for hit in hits if hit.part_id == part_id]
+                   or [hit for hit in hits if hit.mpn == part_id])
+        if not matches:
+            raise ProviderError(f"{self.name} has no part {part_id!r}")
+        detail = matches[0].to_dict()
+        detail["kind"] = self.kind
+        detail["files"] = {}
+        detail["note"] = (
+            f"{self.name} supplies catalogue data and a datasheet, "
+            f"NOT a symbol or footprint. Build the part from the "
+            f"datasheet, or find geometry through a library "
+            f"provider.")
+        if len(matches) > 1:
+            detail["other_matches"] = [
+                {key: value for key, value in (
+                    ("ref", hit.ref), ("manufacturer", hit.manufacturer),
+                    ("distributor_pn", hit.distributor_pn),
+                    ("packaging", hit.packaging)) if value}
+                for hit in matches[1:]]
+        return detail
 
 
 def first_string(source: Any, *paths: Sequence[str]) -> str:

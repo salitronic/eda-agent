@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+from datetime import UTC, datetime
 
 import pytest
 
@@ -268,6 +269,194 @@ def test_a_catalogue_hit_states_it_carries_no_symbol(monkeypatch):
 
     hit = MouserProvider().search("NE555")[0]
     assert "no symbol or footprint" in hit.provenance
+
+
+# ---- catalogue replies ------------------------------------------------
+
+@pytest.mark.parametrize("wrapper", [
+    "keywordSearchReturn", "premierFarnellPartNumberReturn",
+])
+def test_element14_search_reads_products(monkeypatch, wrapper):
+    provider = Element14Provider()
+    monkeypatch.setenv(provider.env_vars[0], "unused")
+    _respond(monkeypatch, {wrapper: {"products": [
+        {"translatedManufacturerPartNumber": "X42", "sku": "1234",
+         "stock": {"level": "0", "leastLeadTime": 12},
+         "releaseStatusCode": 6, "translatedMinimumOrderQuality": "10",
+         "orderMultiples": 5, "productURL": "https://example.invalid/x"},
+        {"sku": "5678", "productStatus": "STOCKED", "stock": []},
+    ]}})
+
+    hits = provider.search("X")
+    assert [h.mpn for h in hits] == ["X42", "5678"]
+    first, second = [h.to_dict() for h in hits]
+    assert first["distributor_pn"] == "1234"
+    assert first["stock"] == 0
+    assert first["lifecycle"] == "To be Discontinued"
+    assert first["moq"] == 10 and first["mult"] == 5
+    assert first["lead_time"] == "12"
+    assert first["product_url"] == "https://example.invalid/x"
+    assert first["as_of"] == second["as_of"]
+    assert "stock" not in second and "lifecycle" not in second
+    assert "moq" not in second and "mult" not in second
+
+
+def test_element14_fetch_omits_unknown_quantities(monkeypatch):
+    provider = Element14Provider()
+    monkeypatch.setenv(provider.env_vars[0], "unused")
+    _respond(monkeypatch, {"keywordSearchReturn": {"products": [{
+        "translatedManufacturerPartNumber": "X", "sku": 1234,
+        "stock": {"level": "1,005", "leastLeadTime": "unknown"},
+        "productStatus": "NO_LONGER_MANUFACTURED", "orderMultiples": "1.5",
+    }]}})
+    detail = provider.fetch("X")
+    assert detail["stock"] == 1005 and detail["distributor_pn"] == "1234"
+    assert detail["lifecycle"] == "NO_LONGER_MANUFACTURED"
+    assert "lead_time" not in detail and "mult" not in detail
+
+
+_ELEMENT14_PAIR = {"keywordSearchReturn": {"products": [
+    {"translatedManufacturerPartNumber": "X42", "sku": "111",
+     "packageName": "Cut Tape", "stock": {"level": 5000},
+     "translatedMinimumOrderQuality": 5},
+    {"translatedManufacturerPartNumber": "X42", "sku": "222",
+     "packageName": "Re-reel", "stock": {"level": 0},
+     "translatedMinimumOrderQuality": 2500},
+]}}
+_MOUSER_PAIR = {"SearchResults": {"Parts": [
+    {"ManufacturerPartNumber": "X42", "MouserPartNumber": "111",
+     "AvailabilityInStock": "5000", "Min": "5"},
+    {"ManufacturerPartNumber": "X42", "MouserPartNumber": "222",
+     "AvailabilityInStock": "0", "Min": "2500"},
+]}}
+
+
+@pytest.mark.parametrize("cls, reply", [
+    (Element14Provider, _ELEMENT14_PAIR), (MouserProvider, _MOUSER_PAIR),
+])
+def test_each_order_code_fetches_its_own_data(monkeypatch, cls, reply):
+    provider = cls()
+    monkeypatch.setenv(provider.env_vars[0], "unused")
+    _respond(monkeypatch, reply)
+
+    hits = provider.search("X42")
+    assert len({h.ref for h in hits}) == 2
+    for hit in hits:
+        detail = provider.fetch(hit.part_id)
+        for key in ("ref", "distributor_pn", "stock", "moq"):
+            assert detail[key] == hit.to_dict()[key]
+        assert "other_matches" not in detail
+
+
+def test_a_ref_searches_for_the_part_number_alone(monkeypatch):
+    provider = Element14Provider()
+    monkeypatch.setenv(provider.env_vars[0], "unused")
+    _respond(monkeypatch, _ELEMENT14_PAIR)
+    second = provider.search("X42")[1]
+    asked = []
+    monkeypatch.setattr(provider, "search",
+                        lambda q, limit: asked.append(q) or [second])
+    provider.fetch(second.part_id)
+    assert asked == ["X42"]
+
+
+def test_a_plain_part_number_lists_the_other_order_codes(monkeypatch):
+    provider = Element14Provider()
+    monkeypatch.setenv(provider.env_vars[0], "unused")
+    _respond(monkeypatch, _ELEMENT14_PAIR)
+
+    detail = provider.fetch("X42")
+    assert detail["distributor_pn"] == "111"
+    assert detail["packaging"] == "Cut Tape"
+    assert detail["other_matches"] == [
+        {"ref": "element14:X42@222", "distributor_pn": "222",
+         "packaging": "Re-reel"}]
+
+
+@pytest.fixture
+def digikey(monkeypatch):
+    provider = DigiKeyProvider()
+    monkeypatch.setattr(provider, "_token", lambda: "")
+    monkeypatch.setattr(provider, "_credentials",
+                        lambda: dict.fromkeys(provider.env_vars, ""))
+    return provider
+
+
+def test_digikey_keeps_order_codes_with_their_packaging(monkeypatch, digikey):
+    _respond(monkeypatch, {"Products": [{
+        "ManufacturerProductNumber": "X42", "QuantityAvailable": 120,
+        "ProductStatus": {"Status": "Active"}, "ManufacturerLeadWeeks": "6 weeks",
+        "ProductUrl": "https://example.invalid/x",
+        "ProductVariations": [
+            {"PackageType": {"Name": "Tape"}, "DigiKeyProductNumber": "X-T",
+             "MinimumOrderQuantity": 1, "QuantityAvailableforPackageType": 120},
+            {"PackageType": {"Name": "Reel"}, "DigiKeyProductNumber": "X-R",
+             "MinimumOrderQuantity": "2,000", "QuantityAvailableforPackageType": 0},
+            None, {}, {"DigiKeyProductNumber": "X-B", "MinimumOrderQuantity": "?"},
+        ],
+    }]})
+
+    hit, = digikey.search("X")
+    for row in (hit.to_dict(), digikey.fetch(hit.part_id)):
+        assert row["mpn"] == "X42"
+        assert row["stock"] == 120
+        assert row["lifecycle"] == "Active"
+        assert row["lead_time"] == "6 weeks"
+        assert row["product_url"] == "https://example.invalid/x"
+        assert "distributor_pn" not in row and "moq" not in row
+        assert row["variations"] == [
+            {"packaging": "Tape", "distributor_pn": "X-T", "moq": 1, "stock": 120},
+            {"packaging": "Reel", "distributor_pn": "X-R", "moq": 2000, "stock": 0},
+            {"distributor_pn": "X-B"},
+        ]
+        assert datetime.fromisoformat(row["as_of"]).tzinfo == UTC
+
+
+def test_digikey_names_another_maker_of_the_same_number(monkeypatch, digikey):
+    _respond(monkeypatch, {"Products": [
+        {"ManufacturerProductNumber": "X42", "Manufacturer": {"Name": "One"}},
+        {"ManufacturerProductNumber": "X42", "Manufacturer": {"Name": "Two"}},
+    ]})
+    detail = digikey.fetch("X42")
+    assert detail["manufacturer"] == "One"
+    assert detail["other_matches"] == [
+        {"ref": "digikey:X42", "manufacturer": "Two"}]
+
+
+def test_digikey_keeps_zero_stock_without_packaging(monkeypatch, digikey):
+    _respond(monkeypatch, {"Products": [
+        {"ManufacturerProductNumber": "X", "QuantityAvailable": 0,
+         "ProductVariations": {}, "ProductStatus": []},
+        {"ManufacturerProductNumber": "Y", "ManufacturerLeadWeeks": False,
+         "ProductUrl": "https://[", "ProductStatus": {"Status": True}},
+    ]})
+
+    x, y = [h.to_dict() for h in digikey.search("X")]
+    assert x["stock"] == 0 and "stock" not in y
+    assert "variations" not in x and "lifecycle" not in x
+    assert not {"lifecycle", "lead_time", "product_url"} & y.keys()
+
+
+@pytest.mark.parametrize("bad", [
+    None, True, -1, 1.5, {}, [], "1,23", "2.5", "5 on order", "1 or 2",
+    pytest.param("9" * 5000, id="oversized"),
+])
+def test_unreadable_counts_leave_the_hit_intact(monkeypatch, bad):
+    provider = MouserProvider()
+    monkeypatch.setenv(provider.env_vars[0], "unused")
+    _respond(monkeypatch, {"SearchResults": {"Parts": [
+        {"ManufacturerPartNumber": "X", "AvailabilityInStock": bad,
+         "Min": bad, "Mult": bad, "ProductDetailUrl": "unknown"},
+        {"ManufacturerPartNumber": "Y", "Availability": "1,234 In Stock",
+         "Min": "2 In Stock"},
+    ]}})
+
+    x, y = [h.to_dict() for h in provider.search("X")]
+    assert not {"stock", "mult", "moq", "product_url"} & x.keys()
+    assert y["stock"] == 1234
+    assert "moq" not in y
+    assert "lead_time" not in y and "distributor_pn" not in y
+    assert x["as_of"] == y["as_of"]
 
 
 # ---- shape drift ------------------------------------------------------

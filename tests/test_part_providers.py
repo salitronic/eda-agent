@@ -128,6 +128,53 @@ def test_merged_order_is_alphabetical_not_ranked(only_fakes):
     assert [h["provider"] for h in hits] == ["aaa", "zzz"]
 
 
+def test_catalogue_fields_do_not_change_order_or_other_hits(only_fakes):
+    source = _Fake("sample")
+    source.search = lambda q, limit: [
+        PartHit("sample", "b", mpn="B", stock=50, lifecycle="Active"),
+        PartHit("sample", "a", mpn="A", stock=0, lifecycle="Obsolete"),
+    ]
+    only_fakes(source, _Fake("other", ["C"]))
+    plain, a, b = search_all("x")["hits"]
+    assert [(h["mpn"], h["stock"]) for h in (a, b)] == [("A", 0), ("B", 50)]
+    assert not {"stock", "lifecycle", "distributor_pn", "lead_time", "moq",
+                "mult", "product_url", "variations", "as_of"} & plain.keys()
+
+
+async def test_mouser_search_and_fetch_share_the_hit_fields(only_fakes, monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from eda_agent.libimport.providers.distributors import MouserProvider
+    from eda_agent.tools.parts import register_parts_tools
+    from eda_agent.tools.registry import ToolRegistry
+
+    source = MouserProvider()
+    only_fakes(source)
+    monkeypatch.setenv(source.env_vars[0], "unused")
+    reply = Mock(return_value={"SearchResults": {"Parts": [{
+        "ManufacturerPartNumber": "X42", "MouserPartNumber": "M-42",
+        "AvailabilityInStock": 0, "Availability": "25 In Stock",
+        "LifecycleStatus": "Active", "LeadTime": "8 days",
+        "Min": "10", "Mult": 5, "ProductDetailUrl": "https://example.invalid/x",
+    }]}})
+    monkeypatch.setattr(source, "_request", reply)
+    registry = ToolRegistry()
+    register_parts_tools(registry)
+    start = datetime.now(UTC)
+    hit, = (await registry.get("part_search").fn(query="X42"))["hits"]
+    assert reply.call_count == 1
+    detail = (await registry.get("part_fetch").fn(part_id=hit["ref"]))["detail"]
+    assert reply.call_count == 2
+    for row in (hit, detail):
+        assert row["distributor_pn"] == "M-42" and row["stock"] == 0
+        assert row["lifecycle"] == "Active" and row["lead_time"] == "8 days"
+        assert row["moq"] == 10 and row["mult"] == 5
+        assert row["product_url"] == "https://example.invalid/x"
+        timestamp = datetime.fromisoformat(row["as_of"])
+        assert timestamp.tzinfo == UTC and start <= timestamp <= datetime.now(UTC)
+
+
 def test_there_is_no_default_provider_setting():
     """A fetch must name its source; nothing supplies one implicitly."""
     import inspect

@@ -73,6 +73,15 @@ def register_parts_tools(mcp):
         geometry. Remote providers need the internet; local ones still
         answer without it. An empty query lists the providers.
 
+        Catalogue hits can include distributor_pn, packaging, stock,
+        lifecycle, moq (minimum order quantity), mult (order multiple),
+        lead_time and product_url. ``as_of`` records the reply time in UTC.
+        lead_time is the distributor's own text: DigiKey counts weeks, and
+        element14 gives a number whose unit it does not document.
+        A stock of zero means none available. Missing stock means unknown.
+        DigiKey lists packaging, distributor_pn, moq and stock for each
+        entry in ``variations``.
+
         DATASHEET DISCIPLINE: a hit is a lead. Blank ``provenance`` or
         ``license`` means unknown; audit an imported footprint with
         lib_audit_footprint_vs_datasheet before trusting it.
@@ -157,7 +166,10 @@ def register_parts_tools(mcp):
         Returns the provider's own detail plus a normalised summary
         (mpn, manufacturer, datasheet, provenance, license) where the
         provider supplies one, and ``files`` when a download was asked
-        for.
+        for. Catalogue ``detail`` includes the same optional fields as
+        part_search. When present, ``as_of`` is the UTC time of this reply.
+        A ref from part_search selects its own order code. When several
+        products match, ``other_matches`` lists the ones not returned.
         """
         from eda_agent.libimport.providers import (
             ProviderError,
