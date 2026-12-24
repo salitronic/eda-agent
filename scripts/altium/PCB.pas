@@ -13855,11 +13855,11 @@ Var
     Iterator : IPCB_BoardIterator;
     Pad : IPCB_Pad;
     FilterNet, FilterDesig : String;
-    JsonItems, PadName, NetName, LayerStr, CompDesig, ShapeStr : String;
+    JsonItems, Block, PadName, NetName, LayerStr, CompDesig, ShapeStr : String;
     PadCache : TPadCache;
     SolderMask, SolderMaskBottom, PasteMask : Double;
     MaskSeparateFlag : Boolean;
-    First, Truncated : Boolean;
+    First, Truncated, NetsOnly : Boolean;
     Count, Limit : Integer;
 Begin
     Board := GetPCBBoardAnywhere(0);
@@ -13877,8 +13877,13 @@ Begin
     Limit := StrToIntDef(ExtractJsonValue(Params, 'limit'), 500);
     If Limit < 1 Then Limit := 500;
     Truncated := False;
+    { Name, component and net alone, for a reader that wants every pad. }
+    NetsOnly := LowerCase(ExtractJsonValue(Params, 'nets_only')) = 'true';
 
+    { Rows gather in Block and join JsonItems a block at a time: adding    }
+    { each row to the whole text copies all of it once per pad.              }
     JsonItems := '';
+    Block := '';
     First := True;
     Count := 0;
 
@@ -13919,10 +13924,24 @@ Begin
             Break;
         End;
 
-        If Not First Then JsonItems := JsonItems + ',';
+        If Not First Then Block := Block + ',';
         First := False;
+        If Length(Block) > 20000 Then
+        Begin
+            JsonItems := JsonItems + Block;
+            Block := '';
+        End;
 
         Try PadName := Pad.Name; Except PadName := ''; End;
+        If NetsOnly Then
+        Begin
+            Block := Block + '{"name":"' + EscapeJsonString(PadName) + '",'
+                + '"component":"' + EscapeJsonString(CompDesig) + '",'
+                + '"net":"' + EscapeJsonString(NetName) + '"}';
+            Inc(Count);
+            Pad := Iterator.NextPCBObject;
+            Continue;
+        End;
         Try LayerStr := LayerDisplayName(Pad.Layer); Except LayerStr := 'Unknown'; End;
 
         // Get pad shape as string
@@ -13954,7 +13973,7 @@ Begin
                 PasteMask := CoordToMilsF(PadCache.PasteMaskExpansion);
         Except End;
 
-        JsonItems := JsonItems + '{"name":"' + EscapeJsonString(PadName) + '",'
+        Block := Block + '{"name":"' + EscapeJsonString(PadName) + '",'
             + '"component":"' + EscapeJsonString(CompDesig) + '",'
             + '"x":' + FloatToJsonStr(CoordToMilsF(Pad.x)) + ','
             + '"y":' + FloatToJsonStr(CoordToMilsF(Pad.y)) + ','
@@ -13977,7 +13996,7 @@ Begin
     Board.BoardIterator_Destroy(Iterator);
 
     Result := BuildSuccessResponse(RequestId,
-        '{"pads":[' + JsonItems + '],"count":' + IntToStr(Count)
+        '{"pads":[' + JsonItems + Block + '],"count":' + IntToStr(Count)
         + ',"truncated":' + BoolToJsonStr(Truncated) + '}');
 End;
 

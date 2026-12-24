@@ -371,7 +371,8 @@ async def _after_sync(bridge, pairs_before: set, failed: list[str] = (),
         pins = await bridge.send_command_async(
             "project.get_connectivity_batch", {"designators": "~~".join(on_both)})
         pads = await bridge.send_command_async(
-            "pcb.get_pad_properties", {"limit": str(_EVERY_PAD)})
+            "pcb.get_pad_properties",
+            {"limit": str(_EVERY_PAD), "nets_only": "true"})
         nets = verify_eco(_rows(pins, "components"), _rows(pads, "pads"))
         if _pads_cut_short(pads):
             # Not every pad was read, so a pin whose pad was not among them

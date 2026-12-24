@@ -57,7 +57,7 @@ def test_the_check_asks_for_every_pad_and_is_complete():
     bridge = _Bridge()
     nets = asyncio.run(_after_sync(bridge, set()))["pad_nets"]
     asked = [p for c, p in bridge.sent if c == "pcb.get_pad_properties"]
-    assert asked == [{"limit": "1000000"}]
+    assert asked == [{"limit": "1000000", "nets_only": "true"}]
     assert nets["pads_checked"] == 2 * PARTS and nets["complete"] is True
     assert nets["pins_without_pad_count"] == 0
 
