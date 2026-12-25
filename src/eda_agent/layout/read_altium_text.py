@@ -303,6 +303,9 @@ def pads(text: str, signal: Iterable[str]) -> tuple[str, list[dict]]:
     and the mode's number. ``signal`` is the board's signal layers, top
     down: those a through pad has copper on."""
     signal = list(signal)
+    if not signal:
+        # A through pad would have copper nowhere and overlap nothing.
+        raise TextUnusable("no signal layers given")
     file = ""
     nets: dict[str, str] = {}
     designators: dict[str, str] = {}

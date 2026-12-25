@@ -207,3 +207,8 @@ def test_a_custom_pad_has_the_size_of_its_outline():
 def test_a_pad_the_text_was_not_proven_on_is_refused(changed):
     with pytest.raises(rt.TextUnusable):
         rt.pads(TEXT + _pad_record(**changed), SIGNAL)
+
+
+def test_no_signal_layers_is_refused_not_read_as_pads_without_copper():
+    with pytest.raises(rt.TextUnusable, match="no signal layers"):
+        rt.pads(TEXT + _pad_record(LAYER="MULTILAYER"), [])
