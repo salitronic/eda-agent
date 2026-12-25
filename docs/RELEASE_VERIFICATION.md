@@ -1,4 +1,4 @@
-# Release verification: 2026.12.24.4
+# Release verification: 2026.12.25.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -276,6 +276,7 @@ works elsewhere cannot be an undeclared identifier:
 | 103, a named library is the one worked on | `NamedLibraryProblem` before the commands that use the current library | no | low; a library Altium will not bring forward is refused and nothing is changed |
 | 104, reading a saved project file leaves the open sheets alone | `DropStandIns` and the stand-in files under the workspace | no | medium; a project with documents on another drive still shares those with the copy |
 | 105, a placed part gets its own id | `DM_GenerateUniqueID` on the workspace, for the id a placed part gets | no, new | medium, a wrong id costs the next Update PCB; ran live on AD 26.12 on scratch sheets from a .SchLib, not run for a DbLib, a Workspace part or a harness connector |
+| 106, symbol names are unique | `LibReference` on a library symbol | yes, `Lib_RenameComponent` | low, the name is checked before the write; ran live on AD 26.12 on scratch libraries, saved and reopened |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -450,7 +451,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.24.4`, `version_match` =
+Expect `altium_script_version` = `2026.12.25.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5040,3 +5041,16 @@ sheet, in place of the one stored in the library.
    `unique_id_kept` is true and both ids are as they were.
 3. **Other sources.** Repeat step 1 with a part from a DbLib and one from a
    Workspace.
+
+## 106. Two symbols never get the same name
+
+Changed: `lib_create_symbol` and a batch rename refuse a name another symbol
+of the library has. Case is ignored, as Altium does when it saves.
+
+1. **Create.** In a scratch .SchLib create `AA`, then `AA` and `aa`: the last
+   two answer `NAME_EXISTS`. Save and reopen: one `AA`.
+2. **Batch.** With `A`, `B` and `C`, rename `A` and `B` both to `X`: one is
+   renamed, the other is in `failures`.
+3. **Order.** With `A` and `B`, rename `A` to `B` and `B` to `C` in one call:
+   both are renamed, and each keeps its own description.
+4. **Case only.** `lib_rename_component` from `A` to `a` succeeds.

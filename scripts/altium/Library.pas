@@ -528,6 +528,23 @@ Begin
         Result := LastCreatedLibComponent;
 End;
 
+{ LibNameTaken - True when a symbol other than Mine holds Name, case ignored. }
+{ Altium keeps symbol names apart without regard to case: it takes a second  }
+{ symbol of the same name in silence and renames one to Name_1 on save.      }
+{ Mine is Nil for a symbol still to be made. Addresses are compared because  }
+{ two references to one symbol need not be equal.                            }
+Function LibNameTaken(SchLib : ISch_Lib; Name : String; Mine : ISch_Component) : Boolean;
+Var
+    Holder : ISch_Component;
+Begin
+    Result := False;
+    Holder := FindLibComponentInMemory(SchLib, Name);
+    If Holder = Nil Then Exit;
+    Result := True;
+    If Mine <> Nil Then
+        Result := Holder.I_ObjectAddress <> Mine.I_ObjectAddress;
+End;
+
 { LookupLibComponent - a symbol of the open library by name, from memory.    }
 {                                                                             }
 { Use this everywhere instead of calling GetState_SchComponentByLibRef: the  }
@@ -587,6 +604,15 @@ Begin
     If (SchLib = Nil) Or (SchLib.ObjectId <> eSchLib) Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_SCHLIB', 'No schematic library is active');
+        Exit;
+    End;
+
+    If LibNameTaken(SchLib, Name, Nil) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NAME_EXISTS',
+            'A symbol named "' + Name + '" already exists in this library '
+            + '(case is ignored); nothing was created. Pick another name, or '
+            + 'change that one with the lib_ symbol tools.');
         Exit;
     End;
 
@@ -8671,6 +8697,11 @@ End;
 
 {..............................................................................}
 { Batch Rename Components                                                      }
+{                                                                              }
+{ A line whose new name is still held by another symbol waits until the other }
+{ lines have run, so A to B with B to C works in either order. What still     }
+{ waits when a pass renames nothing is reported as failed: a name taken for   }
+{ good, or a swap, which needs a third name.                                  }
 {..............................................................................}
 
 Function Lib_BatchRename(Params : String; RequestId : String) : String;
@@ -8683,8 +8714,10 @@ Var
     ServerDoc : IServerDocument;
     F : TextFile;
     Line, OldName, NewName, FailReasons : String;
-    PipePos : Integer;
+    PipePos, I : Integer;
     Renamed, Failed, LineNum : Integer;
+    Waiting : TStringList;
+    Progress : Boolean;
 Begin
     FailReasons := '';
     LibPath := ExtractJsonValue(Params, 'library_path');
@@ -8741,6 +8774,7 @@ Begin
     Renamed := 0;
     Failed := 0;
     LineNum := 0;
+    Waiting := TStringList.Create;
 
     // Begin modification block
     SchBeginEdit(SchLib, '');
@@ -8752,8 +8786,20 @@ Begin
             Begin
                 ReadLn(F, Line);
                 Inc(LineNum);
+                If Line <> '' Then Waiting.Add(Line);
+            End;
+        Finally
+            CloseFile(F);
+        End;
 
-                If Line = '' Then Continue;
+        Progress := True;
+        While Progress And (Waiting.Count > 0) Do
+        Begin
+            Progress := False;
+            I := 0;
+            While I < Waiting.Count Do
+            Begin
+                Line := Waiting.Strings[I];
 
                 // Parse: OldName|NewName
                 PipePos := Pos('|', Line);
@@ -8761,6 +8807,7 @@ Begin
                 Begin
                     Inc(Failed);
                     AddFailReason(FailReasons, Line, 'no | separator on the line');
+                    Waiting.Delete(I);
                     Continue;
                 End;
                 { Trim both. The batch file is written from Python and used to }
@@ -8775,6 +8822,7 @@ Begin
                 Begin
                     Inc(Failed);
                     AddFailReason(FailReasons, OldName, 'the new name is empty');
+                    Waiting.Delete(I);
                     Continue;
                 End;
 
@@ -8784,6 +8832,13 @@ Begin
                     Inc(Failed);
                     AddFailReason(FailReasons, OldName,
                         'no component with that library reference');
+                    Waiting.Delete(I);
+                    Continue;
+                End;
+
+                If LibNameTaken(SchLib, NewName, Component) Then
+                Begin
+                    Inc(I);
                     Continue;
                 End;
 
@@ -8791,14 +8846,29 @@ Begin
                 SchLib.RemoveSchComponent(Component);
                 Component.LibReference := NewName;
                 SchLib.AddSchComponent(Component);
+                Component.LibReference := NewName;
+                { The symbol made last is also found by the name it had then. }
+                RememberLibComponent(SchLib, Component, NewName);
                 Inc(Renamed);
+                Progress := True;
+                Waiting.Delete(I);
             End;
-        Finally
-            CloseFile(F);
+        End;
+
+        For I := 0 To Waiting.Count - 1 Do
+        Begin
+            Line := Waiting.Strings[I];
+            PipePos := Pos('|', Line);
+            Inc(Failed);
+            AddFailReason(FailReasons, Trim(Copy(Line, 1, PipePos - 1)),
+                'another symbol is already named "'
+                + Trim(Copy(Line, PipePos + 1, Length(Line)))
+                + '" (case is ignored)');
         End;
     Finally
         // End modification block - commit changes
         SchEndEdit(SchLib, 'Edit');
+        Waiting.Free;
     End;
 
     SchLib.GraphicallyInvalidate;
@@ -12647,8 +12717,7 @@ Begin
     { In memory only: the reopening lookup would close SchLib under us, and }
     { the rename would land on a component in a closed document. See       }
     { FindLibComponentInMemory.                                             }
-    Existing := FindLibComponentInMemory(SchLib, NewName);
-    If (Existing <> Nil) And (Existing <> Component) Then
+    If LibNameTaken(SchLib, NewName, Component) Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NAME_EXISTS',
             'A different component named "' + NewName + '" already exists in ' + LibPath);

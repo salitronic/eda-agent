@@ -2491,7 +2491,8 @@ def register_library_tools(mcp):
 
         It becomes the symbol lib_add_pins and lib_add_symbol_* write into,
         so add its pins before creating the next one. ``verified`` in the
-        reply means the symbol exists, not that it has pins.
+        reply means the symbol exists, not that it has pins. A name another
+        symbol of the library has, case ignored, is NAME_EXISTS.
 
         Args:
             name: Component name
@@ -6546,6 +6547,9 @@ def register_library_tools(mcp):
         this name for callers that use it.
 
         Each assignment renames one component from old_name to new_name.
+        A new name another component keeps, case ignored, is in
+        ``failures``; one that component gives up in the same call is free.
+        To swap two names, go through a third.
 
         Args:
             assignments: List of dicts with keys:
@@ -7721,7 +7725,8 @@ def register_library_tools(mcp):
 
         Also repairs a name a caller cannot type (a quote or control
         character from a broken import): address it by
-        ``component_index``. A name another component has is NAME_EXISTS.
+        ``component_index``. A name another component has, case ignored, is
+        NAME_EXISTS, or in ``failures`` when items run as a batch.
         Save with app_save_all.
 
         For several, give ``items``: a list of {component_name, new_name}
