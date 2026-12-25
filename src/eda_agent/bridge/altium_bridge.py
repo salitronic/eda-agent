@@ -59,7 +59,7 @@ from .recovery import (
     CORRUPT_RESPONSE,
 )
 
-from ..safety import refuse_command
+from ..safety import refuse_command, refuse_in_viewer
 
 logger = logging.getLogger("eda_agent.bridge")
 
@@ -2250,16 +2250,41 @@ class AltiumBridge:
         logger.warning("Command %s failed: %s - %s", command, code, message)
         raise_for_code(code, message, details)
 
+    def in_viewer_mode(self) -> bool:
+        """Whether Altium runs as a viewer. An answer is kept for a
+        second: the items of a bulk call each ask."""
+        at, answer = getattr(self, "_viewer_seen", (None, False))
+        now = time.monotonic()
+        if at is not None and now - at < 1.0:
+            return answer
+        try:
+            from ..ui import windows
+            answer = windows.in_viewer_mode(self.process_manager.STATUS_FORM_TITLE)
+        except Exception:                                # noqa: BLE001
+            answer = False
+        self._viewer_seen = (now, answer)
+        return answer
+
+    def _refusal(self, command: str, params: Optional[dict]) -> Optional[dict]:
+        """The error of a command that must not run, or None if it may."""
+        message = refuse_command(command, params)
+        if message is not None:
+            return {"code": "REFUSED_BY_POLICY", "message": message}
+        # The windows are only looked at for a command it would matter to.
+        message = refuse_in_viewer(command, params)
+        if message is not None and self.in_viewer_mode():
+            return {"code": "ALTIUM_VIEWER_MODE", "message": message}
+        return None
+
     def send_command(
         self,
         command: str,
         params: Optional[dict[str, Any]] = None,
         timeout: Optional[float] = None,
     ) -> Any:
-        refusal = refuse_command(command, params)
+        refusal = self._refusal(command, params)
         if refusal is not None:
-            return {"success": False, "error": {
-                "code": "REFUSED_BY_POLICY", "message": refusal}}
+            return {"success": False, "error": refusal}
         if not self.is_altium_running():
             raise AltiumNotRunningError()
         if timeout is None:
@@ -2291,7 +2316,7 @@ class AltiumBridge:
         # goes to Altium in one bulk request. See bridge/bulk.py.
         from . import bulk
         collector = bulk.current()
-        if collector is not None and refuse_command(command, params) is None:
+        if collector is not None and self._refusal(command, params) is None:
             return await collector.submit(command, params or {}, timeout)
         try:
             return await self.send_command_direct(command, params, timeout)
@@ -2367,6 +2392,11 @@ class AltiumBridge:
         the exception its own call would have raised. Items after a failed
         one are not run unless ``keep_going``.
         """
+        refusal = next((r for r in (self._refusal(command, item) for item in items)
+                        if r is not None), None)
+        if refusal is not None:
+            return [(False, AltiumCommandError(refusal["message"], code=refusal["code"]))
+                    for _ in items]
         params: dict[str, Any] = {"bulk_count": len(items),
                                   "bulk_continue": bool(keep_going)}
         for index, item in enumerate(items):
@@ -2415,10 +2445,9 @@ class AltiumBridge:
         timeout: Optional[float] = None,
     ) -> Any:
         """Send one request now, collector or not."""
-        refusal = refuse_command(command, params)
+        refusal = self._refusal(command, params)
         if refusal is not None:
-            return {"success": False, "error": {
-                "code": "REFUSED_BY_POLICY", "message": refusal}}
+            return {"success": False, "error": refusal}
         if not self.is_altium_running():
             raise AltiumNotRunningError()
         if timeout is None:

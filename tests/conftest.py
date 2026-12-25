@@ -279,6 +279,14 @@ def _fresh_bulk_hint_counts():
 
 
 @pytest.fixture(autouse=True)
+def _altium_is_not_a_viewer(monkeypatch):
+    """An Altium open on this machine in Viewer mode must not make the
+    bridge refuse a test's edits. A test of that sets its own answer."""
+    from eda_agent.ui import windows
+    monkeypatch.setattr(windows, "in_viewer_mode", lambda owner_title: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_usage_records(monkeypatch):
     """Tool calls made by tests are not counted (diag/usage would write
     them into the real workspace's usage folder). A test of the counting

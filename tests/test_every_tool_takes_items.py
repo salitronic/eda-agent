@@ -41,6 +41,8 @@ class WireBridge:
     send_command_async = REAL_SEND_ASYNC
     send_bulk_async = REAL_SEND_BULK
     _bulk_item_outcome = staticmethod(ITEM_OUTCOME)
+    _refusal = ab.AltiumBridge._refusal
+    in_viewer_mode = ab.AltiumBridge.in_viewer_mode
 
     def __init__(self, fail_on=None):
         self.requests: list = []

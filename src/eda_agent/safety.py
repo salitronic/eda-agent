@@ -383,6 +383,58 @@ def readonly_mode() -> bool:
     return _flag(READONLY_ENV) or _panel_read_only()
 
 
+# Altium runs as a viewer ("- Viewer" in its title) when its licence seat
+# is in use elsewhere or was released.
+# MEASURED on AD 26.12: a board edit then changes nothing and raises
+# nothing, a sheet or library edit stays in memory because its save is
+# declined (behind a box that held the script for six minutes), and no new
+# document is made. A project's own file is still written, so project
+# commands run, except those that edit the sheets or the board.
+_VIEWER_EDIT_DOMAINS = ("pcb", "generic", "library", "rows")
+_VIEWER_PROJECT_EDITS = (
+    "annotate", "push_params_to_sheets", "set_document_parameter",
+    "update_pcb", "update_schematic",
+)
+#: Saves and new documents, which count as no edit elsewhere.
+_VIEWER_WRITES = {
+    "application": ("save_all", "save_document", "create_document"),
+    "project": ("save_all",),
+    "library": ("save_footprint_library",),
+    "pcb": ("save_copy_as",),
+}
+#: These change the view, not the design.
+_VIEWER_VIEW_VERBS = ("set_layer_visibility", "set_layer_color", "net_display",
+                      "launch_command")
+
+
+def refuse_in_viewer(command: str, params: dict | None = None) -> str | None:
+    """Why this command cannot do its work while Altium runs as a viewer,
+    or None if it can."""
+    name = (command or "").strip().lower()
+    domain, _, verb = name.partition(".")
+    params = params or {}
+    if name == "application.save_document" and str(
+            params.get("file_path") or "").lower().endswith(".prjpcb"):
+        return None
+    if verb == "run_process":
+        process = str(params.get("process") or params.get("process_name") or "")
+        edits = (process.strip().lower().startswith(("pcb:", "sch:"))
+                 and not command_leaves_documents(command, params))
+    elif domain == "project":
+        edits = verb in _VIEWER_PROJECT_EDITS
+    else:
+        edits = (domain in _VIEWER_EDIT_DOMAINS and verb not in _VIEWER_VIEW_VERBS
+                 and not command_leaves_documents(command, params))
+    if not edits and verb not in _VIEWER_WRITES.get(domain, ()):
+        return None
+    return (
+        f"{command!r} was not run: Altium is in Viewer mode (its title bar "
+        f"says so), usually because its licence seat is in use elsewhere. "
+        f"It can open and read designs but not change or save them. The user "
+        f"can take the seat on Altium's License Management page and try again."
+    )
+
+
 def refuse_command(command: str, params: dict | None = None) -> str | None:
     """Why this bridge command must not run, or None if it may."""
     if command_deletes(command, params) and _panel("deleting_refused"):
