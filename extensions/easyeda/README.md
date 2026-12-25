@@ -115,6 +115,12 @@ server side when a firewall rule needs a fixed port.
 The server binds to loopback. It is a command channel that executes
 edits, and it is not hardened for a hostile network.
 
+It takes connections from EasyEDA's web editors (`https://pro.easyeda.com`,
+`https://pro.lceda.cn`) and the desktop client (`https://client`). An
+EasyEDA served from another address is refused until that address is in
+`EDA_AGENT_EASYEDA_ORIGINS`, separated by commas. The tools name the
+address they refused.
+
 ## Protocol
 
 The server sends `{id, command, params}`; the extension answers

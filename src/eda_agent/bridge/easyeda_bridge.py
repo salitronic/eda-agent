@@ -26,7 +26,9 @@ a hostile network and binds to 127.0.0.1 unless told otherwise.
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import logging
 import os
 import select
 import socket
@@ -70,6 +72,27 @@ PORT_RANGE_END = 49629
 _DEFAULT_TIMEOUT = 30.0
 
 
+#: Where EasyEDA Pro itself runs, as its connections name it in Origin:
+#: the web editors, and the desktop client, whose pages are served from
+#: the made-up host "client". A browser sends Origin with every WebSocket
+#: handshake and applies no same-origin rule to it, so this list is what
+#: keeps any other page from connecting as an editor.
+EDITOR_ORIGINS = frozenset({
+    "https://pro.easyeda.com",
+    "https://pro.lceda.cn",
+    "https://client",
+})
+
+#: Names a local client may use for this server. Any other name in Host is
+#: a public one pointed at this machine.
+_LOOPBACK_NAMES = frozenset({"localhost", ""})
+
+#: Refused origins kept for status().
+_REFUSED_KEPT = 5
+
+logger = logging.getLogger(__name__)
+
+
 #: Returned by GET /health so a scanning client can tell this server
 #: apart from whatever else happens to be on the port.
 SERVICE_ID = "eda-agent-bridge"
@@ -110,6 +133,45 @@ def _port() -> int:
         return int(raw)
     except ValueError:
         return _DEFAULT_PORT
+
+
+def _origin_allowed(origin: Optional[str], host: str) -> bool:
+    """Is this an EasyEDA editor's Origin, this server's own, or none?
+
+    Its own, the address in Host: the desktop client passes its pages'
+    http requests on itself and writes the address asked for into Origin.
+    No page has that origin, because this server serves none, and a public
+    name pointed here is refused by its Host.
+
+    None is allowed: only a browser sends Origin, and a program on this
+    computer that is not one could send any value it liked.
+    EDA_AGENT_EASYEDA_ORIGINS adds origins, separated by commas, for an
+    EasyEDA served from somewhere else.
+    """
+    if origin is None:
+        return True
+    extra = os.environ.get("EDA_AGENT_EASYEDA_ORIGINS", "").split(",")
+    allowed = EDITOR_ORIGINS | {
+        e.strip().rstrip("/").lower() for e in extra if e.strip()}
+    origin = origin.strip().lower()
+    return origin in allowed or origin == f"http://{host.strip().lower()}"
+
+
+def _host_allowed(header: str) -> bool:
+    """Is this server addressed by a loopback name, an address, or the
+    name it was told to listen on?"""
+    value = header.strip().lower()
+    if value.startswith("["):
+        name = value[1:].split("]", 1)[0]
+    else:
+        name = value.split(":", 1)[0]
+    if name in _LOOPBACK_NAMES or name == _host().lower():
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 class EasyEdaBridge:
@@ -182,6 +244,9 @@ class EasyEdaBridge:
         #: than discarded: "your editor was running three builds" is the
         #: explanation for a fix that looked like it did not work.
         self._retired_builds: "set[str]" = set()
+        #: The last origins refused, newest last. An editor served from
+        #: somewhere this list does not know looks like no editor at all.
+        self._refused_origins: "list[str]" = []
 
     # ---- lifecycle ---------------------------------------------------
 
@@ -326,6 +391,13 @@ class EasyEdaBridge:
         # the Connection header says. Testing the wrong one classified
         # every real handshake as a health probe.
         lowered = {k.lower(): v.lower() for k, v in headers.items()}
+        origin, host = lowered.get("origin"), lowered.get("host", "")
+        known_host = _host_allowed(host)
+        if not known_host or not _origin_allowed(origin, host):
+            self._note_refused(origin if known_host else f"host {host}")
+            conn.sendall(b"HTTP/1.1 403 Forbidden\r\n"
+                         b"Content-Length: 0\r\n\r\n")
+            raise _HealthProbe()
         if lowered.get("upgrade", "") != "websocket":
             if request_line.startswith("GET /health"):
                 # The connected builds are published here, not only in
@@ -355,10 +427,15 @@ class EasyEdaBridge:
                     "editor_connected": self.connected,
                     "editor_builds": builds,
                 }).encode("utf-8")
+                # Only the editor's own page may read the answer.
+                readable_by = (
+                    f"Access-Control-Allow-Origin: {origin}\r\n"
+                    if origin else "")
                 conn.sendall(
                     b"HTTP/1.1 200 OK\r\n"
                     b"Content-Type: application/json\r\n"
-                    b"Access-Control-Allow-Origin: *\r\n"
+                    b"Vary: Origin\r\n"
+                    + readable_by.encode("latin-1")
                     + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
                     + body)
                 raise _HealthProbe()
@@ -367,6 +444,25 @@ class EasyEdaBridge:
             raise _HealthProbe()
 
         conn.sendall(handshake_response(headers))
+
+    def _note_refused(self, who: Optional[str]) -> None:
+        name = str(who)[:100]
+        with self._lock:
+            if name in self._refused_origins:
+                self._refused_origins.remove(name)
+            else:
+                logger.warning("EasyEDA bridge refused a connection from %s",
+                               name)
+            self._refused_origins.append(name)
+            del self._refused_origins[:-_REFUSED_KEPT]
+
+    def _refused_note_locked(self) -> str:
+        if not self._refused_origins:
+            return ""
+        return (
+            f"Connections refused, not EasyEDA: "
+            f"{', '.join(self._refused_origins)}. If one is your EasyEDA, "
+            f"set EDA_AGENT_EASYEDA_ORIGINS to it and restart this server.")
 
     # ---- state -------------------------------------------------------
 
@@ -410,7 +506,9 @@ class EasyEdaBridge:
             # and a live session reported twenty "editors" of which most
             # were sockets the browser had already shut.
             self._evict_dead_locked()
+            refused = self._refused_note_locked()
             return {
+                **({"refused": refused} if refused else {}),
                 "listening": self._server is not None,
                 "host": _host(),
                 # The port actually bound, which is not the
@@ -483,6 +581,7 @@ class EasyEdaBridge:
 
         with self._lock:
             client = self._client
+            refused = self._refused_note_locked()
         if client is None:
             raise EasyEdaNotReachableError(
                 # The port actually BOUND, never the requested one. With
@@ -501,7 +600,8 @@ class EasyEdaBridge:
                 f"on, the editor never attempts a socket and nothing on "
                 f"this side can see the difference from an editor that "
                 f"is simply closed. Nothing was "
-                f"sent, so this is not evidence the command would fail.")
+                f"sent, so this is not evidence the command would fail."
+                + (f" {refused}" if refused else ""))
 
         return self._exchange(client, command, params, timeout)
 

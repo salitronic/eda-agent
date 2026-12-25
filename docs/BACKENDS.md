@@ -29,7 +29,7 @@ Altium polls a directory for request files, so the server writes and waits. **Ea
 
 That means two halves, and both ship here:
 
-- the Python side, which binds the first free port in **49620-49629** and answers `GET /health` with a service identifier (`EDA_AGENT_EASYEDA_HOST` / `EDA_AGENT_EASYEDA_PORT` override it)
+- the Python side, which binds the first free port in **49620-49629** and answers `GET /health` with a service identifier (`EDA_AGENT_EASYEDA_HOST` / `EDA_AGENT_EASYEDA_PORT` override it). It takes connections from EasyEDA's web editors and desktop client only; for an EasyEDA served from another address, name it in `EDA_AGENT_EASYEDA_ORIGINS`, separated by commas
 - `extensions/easyeda/main.js`, loaded in EasyEDA Pro, which answers the commands
 
 The WebSocket server is written in-house against RFC 6455 rather than pulled in as a dependency, for the same reason the s-expression reader and the EasyEDA part converter were: the framing rules end up verified instead of trusted. The handshake is tested against the specification's own worked example, so the expected value is fixed by the standard rather than by this code. It binds to loopback and is not hardened for a hostile network.
