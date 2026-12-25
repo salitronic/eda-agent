@@ -152,3 +152,13 @@ def test_the_ping_says_which_folder_the_loop_serves(monkeypatch):
     out = asyncio.run(_tools()["app_ping"]())
     assert out["loop_workspace_dir"] == r"C:\ws" + "\\"
     assert "server_workspace_dir" in out
+
+
+@pytest.mark.parametrize("viewer", [True, False])
+def test_the_ping_says_when_altium_is_in_viewer_mode(monkeypatch, viewer):
+    bridge = _Bridge(ping={"script_version": "1"})
+    bridge.in_viewer_mode = lambda: viewer
+    monkeypatch.setattr(app_mod, "get_bridge", lambda: bridge)
+    reply = asyncio.run(_tools()["app_ping"]())
+    assert any("Viewer mode" in w for w in reply["warnings"]) is viewer
+    assert ("Viewer mode" in reply["message"]) is viewer

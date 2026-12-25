@@ -1269,6 +1269,12 @@ def register_application_tools(mcp):
             msg = f"{msg} {location_warnings[0]}"
         stamp_fields, stamp_warnings = _unit_stamp_check(bridge, loaded)
         warnings = stamp_warnings + warnings
+        if getattr(bridge, "in_viewer_mode", bool)():
+            viewer = ("Altium is in Viewer mode, usually because its licence "
+                      "seat is in use elsewhere: designs can be read but not "
+                      "changed or saved.")
+            warnings = [viewer] + warnings
+            msg = f"{msg} {viewer}"
         if stamp_warnings:
             match = False
             msg = f"{msg} {stamp_warnings[0]}"
