@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.pascal_source import MATCHES_FILTER_PCB
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "altium"
 
 
@@ -116,7 +118,7 @@ def test_numbers_match_as_numbers_under_either_separator(tmp_path, separator):
     checks = [f"  if {'not ' if want else ''}{call}, '{filt}') then Halt({i});"
               for i, (call, filt, want) in enumerate(cases, 1)]
     program = "\n".join([
-        "program numeric;", "{$mode delphi}", "uses SysUtils;",
+        "program numeric;", "{$mode delphi}", "uses SysUtils, Classes;",
         "type IPCB_Primitive = class end; ISch_GraphicalObject = class end;",
         "function GetSchProperty(Obj: ISch_GraphicalObject; PropName: String): String;",
         "begin",
@@ -154,7 +156,9 @@ def test_numbers_match_as_numbers_under_either_separator(tmp_path, separator):
         _routine("Generic.pas", "MatchesFilter"),
         _routine("PCBGeneric.pas", "IsLengthProperty"),
         _routine("PCBGeneric.pas", "FilterValueMatchesPCB"),
-        _routine("PCBGeneric.pas", "MatchesFilterPCB"),
+        _routine("PCBGeneric.pas", "SplitFilterPCB"),
+        _routine("PCBGeneric.pas", "MatchesSplitPCB"),
+        *MATCHES_FILTER_PCB,
         "var P: IPCB_Primitive; S: ISch_GraphicalObject;",
         "begin",
         f"  DecimalSeparator := '{separator}';",

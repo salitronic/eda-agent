@@ -28,6 +28,7 @@ import pytest
 
 from eda_agent.tools import generic as generic_module
 from eda_agent.tools.generic import filter_problem
+from tests.pascal_source import MATCHES_FILTER_PCB
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts" / "altium"
 QUERY = "OnLayer('TopLayer') Or OnLayer('BottomLayer')"
@@ -135,7 +136,7 @@ def test_every_script_entry_point_refuses_first(unit, entry):
 
 @pytest.mark.parametrize("unit,matcher", [
     ("Generic.pas", "MatchesFilter"),
-    ("PCBGeneric.pas", "MatchesFilterPCB"),
+    ("PCBGeneric.pas", "SplitFilterPCB"),
 ])
 def test_no_matcher_skips_a_condition_it_cannot_parse(unit, matcher):
     body = _routine(_code(unit), matcher)
@@ -157,7 +158,9 @@ def test_the_production_check_and_matchers_run_fail_closed(tmp_path):
                          _routine(_code("Utils.pas"), "FilterOpText"),
                          _routine(_code("Utils.pas"), "FilterProblem")])
     sch = _routine(_code("Generic.pas"), "MatchesFilter")
-    pcb = _routine(_code("PCBGeneric.pas"), "MatchesFilterPCB")
+    pcb = "\n".join([_routine(_code("PCBGeneric.pas"), "SplitFilterPCB"),
+                     _routine(_code("PCBGeneric.pas"), "MatchesSplitPCB"),
+                     *MATCHES_FILTER_PCB])
     # What the PCB matcher compares a value with: a length as a number.
     value = "\n".join([_routine(_code("Utils.pas"), "IsFloatStr"),
                        _routine(_code("Utils.pas"), "StrToFloatDef"),
@@ -201,7 +204,7 @@ def test_the_production_check_and_matchers_run_fail_closed(tmp_path):
         f"  if MatchesFilter(S, 'Net!GND') then Halt({n + 16});",
     ]
     program = "\n".join([
-        "program filters;", "{$mode delphi}", "uses SysUtils;",
+        "program filters;", "{$mode delphi}", "uses SysUtils, Classes;",
         "type IPCB_Primitive = class end; ISch_GraphicalObject = class end;",
         "function GetPCBProperty(Obj: IPCB_Primitive; PropName: String): String;",
         "begin if PropName = 'Layer' then Result := 'TopLayer'",

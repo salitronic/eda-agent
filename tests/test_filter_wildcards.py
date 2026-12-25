@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from eda_agent.tools.generic import filter_problem
+from tests.pascal_source import MATCHES_FILTER_PCB
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "altium"
 
@@ -123,7 +124,7 @@ def test_wildcards_match_under_free_pascal(tmp_path):
         test = "not " if want else ""
         checks.append(f"  if {test}MatchesFilterPCB(P, '{filt}') then Halt({j});")
     program = "\n".join([
-        "program wildcards;", "{$mode delphi}", "uses SysUtils;",
+        "program wildcards;", "{$mode delphi}", "uses SysUtils, Classes;",
         "type IPCB_Primitive = class end;",
         "function GetPCBProperty(Obj: IPCB_Primitive; PropName: String): String;",
         "begin",
@@ -140,7 +141,9 @@ def test_wildcards_match_under_free_pascal(tmp_path):
         _routine("Utils.pas", "FilterOpHolds"),
         _routine("PCBGeneric.pas", "IsLengthProperty"),
         _routine("PCBGeneric.pas", "FilterValueMatchesPCB"),
-        _routine("PCBGeneric.pas", "MatchesFilterPCB"),
+        _routine("PCBGeneric.pas", "SplitFilterPCB"),
+        _routine("PCBGeneric.pas", "MatchesSplitPCB"),
+        *MATCHES_FILTER_PCB,
         "var P: IPCB_Primitive;",
         "begin",
         "  P := IPCB_Primitive.Create;",

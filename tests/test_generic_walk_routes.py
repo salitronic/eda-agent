@@ -16,7 +16,7 @@ routes hand the filter only the objects that could match:
 - a Bounds* / X1 / X2 / Y1 / Y2 value: a spatial search round that point,
   on every layer (narrowed by layer it left a layer's SMD pads out).
 
-MatchesFilterPCB still decides every object any route hands out, so a
+MatchesSplitPCB still decides every object any route hands out, so a
 route can only leave out what the filter rejects. MEASURED on an 8-layer
 board, each routed query equal to the full read it replaces (84 cases):
 a net's tracks 0.5-1.7 s, a component's 0.3-2.2 s, a spatial lookup
@@ -65,7 +65,7 @@ def test_a_route_is_only_taken_for_an_exact_condition():
 
 def test_every_object_a_route_hands_out_is_checked_by_the_filter():
     keep = _generic("PCBKeepMatch")
-    assert keep.index("If Not MatchesFilterPCB(Obj, FilterStr) Then Exit;") \
+    assert keep.index("If Not MatchesSplitPCB(Obj, Conds) Then Exit;") \
         < keep.index("Matches.Add(Obj);")
     body = _routes()
     for marker in ("FilterExactValue(FilterStr, 'Net', Wanted)",
@@ -73,7 +73,7 @@ def test_every_object_a_route_hands_out_is_checked_by_the_filter():
                    "Spatial := Board.SpatialIterator_Create;"):
         route = _route(body, marker)
         assert "Matches.Add(" not in route
-        assert "PCBKeepMatch(Obj, FilterStr, Matches, Seen);" in route
+        assert "PCBKeepMatch(Obj, Conds, Matches, Seen);" in route
 
 
 def test_an_object_met_twice_is_kept_once():

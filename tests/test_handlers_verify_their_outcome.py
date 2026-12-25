@@ -475,7 +475,7 @@ def test_pcb_transactions_survive_an_exception():
     without a successful save while SchLib documents beside them saved
     normally, so the authored footprints existed only in memory.
 
-    The loop body calls MatchesFilterPCB, BuildObjectJsonPCB and
+    The loop body calls MatchesSplitPCB, BuildObjectJsonPCB and
     ApplySetPropertiesPCB on caller-supplied property names, so an
     exception there is an ordinary outcome rather than a remote one.
     """
