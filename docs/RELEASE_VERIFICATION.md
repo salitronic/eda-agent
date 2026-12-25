@@ -1,4 +1,4 @@
-# Release verification: 2026.12.25.1
+# Release verification: 2026.12.25.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -277,6 +277,7 @@ works elsewhere cannot be an undeclared identifier:
 | 104, reading a saved project file leaves the open sheets alone | `DropStandIns` and the stand-in files under the workspace | no | medium; a project with documents on another drive still shares those with the copy |
 | 105, a placed part gets its own id | `DM_GenerateUniqueID` on the workspace, for the id a placed part gets | no, new | medium, a wrong id costs the next Update PCB; ran live on AD 26.12 on scratch sheets from a .SchLib, not run for a DbLib, a Workspace part or a harness connector |
 | 106, symbol names are unique | `LibReference` on a library symbol | yes, `Lib_RenameComponent` | low, the name is checked before the write; ran live on AD 26.12 on scratch libraries, saved and reopened |
+| 107, a board filter is split once for the walk | `SplitFilterPCB` and `MatchesSplitPCB`, no Altium property | no | medium, every board query, modify and delete by filter goes through it; ran live on AD 26.12 on scratch boards, each result checked against an unfiltered read |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -451,7 +452,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.25.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.25.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.8.dev0`.
 
 Those are two different versions and they fail differently.
@@ -2149,7 +2150,7 @@ already use. Nineteen error paths no longer call `PostProcess` before an
 selection back with a second query pass; `GetSchProperty` answers
 `Selection` for that (the read `Gen_ClearHighlights` already makes).
 `obj_create` and `obj_copy` refuse with `SchOnlyTypeMessage`, which lists
-schematic types only. `MatchesFilterPCB` compares a length as a number
+schematic types only. `MatchesSplitPCB` compares a length as a number
 (`FilterValueMatchesPCB`: `IsLengthProperty`, `IsFloatStr`,
 `StrToFloatDef`, `Abs`). `App_Ping` lists the open `Altium_API.PrjScr`
 paths (`GetWorkspace`, `DM_Projects`, `DM_ProjectFullPath`, as
@@ -5054,3 +5055,17 @@ of the library has. Case is ignored, as Altium does when it saves.
 3. **Order.** With `A` and `B`, rename `A` to `B` and `B` to `C` in one call:
    both are renamed, and each keeps its own description.
 4. **Case only.** `lib_rename_component` from `A` to `a` succeeds.
+
+## 107. A board filter is split once for the whole walk
+
+Changed: `obj_query`, `obj_modify` and `obj_delete` on a board split the
+filter once and reuse the last answer for an equal value.
+
+1. **Query.** On a scratch board query tracks with `Width=10`, `Width=10,0`,
+   `Width!=10|Layer~Mid*` and `Net=GND|Width>=8`: the matches are the ones an
+   unfiltered query gives when checked by eye or by script.
+2. **Modify.** Set `Width=11.5` on `Width=10|Layer=TopLayer`: only top tracks
+   of 10 mil change.
+3. **Delete.** Delete vias with `HoleSize<12|Net=GND`: the rest stay.
+4. **Pads.** Run `pcb_run_drc` on a board with parts whose same-net pads
+   overlap: the pairs are the same as with the previous build.
