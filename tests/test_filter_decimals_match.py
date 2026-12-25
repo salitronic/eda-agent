@@ -5,7 +5,7 @@
 Reported on a comma-decimal machine: obj_query(eTrackObject,
 filter="X2=3172.6356") raised a script modal and stopped the bridge. The
 filter is never written into script text: the Python side sends it as a
-JSON string and MatchesFilterPCB compares it with what the getter reads.
+JSON string and MatchesSplitPCB compares it with what the getter reads.
 What was wrong there is that the compare was a plain string compare, so a
 length written 3172.63560 or 3172,6356 matched nothing. Lengths now
 compare as numbers, to half a coordinate unit, under either separator.
@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from eda_agent.tools import generic as generic_module
+from tests.pascal_source import MATCHES_FILTER_PCB
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "altium"
 
@@ -113,7 +114,7 @@ def test_lengths_match_as_numbers_under_either_separator(tmp_path, separator):
         test = "not " if want else ""
         checks.append(f"  if {test}MatchesFilterPCB(P, '{filt}') then Halt({i});")
     program = "\n".join([
-        "program decimals;", "{$mode delphi}", "uses SysUtils;",
+        "program decimals;", "{$mode delphi}", "uses SysUtils, Classes;",
         "type IPCB_Primitive = class end;",
         "function GetPCBProperty(Obj: IPCB_Primitive; PropName: String): String;",
         "begin",
@@ -126,7 +127,7 @@ def test_lengths_match_as_numbers_under_either_separator(tmp_path, separator):
         "end;",
         _routine("Utils.pas", "IsFloatStr"),
         _routine("Utils.pas", "StrToFloatDef"),
-        # The filter grammar (=, <>, <, >, <=, >=) MatchesFilterPCB uses.
+        # The filter grammar (=, <>, <, >, <=, >=) SplitFilterPCB uses.
         _routine("Utils.pas", "FilterOpPos"),
         _routine("Utils.pas", "FilterOpText"),
         _routine("Utils.pas", "FilterWildMatch"),
@@ -134,7 +135,9 @@ def test_lengths_match_as_numbers_under_either_separator(tmp_path, separator):
         _routine("Utils.pas", "FilterOpHolds"),
         _routine("PCBGeneric.pas", "IsLengthProperty"),
         _routine("PCBGeneric.pas", "FilterValueMatchesPCB"),
-        _routine("PCBGeneric.pas", "MatchesFilterPCB"),
+        _routine("PCBGeneric.pas", "SplitFilterPCB"),
+        _routine("PCBGeneric.pas", "MatchesSplitPCB"),
+        *MATCHES_FILTER_PCB,
         "var P: IPCB_Primitive;",
         "begin",
         f"  DecimalSeparator := '{separator}';",
@@ -153,3 +156,48 @@ def test_lengths_match_as_numbers_under_either_separator(tmp_path, separator):
         pytest.fail(f"separator {separator!r}: {filt!r} should "
                     f"{'match' if want else 'not match'} (exit {ran.returncode}) "
                     f"{ran.stdout}{ran.stderr}")
+
+
+def test_a_value_that_changes_along_the_walk_is_compared_again(tmp_path):
+    """A walk keeps the last value and its answer: the next object's own
+    value decides, in every order, and each condition keeps its own."""
+    fpc = shutil.which("fpc")
+    if not fpc:
+        pytest.skip("Free Pascal Compiler (fpc) is not installed or not on PATH")
+    # (width, layer) of each object in turn, and whether the filter holds.
+    walk = [("10", "TopLayer", True), ("10.0000", "TopLayer", True),
+            ("12", "TopLayer", False), ("12", "TopLayer", False),
+            ("10", "BottomLayer", False), ("10", "TopLayer", True),
+            ("", "TopLayer", False), ("10", "MidLayer1", True)]
+    checks = []
+    for i, (width, layer, want) in enumerate(walk, 1):
+        test = "not " if want else ""
+        checks.append(f"  W := '{width}'; L := '{layer}'; "
+                      f"if {test}MatchesSplitPCB(P, C) then Halt({i});")
+    program = "\n".join([
+        "program walk;", "{$mode delphi}", "uses SysUtils, Classes;",
+        "type IPCB_Primitive = class end;",
+        "var W, L: String;",
+        "function GetPCBProperty(Obj: IPCB_Primitive; PropName: String): String;",
+        "begin if PropName = 'Width' then Result := W",
+        "  else if PropName = 'Layer' then Result := L else Result := ''; end;",
+        *(_routine("Utils.pas", name) for name in (
+            "IsFloatStr", "StrToFloatDef", "FilterOpPos", "FilterOpText",
+            "FilterWildMatch", "FilterNumbersEqual", "FilterOpHolds")),
+        *(_routine("PCBGeneric.pas", name) for name in (
+            "IsLengthProperty", "FilterValueMatchesPCB", "SplitFilterPCB",
+            "MatchesSplitPCB")),
+        "var P: IPCB_Primitive; C: TStringList;",
+        "begin",
+        "  P := IPCB_Primitive.Create; C := TStringList.Create;",
+        "  SplitFilterPCB('Width=10|Layer.In=TopLayer;MidLayer1|', C);",
+        *checks,
+        "end.",
+    ])
+    path = tmp_path / "walk.pas"
+    path.write_text(program, encoding="utf-8")
+    built = subprocess.run([fpc, str(path)], cwd=tmp_path, capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    exe = tmp_path / ("walk.exe" if os.name == "nt" else "walk")
+    ran = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert ran.returncode == 0, f"object {ran.returncode} {walk[ran.returncode - 1]}"

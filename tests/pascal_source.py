@@ -92,3 +92,12 @@ def load(path, minimum: int = 40) -> dict[str, str]:
         f"stopped working and every check built on this would pass "
         f"over nothing")
     return found
+
+
+#: One object against a filter, as a walk of one object asks it.
+MATCHES_FILTER_PCB = (
+    "function MatchesFilterPCB(Obj: IPCB_Primitive; FilterStr: String): Boolean;",
+    "var Conds: TStringList;",
+    "begin Conds := TStringList.Create; SplitFilterPCB(FilterStr, Conds);",
+    "  Result := MatchesSplitPCB(Obj, Conds); Conds.Free; end;",
+)

@@ -49,7 +49,7 @@ def test_the_board_walk_is_narrowed_by_the_filter():
 def test_the_filter_still_checks_every_object_the_walk_hands_out():
     body = _generic("CollectPCBMatches")
     last = body[body.rindex("Iterator := Board.BoardIterator_Create;"):]
-    assert "If MatchesFilterPCB(Obj, FilterStr) Then Matches.Add(Obj);" in last
+    assert "If MatchesSplitPCB(Obj, Conds) Then Matches.Add(Obj);" in last
 
 
 def test_only_an_exact_condition_narrows():

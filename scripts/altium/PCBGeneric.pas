@@ -2663,13 +2663,21 @@ Begin
     Result := FilterNumbersEqual(Actual, Expected);
 End;
 
-Function MatchesFilterPCB(Obj : IPCB_Primitive; FilterStr : String) : Boolean;
+{ A filter split once for a whole walk. Six strings a condition, in Conds:  }
+{   0 the property to read, 1 the operator, 2 the value asked for,          }
+{   3 the name as the filter gives it, which differs from 0 for a layer set }
+{     (Layer.In=A;B, Layer1.In, Layer2.In: the layers a Layer~pattern stood }
+{     for, put there by CanonicalLayerFilter),                              }
+{   4 the last value read, 5 its answer: '1', '0', or '' before the first.  }
+{ A condition that is not Name=Value has no operator and matches nothing    }
+{ (see FilterProblem): skipped, it matched every object.                    }
+Function SplitFilterPCB(FilterStr : String; Conds : TStringList) : Integer;
 Var
-    Remaining, Condition, PropName, Expected, Actual, Op : String;
+    Remaining, Condition, PropName, Op, Blank : String;
     PipePos, EqPos : Integer;
 Begin
-    Result := True;
-    If FilterStr = '' Then Exit;
+    Result := 0;
+    Blank := '';
     Remaining := FilterStr;
     While Remaining <> '' Do
     Begin
@@ -2680,32 +2688,59 @@ Begin
             Remaining := Copy(Remaining, PipePos + 1, Length(Remaining));
         End
         Else Begin Condition := Remaining; Remaining := ''; End;
-        { A condition that is not Name=Value matches nothing (see
-          FilterProblem): skipped, it matched every object. }
         If Trim(Condition) = '' Then Continue;
         EqPos := FilterOpPos(Condition);
         Op := FilterOpText(Condition);
-        If (EqPos < 2) Or (Op = '') Then Begin Result := False; Exit; End;
+        If (EqPos < 2) Or (Op = '') Then
+        Begin
+            EqPos := 1;
+            Op := '';
+        End;
         PropName := Copy(Condition, 1, EqPos - 1);
-        Expected := Copy(Condition, EqPos + Length(Op), Length(Condition));
-        { Layer.In=A;B (Layer1.In, Layer2.In): the set of layers a       }
-        { Layer~pattern stood for, put there by CanonicalLayerFilter.    }
         If (PropName = 'Layer.In') Or (PropName = 'Layer1.In')
             Or (PropName = 'Layer2.In') Then
+            Conds.Add(Copy(PropName, 1, Length(PropName) - 3))
+        Else
+            Conds.Add(PropName);
+        Conds.Add(Op);
+        Conds.Add(Copy(Condition, EqPos + Length(Op), Length(Condition)));
+        Conds.Add(PropName);
+        Conds.Add(Blank);
+        Conds.Add(Blank);
+        Result := Result + 1;
+    End;
+End;
+
+{ Whether an object meets every condition SplitFilterPCB split. The answer  }
+{ depends on the value read and nothing else, so a value equal to the one   }
+{ before it (a board has a few track widths, not one a track) takes that    }
+{ one's answer instead of being compared again.                             }
+Function MatchesSplitPCB(Obj : IPCB_Primitive; Conds : TStringList) : Boolean;
+Var
+    Actual, Op, Expected : String;
+    At : Integer;
+    Equal : Boolean;
+Begin
+    Result := True;
+    At := 0;
+    While At < Conds.Count Do
+    Begin
+        Op := Conds[At + 1];
+        If Op = '' Then Begin Result := False; Exit; End;
+        Actual := GetPCBProperty(Obj, Conds[At]);
+        If (Conds[At + 5] = '') Or (Conds[At + 4] <> Actual) Then
         Begin
-            Actual := GetPCBProperty(Obj, Copy(PropName, 1, Length(PropName) - 3));
-            If FilterOpHolds(Op, Actual, Expected,
-                    Pos(';' + Actual + ';', ';' + Expected + ';') > 0) Then Continue;
-            Result := False;
-            Exit;
+            Expected := Conds[At + 2];
+            If Conds[At + 3] <> Conds[At] Then
+                Equal := Pos(';' + Actual + ';', ';' + Expected + ';') > 0
+            Else
+                Equal := FilterValueMatchesPCB(Conds[At], Actual, Expected);
+            Conds[At + 4] := Actual;
+            If FilterOpHolds(Op, Actual, Expected, Equal) Then Conds[At + 5] := '1'
+            Else Conds[At + 5] := '0';
         End;
-        Actual := GetPCBProperty(Obj, PropName);
-        If Not FilterOpHolds(Op, Actual, Expected,
-                FilterValueMatchesPCB(PropName, Actual, Expected)) Then
-        Begin
-            Result := False;
-            Exit;
-        End;
+        If Conds[At + 5] = '0' Then Begin Result := False; Exit; End;
+        At := At + 6;
     End;
 End;
 
@@ -3096,7 +3131,7 @@ End;
 { filter would match nothing outside it anyway. InComponent=false is NOT   }
 { narrowed: eProcessFree also leaves out the copper a polygon pour owns    }
 { (MEASURED: 654 of 794 free regions handed out, none of a pour's).        }
-{ MatchesFilterPCB still checks every object the narrowed walk hands out,  }
+{ MatchesSplitPCB still checks every object the narrowed walk hands out,   }
 { so a narrowing can only drop what the filter would reject. Anything else }
 { (another operator, a name that does not resolve) walks as before.        }
 { A Layer.In=A;B (a Layer~pattern, CanonicalLayerFilter) narrows to the    }
@@ -3216,12 +3251,12 @@ End;
 
 { One object into the matches, once: the net route meets a poured track both }
 { in its net and in its pour. Seen is sorted, so the check is a binary search. }
-Procedure PCBKeepMatch(Obj : IPCB_Primitive; FilterStr : String;
+Procedure PCBKeepMatch(Obj : IPCB_Primitive; Conds : TStringList;
     Matches : TInterfaceList; Seen : TStringList);
 Var
     Key : String;
 Begin
-    If Not MatchesFilterPCB(Obj, FilterStr) Then Exit;
+    If Not MatchesSplitPCB(Obj, Conds) Then Exit;
     Key := IntToStr(Obj.I_ObjectAddress);
     If Seen.IndexOf(Key) >= 0 Then Exit;
     Seen.Add(Key);
@@ -3243,7 +3278,7 @@ End;
 {                     index does not always hold an object by the box its     }
 {                     getters print, so a search that hands out no match      }
 {                     goes on to the walk;                                    }
-{ else the board walk, narrowed by Layer= (NarrowPCBWalk). MatchesFilterPCB   }
+{ else the board walk, narrowed by Layer= (NarrowPCBWalk). MatchesSplitPCB   }
 { still decides every object any route hands out.                             }
 { Every route sees layers by their internal names: a user name in a Layer   }
 { condition is resolved once here, not per object (CanonicalLayerFilter). A }
@@ -3259,7 +3294,7 @@ Var
     Owner : IPCB_Polygon;
     Net : IPCB_Net;
     Comp : IPCB_Component;
-    Seen : TStringList;
+    Seen, Conds : TStringList;
     Wanted, Value, BadLayer : String;
     HasX, HasY, IsPrimitive : Boolean;
     X, Y, Lo, Hi, Margin : TCoord;
@@ -3267,8 +3302,10 @@ Var
 Begin
     FilterStr := CanonicalLayerFilter(Board, FilterStr, BadLayer);
     Seen := TStringList.Create;
+    Conds := TStringList.Create;
     Try
         Seen.Sorted := True;
+        SplitFilterPCB(FilterStr, Conds);
         IsPrimitive := (ObjTypeInt = eTrackObject) Or (ObjTypeInt = eArcObject)
             Or (ObjTypeInt = eViaObject) Or (ObjTypeInt = ePadObject)
             Or (ObjTypeInt = eFillObject) Or (ObjTypeInt = eRegionObject)
@@ -3294,7 +3331,7 @@ Begin
                             Obj := Group.FirstPCBObject;
                             While (Obj <> Nil) And PCBStillCollecting(Matches, Limit) Do
                             Begin
-                                PCBKeepMatch(Obj, FilterStr, Matches, Seen);
+                                PCBKeepMatch(Obj, Conds, Matches, Seen);
                                 Obj := Group.NextPCBObject;
                             End;
                         Finally
@@ -3325,7 +3362,7 @@ Begin
                             Obj := Group.FirstPCBObject;
                             While (Obj <> Nil) And PCBStillCollecting(Matches, Limit) Do
                             Begin
-                                PCBKeepMatch(Obj, FilterStr, Matches, Seen);
+                                PCBKeepMatch(Obj, Conds, Matches, Seen);
                                 Obj := Group.NextPCBObject;
                             End;
                         Finally
@@ -3362,7 +3399,7 @@ Begin
                             Obj := Group.FirstPCBObject;
                             While (Obj <> Nil) And PCBStillCollecting(Matches, Limit) Do
                             Begin
-                                PCBKeepMatch(Obj, FilterStr, Matches, Seen);
+                                PCBKeepMatch(Obj, Conds, Matches, Seen);
                                 Obj := Group.NextPCBObject;
                             End;
                         Finally
@@ -3422,7 +3459,7 @@ Begin
                 Obj := Spatial.FirstPCBObject;
                 While (Obj <> Nil) And PCBStillCollecting(Matches, Limit) Do
                 Begin
-                    PCBKeepMatch(Obj, FilterStr, Matches, Seen);
+                    PCBKeepMatch(Obj, Conds, Matches, Seen);
                     Obj := Spatial.NextPCBObject;
                 End;
             Finally
@@ -3446,7 +3483,7 @@ Begin
             Obj := Iterator.FirstPCBObject;
             While (Obj <> Nil) And PCBStillCollecting(Matches, Limit) Do
             Begin
-                If MatchesFilterPCB(Obj, FilterStr) Then Matches.Add(Obj);
+                If MatchesSplitPCB(Obj, Conds) Then Matches.Add(Obj);
                 Obj := Iterator.NextPCBObject;
             End;
         Finally
@@ -3454,6 +3491,7 @@ Begin
         End;
     Finally
         Seen.Free;
+        Conds.Free;
     End;
 End;
 
@@ -3463,7 +3501,7 @@ Function ProcessPCBBoardObjects(Board : IPCB_Board; ObjTypeInt : Integer;
     Var IndexJson : String) : String;
 Var
     Obj, FoundObj : IPCB_Primitive;
-    ObjJson : String;
+    ObjJson, Block : String;
     First, Removed : Boolean;
     I, Remaining, Held, Reindexed, LeftStale, IndexBefore : Integer;
     Victims : TInterfaceList;
@@ -3489,7 +3527,7 @@ Begin
     { a successful save while SchLib documents beside them saved normally,     }
     { and the authored footprints existed only in memory.                      }
     {                                                                          }
-    { The loop body calls MatchesFilterPCB, BuildObjectJsonPCB and             }
+    { The loop body calls MatchesSplitPCB, BuildObjectJsonPCB and             }
     { ApplySetPropertiesPCB, all of which touch caller-supplied property names }
     { on arbitrary primitives, so raising is an ordinary outcome here rather   }
     { than a remote possibility. AltiumScriptCentral ships a whole recovery    }
@@ -3589,15 +3627,24 @@ Begin
     If Limit > 0 Then Remaining := Limit - TotalMatched;
     Victims := TInterfaceList.Create;
     CollectPCBMatches(Board, ObjTypeInt, FilterStr, Remaining, Victims);
+    { An append copies the whole string, so the reply grows a block at a    }
+    { time, not an object at a time.                                        }
+    Block := '';
     For I := 0 To Victims.Count - 1 Do
     Begin
         Obj := Victims.Items[I];
         ObjJson := BuildObjectJsonPCB(Obj, PropsStr);
-        If Not First Then Result := Result + ',';
+        If Not First Then Block := Block + ',';
         First := False;
-        Result := Result + ObjJson;
+        Block := Block + ObjJson;
         Inc(TotalMatched);
+        If Length(Block) > 20000 Then
+        Begin
+            Result := Result + Block;
+            Block := '';
+        End;
     End;
+    Result := Result + Block;
 End;
 
 { The first Layer= assignment in a set string this board cannot resolve, or    }

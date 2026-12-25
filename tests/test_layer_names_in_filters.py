@@ -75,11 +75,11 @@ def test_a_pattern_meets_the_internal_and_the_user_name_of_every_layer():
 
 
 def test_the_filter_compares_a_layer_set_by_membership():
-    body = _generic("MatchesFilterPCB")
-    assert "If (PropName = 'Layer.In') Or (PropName = 'Layer1.In')" in body
-    assert "Actual := GetPCBProperty(Obj, Copy(PropName, 1, Length(PropName) - 3));" in body
-    assert "Pos(';' + Actual + ';', ';' + Expected + ';') > 0) Then Continue;" in body
-    assert body.index("'Layer.In'") < body.index("Actual := GetPCBProperty(Obj, PropName);")
+    split = _generic("SplitFilterPCB")
+    assert "If (PropName = 'Layer.In') Or (PropName = 'Layer1.In')" in split
+    assert "Conds.Add(Copy(PropName, 1, Length(PropName) - 3))" in split
+    body = _generic("MatchesSplitPCB")
+    assert "Equal := Pos(';' + Actual + ';', ';' + Expected + ';') > 0" in body
 
 
 def test_every_walk_route_sees_internal_names():
