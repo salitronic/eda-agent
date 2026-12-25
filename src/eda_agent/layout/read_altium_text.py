@@ -2,11 +2,10 @@
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """Tracks, arcs and pads from Altium's own text form of the live board.
 
-Walking a board from a script costs about 0.26 ms an object in Altium
-before a single property is read, and tracks and arcs are nearly all of a
-board's objects. Altium writes the board it holds, unsaved edits included,
-as text in well under a second (``pcb.save_board_text``, format ascii):
-one record a line, ``|KEY=value|KEY=value...``. Its lengths are mils to
+Walking a board from a script costs time on every object before a single
+property is read, and tracks and arcs are nearly all of a board's objects.
+Altium writes the board it holds, unsaved edits included, as text in one
+call (``pcb.save_board_text``, format ascii): one record a line, ``|KEY=value|KEY=value...``. Its lengths are mils to
 four places, which is the internal unit exactly, and every record names
 its net, part and pour by index.
 
@@ -18,8 +17,7 @@ cannot account for (a layer it does not know, a link to nothing) raises
 ``TextUnusable``, and the caller reads those tracks through the script.
 
 Pads come the same way (``pads``), for a check that needs their copper and
-not their solder mask. The script takes about 5 ms a pad: 12.4 s for 2,386
-pads on Altium 26.12.2, where the text took 2.0 s to write.
+not their solder mask, which the text does not give the way the script does.
 """
 
 from __future__ import annotations
@@ -220,7 +218,12 @@ def _removed_layers(value: str) -> set[int]:
     if not m:
         raise TextUnusable(f"removed pads {value[:80]!r}")
     pairs = (part.split("=") for part in m.group(1).split(",") if part)
-    return {int(layer) for layer, on in pairs if on == "1"}
+    removed = {int(layer) for layer, on in pairs if on == "1"}
+    # An id of no copper layer means the ids are not numbered as above.
+    for layer in removed:
+        if not (_COPPER_ID < layer <= _COPPER_ID + 31 or layer == _COPPER_ID + 0xFFFF):
+            raise TextUnusable(f"removed pad on layer id {layer}")
+    return removed
 
 
 def _pad_size(rec: dict[str, str], axis: str, keys: Iterable[str]) -> int:

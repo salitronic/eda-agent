@@ -200,6 +200,7 @@ def test_a_custom_pad_has_the_size_of_its_outline():
     {"HOLETYPE": "5"}, {"HOLESIZE": None}, {"LAYER": "MECHANICAL3"}, {"NAME": "\xb5"},
     {"PADXOFFSET0": "5mil"}, {"TOPSHAPE": "ROUND"}, {"MID2SHAPE": "ROUND"},
     {"XSIZE": None}, {"X": "1.23456mil"}, {"REMOVEDPADS": "SerializeLayerHash.Version=3,"},
+    {"REMOVEDPADS": "SerializeLayerHash.Version=2,ClassName=CustomLayerHash,16908289=1,"},
     _outline(SQUARE, **{"S0.KIND1": "1"}), _outline([(x + 5, y) for x, y in SQUARE]),
     _outline(SQUARE, **{"S1.LAYER": "BOTTOM"}), _outline(SQUARE, LAYER="MULTILAYER"),
 ], ids=lambda c: next(iter(c)) if len(c) == 1 else "custom")
