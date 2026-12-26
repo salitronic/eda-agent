@@ -117,3 +117,11 @@ def test_a_moved_part_takes_its_lines_along(funcs):
         begin = body.find(f"{move.group(1)}.BeginModify;")
         end = body.find(f"{move.group(1)}.EndModify;")
         assert 0 < begin < move.start() < end, name
+
+
+def test_a_flipped_part_takes_its_lines_along(funcs):
+    body = funcs["PCB_FlipComponent"]
+    begin = body.find("Comp.BeginModify;")
+    flip = body.find("Comp.Layer := eBottomLayer")
+    end = body.find("Comp.EndModify;")
+    assert 0 < begin < flip < end

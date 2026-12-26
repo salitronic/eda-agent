@@ -13300,6 +13300,8 @@ Begin
     Try
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_BeginModify, c_NoEventData);
+        { Its own BeginModify, so its connection lines follow the pads. }
+        Comp.BeginModify;
 
         // Flip the component to the opposite side of the board
         If Comp.Layer = eTopLayer Then
@@ -13307,6 +13309,7 @@ Begin
         Else
             Comp.Layer := eTopLayer;
 
+        Comp.EndModify;
         PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
             PCBM_EndModify, c_NoEventData);
     Finally
