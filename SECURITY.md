@@ -99,6 +99,14 @@ What that text can reach in turn is bounded deliberately:
   so `shell`, `source`, `exec`, `codemodel`, `cd`, `edit` and every
   command not on that list are refused.
 
+- A tool that writes to a path it is given writes only its own kind of
+  file: a SPICE deck is a `.cir` or `.net`, a netlist or a table never a
+  `.cmd`, `.ps1` or `.py`. The rules are in `src/eda_agent/output_paths.py`,
+  checked in front of every such tool. Any folder is allowed, because
+  exports belong beside the project they came from.
+- `lib_extract_embedded_models` writes a file whose name and contents both
+  come from the library, so only 3D model file types are written.
+
 **The real control is that a human is watching Altium while the agent
 drives it.** Nothing here makes an MCP server with write tools safe
 against a determined injection, and it would be worse than the exposure
@@ -118,9 +126,14 @@ Both are off by default; setting either changes nothing else.
 
 | Variable | Effect |
 |---|---|
-| `EDA_AGENT_READONLY=1` | Refuses every bridge command that is not a read. Unknown commands count as writes, so anything added later is refused too rather than quietly permitted. |
+| `EDA_AGENT_READONLY=1` | Refuses every bridge command that is not a read, and any export to a path outside the workspace folder. Unknown commands count as writes, so anything added later is refused too rather than quietly permitted. |
 | `EDA_AGENT_UI_AUTOMATION=0` | Refuses synthesised keyboard and mouse input. That input is not addressed to a window, so it reaches whatever is focused when it fires. See `docs/ui-automation.md`. |
 
 Read-only mode is enforced in the bridge, which every call to Altium passes
 through. Its classification mirrors `CommandIsReadOnly` in
 `scripts/altium/StatusForm.pas`, and a test fails if the two lists drift.
+
+## Credits
+
+- Eran Gepstein reported that `design_export_spice_deck` wrote to any path
+  and file type it was given.
