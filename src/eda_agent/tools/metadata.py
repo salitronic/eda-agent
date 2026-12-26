@@ -161,6 +161,7 @@ _OFFLINE_SUBSTRINGS = ("_calc_", "calc_", "_compute_", "compute_")
 # the package checks compute over a package description and never reach an
 # editor, so they work with nothing running.
 _OFFLINE_BY_NAME = frozenset({"footprint_check_package",
+                              "proj_prepare_assembly_cpl",
                               "footprint_render_package",
                               "footprint_check_3d_model",
                               "footprint_compare_pinout"})
@@ -331,6 +332,8 @@ INTERACTION_OVERRIDES = {
     "altium365_list_library_folders": READONLY, "altium365_list_components": READONLY,
     "altium365_get_component": READONLY, "altium365_read_object": READONLY,
     "altium365_describe_type": READONLY, "altium365_run_query": READONLY,
+    # Offline, but it writes the draft and the review file.
+    "proj_prepare_assembly_cpl": SILENT,
     "footprint_read_ipc_name": READONLY, "lib_verify_ipc_names": READONLY,
     "footprint_check_3d_model": READONLY,
     "footprint_compare_pinout": READONLY,

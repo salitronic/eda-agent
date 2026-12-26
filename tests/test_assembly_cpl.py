@@ -118,3 +118,22 @@ def test_reject_malformed_offset(example, offset):
     config["rules"][0]["offset_mm"] = offset
     assert not run()["ok"]
     assert not dest.exists()
+
+
+def test_a_report_in_the_windows_code_page_is_read(example):
+    source, config, _, run = example
+    text = source.read_text(encoding="utf-8-sig").replace("U1,Chip", "U1,1% \u00b5Chip")
+    source.write_bytes(text.replace(",10,20,180,", ",-10,20,360,").encode("cp1252"))
+    config["boards"]["PP.csv"]["U1"]["comment"] = "1% \u00b5Chip"
+    result = run()
+    assert result["ok"], result
+    data = rows(result["draft_path"])["U1"]
+    assert (data["Mid X (mm)"], data["Mid Y (mm)"], data["Rotation"]) == (
+        "-8.0000", "19.0000", "270")
+
+
+def test_the_tool_is_listed_as_offline_and_as_writing_files():
+    from eda_agent.tools.metadata import interaction_of, maturity_of
+
+    assert maturity_of("proj_prepare_assembly_cpl", "project") == "offline"
+    assert interaction_of("proj_prepare_assembly_cpl", "project") == "silent"
