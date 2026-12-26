@@ -111,7 +111,10 @@ def deck_from_plan(plan, models: Optional[dict[str, dict]] = None,
     def pins_of(refdes: str) -> list[str]:
         return [p for r, p in pin_net if r == refdes]
 
-    lines = [f"* {title or plan.summary or 'design plan'}"]
+    # One line: a line break in it would start a line of the deck.
+    heading = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ",
+                              title or plan.summary or "").split())
+    lines = [f"* {heading or 'design plan'}"]
     includes: list[str] = []
     missing, needs_pin_map, bad_values, problems = [], [], [], []
     names = {r: {str(k): str(v).upper() for k, v in m.items()}
