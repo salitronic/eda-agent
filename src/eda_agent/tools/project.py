@@ -1305,6 +1305,27 @@ def register_project_tools(mcp):
         return result
 
     @mcp.tool()
+    async def proj_prepare_assembly_cpl(
+        pick_place_csv: str, profile_json: str, output_dir: str,
+    ) -> dict[str, Any]:
+        """Prepare an assembler-specific placement draft and orientation review.
+
+        Supply the native Altium pick-and-place CSV in mm and a version 1
+        assembler profile. The profile names the board, fitted parts, model
+        rotations, and centre offsets. See docs/assembly-cpl.md.
+        Refuse unmatched rows. Write into a new directory only. This never
+        changes the open board, imports a CPL or submits an order.
+
+        Args:
+            pick_place_csv: Original Altium CSV with Center-X(mm) and Center-Y(mm).
+            profile_json: Reviewed model rules and assembly variant assignments.
+            output_dir: New directory for review.csv and candidate_cpl.csv.
+        """
+        from ..export.assembly_cpl import prepare_cpl
+
+        return prepare_cpl(pick_place_csv, profile_json, output_dir)
+
+    @mcp.tool()
     async def proj_export_jlc_assembly(
         output_dir: str,
         lcsc_parameter: str = "",
