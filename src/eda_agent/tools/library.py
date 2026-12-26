@@ -8,7 +8,7 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 from ..bridge import get_bridge
 from ..preferences import if_the_user_insists
 from ..bridge.path_spelling import same_file
@@ -647,13 +647,42 @@ async def _footprint_pads(bridge, footprint_name: str, near: str = "",
     return None, "; ".join(unread)
 
 
+async def _write_pin_map(bridge, component_name: str,
+                         pin_map: dict[str, Any]) -> dict[str, Any]:
+    """Put ``pin_map`` on the symbol's footprint model and read it back."""
+    from ..bridge.exceptions import AltiumError
+    from ..core.eco_verify import parse_pin_map
+    from ..design.pin_pad_parity import mapped_pads
+    text = ",".join(f"({pin}:{', '.join(pads)})"
+                    for pin, pads in mapped_pads(pin_map).items())
+    where = {"object_type": "eSchComponent", "filter": "",
+             "scope": f"lib_component:{component_name}"}
+    try:
+        await bridge.send_command_async(
+            "generic.modify_objects", {**where, "set": f"FootprintPinMap={text}"})
+        got = await bridge.send_command_async(
+            "generic.query_objects", {**where, "properties": "FootprintPinMap"})
+    except AltiumError as exc:
+        return {"applied": False, "wanted": text, "reason": str(exc)}
+    held = ""
+    for row in (got or {}).get("objects") or [] if isinstance(got, dict) else []:
+        held = str(row.get("FootprintPinMap") or "") or held
+    has = parse_pin_map(held)
+    return {"applied": all(has.get(pin) == pads
+                           for pin, pads in parse_pin_map(text).items()),
+            "wanted": text, "read_back": held}
+
+
 async def _link_footprint(component_name: str, footprint_name: str, replace: bool,
-                          pads_of: Optional[dict[str, tuple]] = None) -> dict[str, Any]:
+                          pads_of: Optional[dict[str, tuple]] = None,
+                          pin_map: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """lib_link_footprint for one symbol. ``pads_of`` holds footprints'
     pads already read (``_footprint_pads`` answers by name), so a list of
     links reads each footprint once instead of a trip to its PcbLib per
     link."""
     from ..preferences import check_on, check_skipped
+    if pin_map and not str(component_name).strip():
+        return {"success": False, "reason": "pin_map needs component_name"}
     bridge = get_bridge()
     checking = check_on("pins_pads")
     parity = None
@@ -680,7 +709,8 @@ async def _link_footprint(component_name: str, footprint_name: str, replace: boo
             {"component_name": component_name} if str(component_name).strip() else {})
         from ..design.pin_pad_parity import parity_reason, pin_pad_parity
         parity = pin_pad_parity(
-            (pins or {}).get("pins") or [] if isinstance(pins, dict) else [], pads)
+            (pins or {}).get("pins") or [] if isinstance(pins, dict) else [], pads,
+            pin_map)
         parity["footprint_library"] = where
         if not parity["ok"]:
             return {"success": False, "check": "pins_pads",
@@ -699,7 +729,14 @@ async def _link_footprint(component_name: str, footprint_name: str, replace: boo
             "replace": "true" if replace else "false",
         },
     )
-    if component_name and isinstance(result, dict) and result.get("success"):
+    if pin_map and isinstance(result, dict) and result.get("success"):
+        written = await _write_pin_map(bridge, component_name, pin_map)
+        result = {**result, "pin_map": written}
+        if not written["applied"]:
+            result.update(success=False, reason=(
+                "the footprint is linked, but its pin map did not take: the "
+                "pins are not on their pads yet"))
+    if component_name and isinstance(result, dict) and "footprint" in result:
         from ..bridge.exceptions import AltiumError
         try:
             details = await bridge.send_command_async(
@@ -758,7 +795,8 @@ async def _links_together(items: list, shared: dict) -> Optional[dict[str, Any]]
         try:
             out.append(await _link_footprint(str(c.get("component_name") or ""),
                                              str(c["footprint_name"]),
-                                             bool(c.get("replace", True)), pads_of))
+                                             bool(c.get("replace", True)), pads_of,
+                                             c.get("pin_map")))
         except Exception as exc:  # noqa: BLE001 - reported per item
             out.append({"success": False, "error": str(exc) or type(exc).__name__})
     failed = sum(1 for r in out if not (isinstance(r, dict) and r.get("success")))
@@ -5470,6 +5508,7 @@ def register_library_tools(mcp):
         footprint_name: str,
         footprint_library: str = "",
         replace: bool = True,
+        pin_map: Optional[dict[str, Union[str, list[str]]]] = None,
     ) -> dict[str, Any]:
         """Link a footprint to a schematic component in the open SchLib
         (brought forward itself).
@@ -5489,6 +5528,9 @@ def register_library_tools(mcp):
             footprint_library: Not applied: the footprint is bound by
                 name, so install its library and keep names unambiguous.
             replace: remove existing footprint models before adding (default True)
+            pin_map: Pads of the pins whose number is not their pad's name,
+                e.g. {"A": "2", "K": ["1", "3"]}; the comparison follows it.
+                Needs component_name. ``pin_map`` in the reply is the read-back.
 
         Returns:
             {success, footprint, replaced, footprints, pin_pad_parity}:
@@ -5496,7 +5538,8 @@ def register_library_tools(mcp):
             not redrawn after a scripted link and can show the previous
             part; this list is the link as stored.
         """
-        return await _link_footprint(component_name, footprint_name, replace)
+        return await _link_footprint(component_name, footprint_name, replace,
+                                     pin_map=pin_map)
 
     @mcp.tool()
     async def lib_link_3d_model(

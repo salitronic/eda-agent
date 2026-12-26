@@ -1,4 +1,4 @@
-# Release verification: 2026.12.25.2
+# Release verification: 2026.12.26.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -278,6 +278,7 @@ works elsewhere cannot be an undeclared identifier:
 | 105, a placed part gets its own id | `DM_GenerateUniqueID` on the workspace, for the id a placed part gets | no, new | medium, a wrong id costs the next Update PCB; ran live on AD 26.12 on scratch sheets from a .SchLib, not run for a DbLib, a Workspace part or a harness connector |
 | 106, symbol names are unique | `LibReference` on a library symbol | yes, `Lib_RenameComponent` | low, the name is checked before the write; ran live on AD 26.12 on scratch libraries, saved and reopened |
 | 107, a board filter is split once for the walk | `SplitFilterPCB` and `MatchesSplitPCB`, no Altium property | no | medium, every board query, modify and delete by filter goes through it; ran live on AD 26.12 on scratch boards, each result checked against an unfiltered read |
+| 108, pin maps | `MapAsString` on a footprint model | yes, `Generic.pas` before this change | low, ran live |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -452,7 +453,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.25.2`, `version_match` =
+Expect `altium_script_version` = `2026.12.26.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.9.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5069,3 +5070,21 @@ filter once and reuse the last answer for an equal value.
 3. **Delete.** Delete vias with `HoleSize<12|Net=GND`: the rest stay.
 4. **Pads.** Run `pcb_run_drc` on a board with parts whose same-net pads
    overlap: the pairs are the same as with the previous build.
+
+## 108. Pins and pads are matched through the footprint's pin map
+
+Changed: `project.get_connectivity_batch` gives each part's `pin_map`,
+`obj_crossref_net` and the check after a board update follow it, a map may
+put one pin on several pads, and `lib_link_footprint` takes `pin_map`.
+Run live on a scratch copy of an example project and scratch libraries.
+
+1. **Map read.** Compile a project: every part with a footprint has a
+   `pin_map`, and the board check reports no mismatch.
+2. **Swapped pins.** Set `FootprintPinMap=(1:2),(2:1)` on a two-pin part and
+   recompile: `obj_crossref_net` on its net answers `in_sync` false and
+   names the pin with its pad, as in `C1.2 (pad C1.1)`.
+3. **Link.** Link a symbol with pins A and K to a footprint with pads 1 and
+   2: refused without a map, refused with a map to a pad that is not there,
+   linked with `{"A": "2", "K": "1"}`, and the map reads back.
+4. **One pin, two pads.** Link with `{"A": "2", "K": ["1", "3"]}` on a
+   three-pad footprint: it reads back as `(A:2),(K:1, 3)`.

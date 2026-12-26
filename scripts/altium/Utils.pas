@@ -3949,6 +3949,48 @@ Begin
     Result := LabelsStr;
 End;
 
+{ The pin map of a compiled part's current footprint model, as Altium       }
+{ writes it: "(1:5),(2:2, 3, 4)". Pin 1 is on pad 5 and pin 2 on pads 2, 3  }
+{ and 4. '' when there is none; each pin is then on the pad of its number.  }
+Function CompiledPinMap(Comp : IComponent) : String;
+Var
+    Impl : IComponentImplementation;
+Begin
+    Result := '';
+    Try
+        Impl := Comp.DM_CurrentImplementation('PCBLIB');
+        If Impl <> Nil Then Result := Impl.DM_PortMap;
+    Except
+        Result := '';
+    End;
+End;
+
+{ The pads a pin is on, as ",U1.2,U1.3,", by the map CompiledPinMap gives.  }
+{ A pin the map does not name is on the pad of its number.                  }
+Function PadKeysOfPin(PinMap : String; Desig : String; PinNum : String) : String;
+Var
+    Map, Pads, Pad : String;
+    P : Integer;
+Begin
+    Result := ',' + Desig + '.' + PinNum + ',';
+    Map := StringReplace(PinMap, ' ', '', -1);
+    P := Pos(UpperCase('(' + StringReplace(PinNum, ' ', '', -1) + ':'), UpperCase(Map));
+    If P = 0 Then Exit;
+    Pads := Copy(Map, P, Length(Map));
+    Pads := Copy(Pads, Pos(':', Pads) + 1, Length(Pads));
+    P := Pos(')', Pads);
+    If P < 2 Then Exit;
+    Pads := Copy(Pads, 1, P - 1) + ',';
+    Result := ',';
+    While Pads <> '' Do
+    Begin
+        P := Pos(',', Pads);
+        Pad := Copy(Pads, 1, P - 1);
+        Pads := Copy(Pads, P + 1, Length(Pads));
+        If Pad <> '' Then Result := Result + Desig + '.' + Pad + ',';
+    End;
+End;
+
 { install-scripts writes the hash of this file into the deployed copy. }
 Function UnitStamp_Utils(Dummy : Integer) : String;
 Begin

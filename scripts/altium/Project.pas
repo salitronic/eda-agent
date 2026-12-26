@@ -8215,7 +8215,7 @@ Var
     I, J, K, DocCount, Seen : Integer;
     UsePhysical, FirstPin, Multi : Boolean;
     Counts, SheetsBy, Nets : TStringList;
-    Desig, Sheet, PinNum, Net, Other, PinList, Entry : String;
+    Desig, Sheet, PinNum, Net, Other, PinList, Entry, PinMap : String;
 Begin
     Result := '';
     Counts := TStringList.Create;
@@ -8303,10 +8303,12 @@ Begin
                         + ',"net":"' + EscapeJsonString(Net) + '"}';
                 End;
 
+                PinMap := CompiledPinMap(Comp);
+                If PinMap <> '' Then PinMap := ',"pin_map":"' + EscapeJsonString(PinMap) + '"';
                 Entry := '{"designator":"' + EscapeJsonString(Desig) + '"'
                     + ',"comment":"' + EscapeJsonString(Comp.DM_Comment) + '"'
                     + ',"sheet":"' + EscapeJsonString(Doc.DM_FileName) + '"'
-                    + ',"sheets":[' + SheetsBy.Values[Desig] + ']'
+                    + ',"sheets":[' + SheetsBy.Values[Desig] + ']' + PinMap
                     + ',"pin_count":' + IntToStr(Comp.DM_PinCount)
                     + ',"pins":[' + PinList + ']}';
                 If Result <> '' Then Result := Result + ',';

@@ -26,8 +26,20 @@ def _carries_net(pad: dict[str, Any]) -> bool:
     return _plated(pad) or _surface_mount(pad)
 
 
+def mapped_pads(pin_map: Any) -> dict[str, list[str]]:
+    """``{pin: [pad, ...]}`` from a pin map's values, one pad or a list."""
+    out: dict[str, list[str]] = {}
+    for pin, pads in (pin_map or {}).items():
+        listed = pads if isinstance(pads, (list, tuple)) else str(pads).split(",")
+        named = [str(p).strip() for p in listed if str(p).strip()]
+        if str(pin).strip() and named:
+            out[str(pin).strip()] = named
+    return out
+
+
 def pin_pad_parity(pins: Iterable[dict[str, Any]],
-                   pads: Iterable[dict[str, Any]]) -> dict[str, Any]:
+                   pads: Iterable[dict[str, Any]],
+                   pin_map: Any = None) -> dict[str, Any]:
     """``{ok, pins, pads, pins_without_pad, pads_without_pin, ignored_pads}``.
 
     Every pin number needs a pad of that name, and every named plated or
@@ -35,6 +47,7 @@ def pin_pad_parity(pins: Iterable[dict[str, Any]],
     no net and are left out (``ignored_pads``). Several pads of one name (an exposed pad drawn
     in parts) and one number on several parts of a symbol are allowed.
     Alternate display modes of a pin are the same pin and count once.
+    ``pin_map`` puts a pin on pads of other names: each of them must exist.
     """
     numbers: list[str] = []
     for pin in pins:
@@ -52,8 +65,12 @@ def pin_pad_parity(pins: Iterable[dict[str, Any]],
     pad_set = {n.upper() for n in named}
     pin_set = {n.upper() for n in numbers if n}
     unnumbered = sum(1 for n in numbers if not n)
-    no_pad = sorted({n for n in numbers if n and n.upper() not in pad_set}, key=_order)
-    no_pin = sorted({n for n in named if n.upper() not in pin_set}, key=_order)
+    on = {pin.upper(): [p.upper() for p in listed]
+          for pin, listed in mapped_pads(pin_map).items()}
+    taken = {pad for n in pin_set for pad in on.get(n, [n])}
+    no_pad = sorted({n for n in numbers if n and any(
+        pad not in pad_set for pad in on.get(n.upper(), [n.upper()]))}, key=_order)
+    no_pin = sorted({n for n in named if n.upper() not in taken}, key=_order)
     out: dict[str, Any] = {
         "ok": not no_pad and not no_pin and not unnumbered,
         "pins": len(pin_set), "pads": len(pad_set),
@@ -61,6 +78,10 @@ def pin_pad_parity(pins: Iterable[dict[str, Any]],
         "ignored_pads": ignored}
     if unnumbered:
         out["pins_without_number"] = unnumbered
+    unknown = sorted((p for p in mapped_pads(pin_map) if p.upper() not in pin_set), key=_order)
+    if unknown:
+        out["ok"] = False
+        out["mapped_pins_not_on_symbol"] = unknown
     return out
 
 
@@ -80,6 +101,9 @@ def parity_reason(found: dict[str, Any], footprint: str) -> str:
         parts.append("pads with no pin: " + ", ".join(found["pads_without_pin"][:20]))
     if found.get("pins_without_number"):
         parts.append(f"{found['pins_without_number']} pin(s) without a number")
+    if found.get("mapped_pins_not_on_symbol"):
+        parts.append("pin_map names pins the symbol has not: "
+                     + ", ".join(found["mapped_pins_not_on_symbol"][:20]))
     return (f"the symbol's pins and {footprint}'s pads do not match ({'; '.join(parts)}). "
-            "Renumber the pins or rename the pads so each pin has its pad, "
-            "then link again")
+            "Renumber the pins, rename the pads or give a pin_map so each "
+            "pin has its pad, then link again")

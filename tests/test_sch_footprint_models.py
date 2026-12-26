@@ -98,6 +98,11 @@ begin
   Check(CanonicalPinMap('G1'), '', 4);
   Check(CanonicalPinMap('G:'), '', 5);
   Check(CanonicalPinMap(''), '', 6);
+  Check(CanonicalPinMap('(1:5),(2:2,3, 4)'), '(1:5),(2:2, 3, 4)', 11);
+  Check(CanonicalPinMap('(G:1, D:2)'), '(G:1),(D:2)', 12);
+  Check(CanonicalPinMap('G:1,D2'), '', 13);
+  Check(CanonicalPinMap('(K:1,)'), '', 14);
+  if not PinMapHolds('(K:1, 3)', '(A:2),(K:1,3)') then Halt(15);
   if not PinMapHolds('(G:1),(D:2)', '(S:3), (D:2),(G:1)') then Halt(7);
   if PinMapHolds('(G:1),(D:2)', '(G:1),(D:3)') then Halt(8);
   if PinMapHolds('', '(G:1)') then Halt(9);

@@ -2566,20 +2566,26 @@ Begin
 End;
 
 { A pin map in Altium's own form, "(G:1),(D:2),(S:3)", from that form or     }
-{ "G:1;D:2" or "G->1, D->2", in the order given. '' when an entry lacks a    }
-{ pin or a pad.                                                               }
+{ "G:1;D:2" or "G->1, D->2", in the order given. "(K:1, 3)" puts one pin on  }
+{ two pads. '' when an entry lacks a pin or a pad.                            }
 Function CanonicalPinMap(Text : String) : String;
 Var
     Rest, Entry, Pin, Pad, Ch : String;
     I, P : Integer;
+    Inside, Same : Boolean;
 Begin
     Result := '';
     Rest := '';
+    Inside := False;
     For I := 1 To Length(Text) Do
     Begin
         Ch := Copy(Text, I, 1);
+        If Ch = '(' Then Inside := True;
+        If Ch = ')' Then Inside := False;
         If (Ch = '(') Or (Ch = ')') Then Ch := '';
         If Ch = ';' Then Ch := ',';
+        { inside brackets the next entry may be one more pad of this pin }
+        If (Ch = ',') And Inside Then Ch := ',+';
         Rest := Rest + Ch;
     End;
     Rest := StringReplace(Rest, '->', ':', -1);
@@ -2598,21 +2604,31 @@ Begin
         End;
         If Entry <> '' Then
         Begin
+            Same := Copy(Entry, 1, 1) = '+';
+            If Same Then Entry := Trim(Copy(Entry, 2, Length(Entry)));
             P := Pos(':', Entry);
             If P = 0 Then
             Begin
-                Result := '';
-                Exit;
-            End;
-            Pin := Trim(Copy(Entry, 1, P - 1));
-            Pad := Trim(Copy(Entry, P + 1, Length(Entry)));
-            If (Pin = '') Or (Pad = '') Then
+                If (Not Same) Or (Entry = '') Or (Result = '') Then
+                Begin
+                    Result := '';
+                    Exit;
+                End;
+                { another pad of the pin before it }
+                Result := Copy(Result, 1, Length(Result) - 1) + ', ' + Entry + ')';
+            End
+            Else
             Begin
-                Result := '';
-                Exit;
+                Pin := Trim(Copy(Entry, 1, P - 1));
+                Pad := Trim(Copy(Entry, P + 1, Length(Entry)));
+                If (Pin = '') Or (Pad = '') Then
+                Begin
+                    Result := '';
+                    Exit;
+                End;
+                If Result <> '' Then Result := Result + ',';
+                Result := Result + '(' + Pin + ':' + Pad + ')';
             End;
-            If Result <> '' Then Result := Result + ',';
-            Result := Result + '(' + Pin + ':' + Pad + ')';
         End;
     End;
 End;
@@ -20053,8 +20069,9 @@ Var
     { Heap-allocated lists - fixed-size `Array[0..N] Of String` as a       }
     { function local silently returns Params as the response in            }
     { DelphiScript, see [[delphiscript_fixed_string_array_bug]].           }
-    SchList, PCBList : TStringList;
-    SchJson, PCBJson, SchOnlyJson, PCBOnlyJson, Key : String;
+    { SchPads: per SchList row, its pads as ',U1.5,U1.6,'; AllPads: all of them. }
+    SchList, SchPads, PCBList : TStringList;
+    SchJson, PCBJson, SchOnlyJson, PCBOnlyJson, Key, PinMap, AllPads, Rest : String;
     FirstS, FirstP, FirstSO, FirstPO, InPCB, InSch, InSync : Boolean;
     SchOnlyCount, PCBOnlyCount, MatchCount : Integer;
     EnvelopeData, ResponseStr : String;
@@ -20072,6 +20089,7 @@ Begin
     DiagNameRaise := 0;
 
     SchList := TStringList.Create;
+    SchPads := TStringList.Create;
     PCBList := TStringList.Create;
     Try
 
@@ -20094,13 +20112,18 @@ Begin
                 Begin
                     Comp := Doc.DM_Components(J);
                     If Comp = Nil Then Continue;
+                    PinMap := '?';
                     For K := 0 To Comp.DM_PinCount - 1 Do
                     Begin
                         Pin := Comp.DM_Pins(K);
                         If Pin = Nil Then Continue;
                         Try
                             If Pin.DM_FlattenedNetName = NetName Then
+                            Begin
+                                If PinMap = '?' Then PinMap := CompiledPinMap(Comp);
+                                SchPads.Add(PadKeysOfPin(PinMap, Comp.DM_PhysicalDesignator, Pin.DM_PinNumber));
                                 SchList.Add(Comp.DM_PhysicalDesignator + '.' + Pin.DM_PinNumber);
+                            End;
                         Except End;
                     End;
                 End;
@@ -20198,14 +20221,28 @@ Begin
     SchOnlyJson := '';
     FirstSO := True;
     SchOnlyCount := 0;
+    AllPads := '';
     For I := 0 To SchList.Count - 1 Do
     Begin
-        InPCB := PCBList.IndexOf(SchList[I]) >= 0;
+        { in sync when every pad the footprint's pin map gives the pin is on the net }
+        AllPads := AllPads + SchPads[I];
+        Rest := Copy(SchPads[I], 2, Length(SchPads[I]));
+        InPCB := True;
+        While Rest <> '' Do
+        Begin
+            K := Pos(',', Rest);
+            If PCBList.IndexOf(Copy(Rest, 1, K - 1)) < 0 Then InPCB := False;
+            Rest := Copy(Rest, K + 1, Length(Rest));
+        End;
         If Not InPCB Then
         Begin
             If Not FirstSO Then SchOnlyJson := SchOnlyJson + ',';
             FirstSO := False;
-            SchOnlyJson := SchOnlyJson + '"' + EscapeJsonString(SchList[I]) + '"';
+            Key := SchList[I];
+            { a mapped pin names its pads, or it reads as the pad of its number }
+            If SchPads[I] <> ',' + Key + ',' Then
+                Key := Key + ' (pad ' + Copy(SchPads[I], 2, Length(SchPads[I]) - 2) + ')';
+            SchOnlyJson := SchOnlyJson + '"' + EscapeJsonString(Key) + '"';
             SchOnlyCount := SchOnlyCount + 1;
         End;
     End;
@@ -20215,7 +20252,7 @@ Begin
     PCBOnlyCount := 0;
     For I := 0 To PCBList.Count - 1 Do
     Begin
-        InSch := SchList.IndexOf(PCBList[I]) >= 0;
+        InSch := Pos(',' + UpperCase(PCBList[I]) + ',', UpperCase(AllPads)) > 0;
         If Not InSch Then
         Begin
             If Not FirstPO Then PCBOnlyJson := PCBOnlyJson + ',';
@@ -20251,6 +20288,7 @@ Begin
     Result := ResponseStr;
     Finally
         PCBList.Free;
+        SchPads.Free;
         SchList.Free;
     End;
 End;

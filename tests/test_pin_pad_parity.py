@@ -45,3 +45,21 @@ def test_a_pin_without_a_number_fails_and_names_sort_naturally():
 
 def test_case_does_not_separate_a_pin_from_its_pad():
     assert pin_pad_parity(_pins("ep"), _pads("EP"))["ok"]
+
+
+def test_a_pin_map_puts_lettered_pins_on_numbered_pads():
+    """Issue #627: a diode numbered A and K on pads 1 and 2."""
+    from eda_agent.design.pin_pad_parity import pin_pad_parity
+    assert not pin_pad_parity(_pins("A", "K"), _pads("1", "2"))["ok"]
+    assert pin_pad_parity(_pins("A", "K"), _pads("1", "2"), {"A": "2", "K": "1"})["ok"]
+    assert pin_pad_parity(_pins("A", "K"), _pads("1", "2", "3"),
+                          {"A": "2", "K": ["1", "3"]})["ok"]
+
+
+def test_a_pin_map_must_name_pads_and_pins_that_exist():
+    from eda_agent.design.pin_pad_parity import pin_pad_parity
+    got = pin_pad_parity(_pins("A", "K"), _pads("1", "2"), {"A": "2", "K": "9"})
+    assert not got["ok"] and got["pins_without_pad"] == ["K"]
+    assert got["pads_without_pin"] == ["1"]
+    got = pin_pad_parity(_pins("1", "2"), _pads("1", "2"), {"G": "1"})
+    assert not got["ok"] and got["mapped_pins_not_on_symbol"] == ["G"]

@@ -11,7 +11,9 @@ This compares the two sides offline. The schematic side is the
 ``pin_number`` and ``net``); the board side is the ``pads`` list from
 pcb_get_pad_properties (``component``, ``name`` and ``net``). Pins and
 pads are matched on designator and pin number, ignoring case and
-surrounding spaces, since pad names like "a1" and "A1" both occur.
+surrounding spaces, since pad names like "a1" and "A1" both occur. A
+component's ``pin_map`` (its footprint model's, "(A:2),(K:1, 3)") says
+which pads a pin is on instead: pin A on pad 2, pin K on pads 1 and 3.
 
 A pin with no net is unconnected on the schematic and is only counted.
 A pad with no component (a fiducial, a mounting hole) has no pin to
@@ -21,6 +23,7 @@ split in several pieces for example, and each copy is checked.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Any, Iterable
 
@@ -30,6 +33,29 @@ DEFAULT_LIMIT = 200
 def _key(designator: Any, pin: Any) -> tuple[str, str]:
     return (str(designator or "").strip().upper(),
             str(pin or "").strip().upper())
+
+
+_MAPPED = re.compile(r"\(([^():]+):([^()]*)\)")
+
+
+def parse_pin_map(text: Any) -> dict[str, list[str]]:
+    """``{PIN: [PAD, ...]}`` in upper case from Altium's pin map text."""
+    out: dict[str, list[str]] = {}
+    for pin, pads in _MAPPED.findall(str(text or "")):
+        named = [p.strip().upper() for p in pads.split(",") if p.strip()]
+        if named:
+            out.setdefault(pin.strip().upper(), []).extend(named)
+    return out
+
+
+def pads_of_pins(components: Iterable[Any]) -> dict[tuple[str, str], list[str]]:
+    """``(designator, pin) -> pads`` for the pins a pin map names."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for comp in components or []:
+        if isinstance(comp, dict):
+            for pin, pads in parse_pin_map(comp.get("pin_map")).items():
+                out[_key(comp.get("designator"), pin)] = pads
+    return out
 
 
 def schematic_pin_nets(components: Iterable[Any]) -> dict[tuple[str, str], str]:
@@ -79,6 +105,9 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
     - ``pins_without_pad``: a pin with a net has no pad on the board.
     - ``pads_without_pin``: a part's pad has no pin on the schematic.
 
+    A row names the ``pin``, and its ``pad`` too where a pin map puts the
+    pin on a pad of another name.
+
     A pin alone on its net, where the board has no such net, is an unused
     pin: the compiled project names a net for it and the update makes none.
     It is counted in ``pins_alone_on_their_net`` and is not ``unbound``.
@@ -88,7 +117,9 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
     true when either side came back empty, from the wrong project, an
     uncompiled one, or no board; that is never reported as complete.
     """
+    components = list(components or [])
     pins = schematic_pin_nets(components)
+    mapped = pads_of_pins(components)
     board = board_pad_nets(pads)
 
     unbound: list[dict] = []
@@ -102,25 +133,31 @@ def verify_eco(components: Iterable[Any], pads: Iterable[Any], *,
         if not net:
             unconnected += 1
             continue
-        if (designator, pin) not in board:
-            without_pad.append(
-                {"designator": designator, "pin": pin, "net": net})
-            continue
+        pads_here = mapped.get((designator, pin), [pin])
         if (pins_on[net] == 1 and net not in board_nets
-                and not any(board[(designator, pin)])):
+                and all((designator, pad) in board for pad in pads_here)
+                and not any(n for pad in pads_here
+                            for n in board[(designator, pad)])):
             alone += 1
             continue
-        for pad_net in board[(designator, pin)]:
-            if not pad_net:
-                unbound.append(
-                    {"designator": designator, "pin": pin, "net": net})
-            elif pad_net != net:
-                mismatched.append({"designator": designator, "pin": pin,
-                                   "schematic_net": net, "pad_net": pad_net})
+        for pad in pads_here:
+            row = {"designator": designator, "pin": pin}
+            if pad != pin:
+                row["pad"] = pad
+            if (designator, pad) not in board:
+                without_pad.append({**row, "net": net})
+                continue
+            for pad_net in board[(designator, pad)]:
+                if not pad_net:
+                    unbound.append({**row, "net": net})
+                elif pad_net != net:
+                    mismatched.append({**row, "schematic_net": net,
+                                       "pad_net": pad_net})
+    has_pin = {(d, pad) for d, pin in pins for pad in mapped.get((d, pin), [pin])}
     without_pin = [
         {"designator": designator, "pin": pin, "net": pad_net}
         for (designator, pin), pad_nets in sorted(board.items())
-        if (designator, pin) not in pins
+        if (designator, pin) not in has_pin
         for pad_net in pad_nets
     ]
 

@@ -2294,11 +2294,13 @@ def register_generic_tools(mcp):
               - sch_pin_count, pcb_pin_count
               - matched (count of pins present on both sides)
               - sch_only_count, pcb_only_count
-              - in_sync (True only when both sides list the same pins
-                AND the net exists on at least one side)
+              - in_sync (True only when every pin's pads are on the net
+                and no other pad is, AND the net exists on at least one
+                side; a footprint's pin map says which pads a pin has)
               - sch_pins[], pcb_pins[], each entry is
                 "Designator.PinNumber"
-              - sch_only[] (missing from the board), pcb_only[] (on
+              - sch_only[] (missing from the board; "D7.A (pad D7.2)"
+                where a pin map puts it on another pad), pcb_only[] (on
                 the board only)
         """
         bridge = get_bridge()
