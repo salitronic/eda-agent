@@ -125,6 +125,7 @@ RULES: dict[str, dict[str, Rule]] = {
     "proj_import_from_kicad": {"output_dir": FOLDER},
     "proj_create_outjob": {"output_dir": FOLDER},
     "proj_export_jlc_assembly": {"output_dir": FOLDER},
+    "proj_prepare_assembly_cpl": {"output_dir": FOLDER},
     "proj_print_all_variants": {"output_dir": FOLDER},
     "easyeda_generate_fab_package": {"output_dir": FOLDER},
     **{f"kicad_{name}": {"output_dir": FOLDER} for name in """
