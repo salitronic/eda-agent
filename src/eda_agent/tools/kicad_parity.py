@@ -572,6 +572,7 @@ GAPS: dict[str, str] = {
     "pcb_pours_at": "point-in-zone query not written",
     "pcb_find_dominant_rule": "per-item rule resolution has no API; not written from files",
     "pcb_check_rule_scope": "rule condition evaluation not written",
+    "proj_prepare_assembly_cpl": "Requires the Altium pick-and-place export and its angle convention.",
     "proj_export_jlc_assembly": "JLC column layout not written; kicad_export_pos writes KiCad's",
     "sch_place_image": "embedded image placement not written",
     "sch_autoposition_labels": "label placement not written",

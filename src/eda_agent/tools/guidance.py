@@ -113,6 +113,19 @@ _RECIPES: tuple[dict[str, Any], ...] = (
             "changes the pinout rather than the drawing."),
     },
     {
+        "task": "Prepare an assembler CPL with rotation and centroid corrections",
+        "keywords": ("cpl", "centroid", "rotation", "assembler", "eurocircuits"),
+        "when": (("cpl",), ("assembler", "rotation"), ("eurocircuits",)),
+        "document_kind": "project",
+        "backends": ("altium",),
+        "use": ["proj_prepare_assembly_cpl"],
+        "avoid": [],
+        "note": (
+            "Use the native Altium placement CSV with the reviewed profile for "
+            "that assembler. Check the draft in its viewer. Keep the physical "
+            "placement unchanged when adjusting a model's zero angle."),
+    },
+    {
         "task": "Set mechanical layer names and kinds on a BOARD",
         "keywords": ("mechanical", "layer", "mechkind", "kind", "rename",
                      "pair", "paired", "board"),
