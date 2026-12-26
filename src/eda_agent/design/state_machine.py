@@ -69,7 +69,8 @@ STAGE_PLAYBOOKS = {
                      "guessed.",
     },
     "plan": {
-        "goal": "Author the DesignPlan: parts wired to nets via blocks/buses.",
+        "goal": "Author the DesignPlan: parts wired to nets via blocks/buses. "
+                "Rules: design_get_discipline(topic=\"plan\").",
         "tools": ["design_get_discipline", "design_snapshot_inventory",
                   "design_add_part", "design_add_circuit_block",
                   "design_connect_bus", "design_compose_netlist"],
@@ -83,8 +84,9 @@ STAGE_PLAYBOOKS = {
                      "values match intent.",
     },
     "library_readiness": {
-        "goal": "Ensure every part has a verified symbol + footprint (+3D).",
-        "tools": ["design_snapshot_inventory", "lib_search",
+        "goal": "Ensure every part has a verified symbol + footprint (+3D). "
+                "Rules: design_get_discipline(topic=\"library\").",
+        "tools": ["design_get_discipline", "design_snapshot_inventory", "lib_search",
                   "lib_inspect_cse_zip", "lib_create_symbol",
                   "lib_create_footprint"],
         "exit_gate": "No part is needs_creation; footprints checked against the "
@@ -97,8 +99,9 @@ STAGE_PLAYBOOKS = {
                 "then draw it with sch_draw_template, passing the plan. "
                 "CHANGING a sheet: design_plan_from_sheet reads the plan "
                 "back off it; edit the plan and redraw the block on a "
-                "fresh sheet.",
-        "tools": ["lib_get_pin_list", "sch_preview_template",
+                "fresh sheet. Rules: "
+                "design_get_discipline(topic=\"schematic\").",
+        "tools": ["design_get_discipline", "lib_get_pin_list", "sch_preview_template",
                   "sch_draw_template", "design_plan_from_sheet",
                   "design_audit_schematic", "design_validate"],
         "exit_gate": "ERC clean; visual-review rubric passes; no floating pins.",
@@ -124,8 +127,10 @@ STAGE_PLAYBOOKS = {
     "placement": {
         "goal": "Floorplan by sub-block (fixed skeleton, corridors, sections, "
                 "block rectangles in signal-flow order), then lay each block "
-                "out to a pattern; read the legaliser's moves.",
-        "tools": ["pcb_autoplace", "pcb_plan_placement", "pcb_move_components",
+                "out, small loops and short connections first; read the "
+                "legaliser's moves. Rules: "
+                "design_get_discipline(topic=\"board\").",
+        "tools": ["design_get_discipline", "pcb_autoplace", "pcb_plan_placement", "pcb_move_components",
                   "pcb_layout_audit", "design_visual_review"],
         "exit_gate": "Measured by pcb_layout_audit placement_audit: no "
                      "overlaps, pad gaps, parts on keep-outs or holes, or "

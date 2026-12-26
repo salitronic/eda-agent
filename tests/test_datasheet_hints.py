@@ -134,6 +134,26 @@ class TestTagResponse:
         assert tagged["_datasheet_parts"] == parts
 
 
+class TestReminderCadence:
+    def test_the_full_rules_come_first_and_then_every_tenth(self, monkeypatch):
+        import eda_agent.tools.datasheet_hints as mod
+
+        monkeypatch.setattr(mod, "_tagged", 0)
+        full = [bool(tag_response({}, explicit_parts=[
+            {"part_number": "LM358"}])["_datasheet_guidance"].get("datasheet_rules"))
+            for _ in range(21)]
+        assert [i for i, f in enumerate(full) if f] == [0, 10, 20]
+
+    def test_the_short_reminder_keeps_the_rule_and_the_searches(self, monkeypatch):
+        import eda_agent.tools.datasheet_hints as mod
+
+        monkeypatch.setattr(mod, "_tagged", 1)
+        got = tag_response({}, explicit_parts=[
+            {"manufacturer": "TI", "part_number": "LM358"}])["_datasheet_guidance"]
+        assert "datasheet" in got["__DATASHEET_FIRST__"]
+        assert "LM358" in got["search_hints"][0]["datasheet_query"]
+
+
 class TestIntegrationWithRegisteredTools:
     """Confirm that key component-touching tool responses carry the
     guidance when run against a fake bridge.

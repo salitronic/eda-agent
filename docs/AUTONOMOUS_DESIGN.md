@@ -33,7 +33,9 @@ next, do it, log the result.
 
 ## The loop (all clients)
 
-1. `design_get_discipline`: hard rules + the DesignPlan schema (once).
+1. `design_get_discipline`: the rules that always hold (once), then again
+   with `topic` = `plan`, `library`, `schematic` or `board` when that work
+   starts. `include_schema=True` adds the DesignPlan schema.
 2. `design_session_start(requirement)` → keep the `session_id`. Open
    `design_live_view` so the board can be watched as it changes, and log
    each decision before acting on it with `design_live_note`.

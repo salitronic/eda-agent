@@ -17,6 +17,10 @@ The caller gets two extra fields:
                                designators) list the LLM should fetch
                                datasheets for
 
+The full rules go out with the first tagged reply of a server and with
+every ``REMIND_EVERY``-th after it; the replies between carry the one-line
+rule and the search queries.
+
 The rules make it explicit that when a datasheet isn't already on
 hand, the LLM MUST use ``WebSearch`` / ``WebFetch`` to locate and
 download the PDF from the manufacturer before drawing conclusions.
@@ -163,12 +167,35 @@ def _search_hint(part: dict[str, str]) -> dict[str, str]:
     }
 
 
+REMIND_EVERY = 10
+_tagged = 0
+
+
+def _full_rules_due() -> bool:
+    global _tagged
+    _tagged += 1
+    return (_tagged - 1) % REMIND_EVERY == 0
+
+
+def _short_block(parts: list[dict[str, str]], context: str) -> dict[str, Any]:
+    """The reminder between two full ones."""
+    return {
+        "__DATASHEET_FIRST__": (
+            "Device claims rest on the manufacturer datasheet, fetched and "
+            "cited; these fields are hints. Rules: "
+            "design_datasheet_checklist."),
+        "unique_part_count": len(parts),
+        "search_hints": [_search_hint(p) for p in parts],
+        "context": context,
+    }
+
+
 def build_guidance_block(
     parts: list[dict[str, str]] | None = None,
     context: str = "",
 ) -> dict[str, Any]:
     """Build the ``_datasheet_guidance`` dict that gets attached to
-    every component-returning response.
+    a component-returning response, with the rules in full.
 
     ``context`` is an optional short string describing where this was
     tagged from (e.g. "bom", "components", "design_diff"). It lands
@@ -230,5 +257,6 @@ def tag_response(
     else:
         parts = extract_unique_parts(components=components, bom=bom)
     response["_datasheet_parts"] = parts
-    response["_datasheet_guidance"] = build_guidance_block(parts, context)
+    build = build_guidance_block if _full_rules_due() else _short_block
+    response["_datasheet_guidance"] = build(parts, context)
     return response

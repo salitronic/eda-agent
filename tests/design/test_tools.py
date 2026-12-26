@@ -100,6 +100,22 @@ def test_get_discipline_reply_fits_one_tool_result() -> None:
     assert with_schema["schema"]["title"] == "DesignPlan"
 
 
+def test_get_discipline_serves_one_topic_and_refuses_an_unknown_one() -> None:
+    tools = _registered_tools()
+    core = asyncio.run(tools["design_get_discipline"]())
+    assert core["topics"] == ["plan", "library", "schematic", "board"]
+    board = asyncio.run(tools["design_get_discipline"](topic="Board"))
+    assert board["discipline"].startswith("# Topic: board")
+    bad = asyncio.run(tools["design_get_discipline"](topic="layout"))
+    assert bad["ok"] is False and "board" in bad["topics"]
+
+
+def test_the_whole_discipline_still_fits_one_tool_result() -> None:
+    tools = _registered_tools()
+    result = asyncio.run(tools["design_get_discipline"](topic="all"))
+    assert len(json.dumps(result)) < 48_000
+
+
 def test_validate_plan_accepts_valid_plan() -> None:
     tools = _registered_tools()
     result = asyncio.run(tools["design_validate_plan"](plan_json=_valid_plan_json()))

@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import pytest
 
-from eda_agent.design.discipline import _DISCIPLINE, get_discipline
+from eda_agent.design.discipline import (TOPICS, _DISCIPLINE, _TOPICS,
+                                         get_discipline)
 
 
 def _for(backend, monkeypatch):
@@ -98,7 +99,50 @@ def test_every_backend_gets_the_whole_document(backend, monkeypatch):
     """Adaptation must not truncate: the rules are the point."""
     text = _for(backend, monkeypatch)
     assert len(text) > len(_DISCIPLINE) * 0.9
-    assert "## Hard rules" in text
+    for topic in TOPICS:
+        assert f"# Topic: {topic}\n" in text
+
+
+@pytest.mark.parametrize("backend", ["altium", "easyeda", "kicad"])
+def test_the_core_and_the_topics_add_up_to_the_document(backend, monkeypatch):
+    """Each part is served alone, and no rule falls between two parts."""
+    whole = _for(backend, monkeypatch).split("\n## DesignPlan JSON schema")[0]
+    parts = [get_discipline(include_schema=False, topic=t)
+             for t in ("",) + TOPICS]
+    assert "".join("".join(parts).split()) == "".join(whole.split())
+    for name, part in zip(TOPICS, parts[1:]):
+        assert part.startswith(f"# Topic: {name}\n")
+    assert "# Topic:" not in parts[0]
+
+
+def test_every_part_carries_a_note_that_the_text_could_not_be_adapted(monkeypatch):
+    import eda_agent.design.discipline as mod
+
+    monkeypatch.setattr(mod, "_DISCIPLINE", "\n".join(
+        ["# Design Discipline\n\nNo matching sentence here.\n",
+         *_TOPICS.values()]))
+    monkeypatch.setenv("EDA_AGENT_BACKEND", "easyeda")
+    for topic in ("",) + TOPICS:
+        part = mod.get_discipline(include_schema=False, topic=topic)
+        assert part.count("could not be adapted") == 1, topic
+
+
+def test_the_core_is_short_and_names_its_topics():
+    """A long text is read once and half remembered, so the core holds what
+    decides a board and points at the rest."""
+    core = get_discipline(include_schema=False, topic="")
+    assert len(core.split()) < 1500
+    for topic in TOPICS:
+        assert f"- `{topic}`:" in core
+
+
+def test_small_loops_and_short_connections_come_before_tidy_rows():
+    core = get_discipline(include_schema=False, topic="")
+    good = core[core.index("## What makes a board good"):]
+    assert good.index("loops are small") < good.index("Connections are short") \
+        < good.index("orderly")
+    board = get_discipline(include_schema=False, topic="board")
+    assert board.index("## Loops and lengths first") < board.index("aligned rows")
 
 
 def test_a_name_written_with_its_arguments_is_substituted_too(monkeypatch):
@@ -208,7 +252,7 @@ def test_altium_keeps_its_own_eco_rules(monkeypatch):
     import eda_agent.design.discipline as mod
 
     eco = _DISCIPLINE[_DISCIPLINE.index(mod._ECO_ANCHOR):
-                      _DISCIPLINE.index(mod._RULE_8_ANCHOR)]
+                      _DISCIPLINE.index(mod._AFTER_ECO_ANCHOR)]
     assert eco in text, (
         "the Altium ECO rules were changed; only the drawing steps are "
         "adapted for Altium")

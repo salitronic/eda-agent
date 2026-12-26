@@ -40,7 +40,7 @@ from ..design.component_values import (
     required_theta_ja,
     resistor_divider,
 )
-from ..design.discipline import get_discipline
+from ..design.discipline import TOPICS, get_discipline
 from ..design import fab_library
 from ..design.fab_profile import load_fab_profile
 from ..design.hierarchy import apply_hierarchy, plan_hierarchy
@@ -121,28 +121,39 @@ def register_design_tools(mcp) -> None:
     """Register the design-agent tools with the MCP server."""
 
     @mcp.tool()
-    async def design_get_discipline(include_schema: bool = False) -> dict[str, Any]:
+    async def design_get_discipline(include_schema: bool = False,
+                                    topic: str = "") -> dict[str, Any]:
         """Read the design discipline, and on request the DesignPlan schema.
 
-        Call this first when starting a design task: the result holds
-        the rules the planner works to (datasheet-first
-        part choice, NDA isolation, the template method for schematics,
-        placement and routing discipline).
+        Call this first when starting a design task: the order of work,
+        what makes a board good, and the rules that always hold. Then
+        call it with a topic when that kind of work starts.
 
         Args:
+            topic: The detailed rules for one kind of work: "plan"
+                (parts, nets, values), "library" (symbols and
+                footprints), "schematic" (drawing a sheet), "board"
+                (floorplan, placement, routing). Empty gives the part
+                every design needs; "all" gives everything.
             include_schema: Also return the DesignPlan JSON schema, which
                 the plan tools (design_validate_plan, design_review_plan,
                 design_compose_netlist) take. A schematic drawn from
                 templates does not need it.
 
         Returns:
-            A dict with ``discipline`` (markdown text) and, when asked,
-            ``schema`` (DesignPlan JSON schema as a dict).
+            A dict with ``discipline`` (markdown text), ``topics`` (the
+            topics there are) and, when asked, ``schema`` (DesignPlan
+            JSON schema as a dict).
         """
-        # Under one tool result: with the schema always in, the reply was
-        # 52.5 KB and Claude Code set it aside in a file under the user's
-        # profile, whose path it then showed on screen.
-        out: dict[str, Any] = {"discipline": get_discipline(include_schema=False)}
+        wanted = (topic or "").strip().lower()
+        if wanted and wanted != "all" and wanted not in TOPICS:
+            return {"ok": False, "reason": f"no topic {topic!r}",
+                    "topics": list(TOPICS)}
+        # The schema is asked for apart: with it in, the whole document is
+        # over one tool result, which a client sets aside in a file.
+        out: dict[str, Any] = {
+            "discipline": get_discipline(include_schema=False, topic=wanted),
+            "topics": list(TOPICS)}
         if include_schema:
             out["schema"] = DesignPlan.model_json_schema()
         return out

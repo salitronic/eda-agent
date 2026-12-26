@@ -31,6 +31,7 @@ _SCHEMATIC_ALTIUM = (
     "sch_draw_template, which refuses a short or a misplaced part before\n"
     "the first wire. To CHANGE a block, redraw it from a template on a\n"
     "fresh sheet; the sch_ and obj_ tools are for small repairs.\n"
+    "design_get_discipline(topic=\"schematic\") has the drawing rules.\n"
 )
 
 _SCHEMATIC_EASYEDA = (
@@ -59,7 +60,8 @@ _BOARD_ALTIUM = (
     "goes straight to its objects; any other condition (X=, Y=, Name)\n"
     "checks every object of the type, seconds on a busy board.\n"
     "pcb_get_copper reads a layer's copper in bulk; tool_guide names\n"
-    "the quick route for a task.\n"
+    "the quick route for a task. Before placing or routing, read\n"
+    "design_get_discipline(topic=\"board\").\n"
 )
 
 _PCBLIB_ALTIUM = (
@@ -74,6 +76,7 @@ _SCHLIB_ALTIUM = (
     "lib_ tools act on the .SchLib in front. A symbol is drawn with\n"
     "lib_create_ic_symbol, or lib_create_passive_symbol for a discrete\n"
     "part; lib_get_pin_list reads its pins back.\n"
+    "design_get_discipline(topic=\"library\") has the symbol rules.\n"
 )
 
 _PROJECT_ALTIUM = (

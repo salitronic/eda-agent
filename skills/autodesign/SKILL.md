@@ -18,8 +18,9 @@ pipeline, because the integrity lives server-side.
   that the process exists and that something once called attach, and
   neither of those proves the bridge replies. If it does not answer, tell
   the user how to start it; don't guess.
-- Read `design_get_discipline` once: the hard rules and the DesignPlan
-  schema. Or call `design_autonomy_guide` for the full protocol + the 13
+- Read `design_get_discipline` once: the order of work and the rules that
+  always hold. Read it again with `topic` (`plan`, `library`, `schematic`,
+  `board`) when that work starts. Or call `design_autonomy_guide` for the full protocol + the 13
   stages with their tools and exit gates.
 
 ## The loop
@@ -56,7 +57,8 @@ automatically. Don't loop past it; surface it.
 
 ## How the board is laid out
 
-The discipline's "Board layout method" is the standard: floorplan before
+`design_get_discipline(topic="board")` is the standard. Small current loops
+and short connections come first, orderly rows second. Floorplan before
 placement (fixed skeleton, critical corridors, sections, one rectangle per
 sub-block in signal-flow order), each block laid out to a pattern, the
 legaliser's moves read rather than accepted, routing in stages (pairs,
