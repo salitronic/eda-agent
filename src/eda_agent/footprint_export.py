@@ -114,6 +114,13 @@ def _safe_name(name: str, index: int) -> str:
     return stem or f"model_{index}.step"
 
 
+#: Files a 3D body is embedded from. The name and the bytes both come out
+#: of the library, so a model named as anything else is not written.
+MODEL_TYPES = frozenset({
+    ".3ds", ".glb", ".iges", ".igs", ".obj", ".sat", ".sldprt", ".step", ".stl",
+    ".stp", ".stpz", ".wrl", ".x_b", ".x_t"})
+
+
 async def extract_models(bridge, library_path: str, out_dir: str | Path, *,
                          footprints: list[str], names: Optional[list[str]] = None,
                          overwrite: bool = False,
@@ -154,6 +161,12 @@ async def extract_models(bridge, library_path: str, out_dir: str | Path, *,
                 continue
             folder = out / _safe_name(footprint, i) if per_footprint_directory else out
             target = folder / _safe_name(name, i)
+            if not target.suffix and data.startswith(b"ISO-10303-21"):
+                target = target.with_name(target.name + ".step")
+            if target.suffix.lower() not in MODEL_TYPES:
+                refused.append({**info, "reason": f"{target.name} is not named as a "
+                                "3D model file, so it was not written"})
+                continue
             key = (str(folder).lower(), target.name.lower())
             if key in done:
                 continue
