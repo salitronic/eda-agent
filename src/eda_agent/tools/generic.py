@@ -1044,7 +1044,8 @@ def register_generic_tools(mcp):
         {scope, object_type, filter, set} dicts, one per filter: ONE
         request, but each item is its own search and edit (its own undo
         step); arguments given beside ``items`` apply to every item. No rollback: items before a failure
-        stay applied. After a designator list, check the netlist: duplicate
+        stay applied. To move many board objects, ``rows_write`` takes
+        them by id in one pass. After a designator list, check the netlist: duplicate
         designators merge nets silently (proj_annotate renumbers without
         duplicates). With items a value in ``set`` may hold ';' but no
         field may hold '~~'.

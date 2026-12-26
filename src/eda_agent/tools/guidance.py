@@ -1503,6 +1503,25 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": "With a designator it lists the parts sharing that part's package.",
     },
     {
+        "task": "Move many designators or comments to given positions",
+        "keywords": ("designator", "designators", "comment", "text", "move",
+                     "place", "positions", "position", "coordinates", "many",
+                     "bulk", "silkscreen", "rotation", "different", "each"),
+        "when": (("move", "designators"), ("place", "designators"),
+                 ("designators", "positions"), ("designators", "coordinates"),
+                 ("designators", "bulk"), ("many", "designators"),
+                 ("move", "comments")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["rows_read", "rows_write"],
+        "avoid": [],
+        "note": (
+            "rows_read with doc \"pcb\" and kind \"text\" gives each text's id, "
+            "x, y and rotation (its role says designator or comment); "
+            "rows_write sets x, y and rotation for all of them in one call. "
+            "obj_modify searches the board again for every item."),
+    },
+    {
         "task": "Reset designator and comment positions on placed parts",
         "keywords": ("designator", "comment", "position", "autoposition",
                      "anchor", "text", "lock", "strings"),
