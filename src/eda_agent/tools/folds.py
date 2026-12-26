@@ -311,8 +311,10 @@ class FoldingServer:
         def deco(fn: Callable) -> Callable:
             name = kwargs.get("name") or fn.__name__
             if name in HIDDEN or name in FOLDED_BATCH or _fold_of(name):
+                from ..output_paths import with_output_check
                 self.hidden[name] = ToolSpec(
-                    name=name, description=inspect.getdoc(fn) or "", fn=fn)
+                    name=name, description=inspect.getdoc(fn) or "",
+                    fn=with_output_check(fn, name))
                 return fn
             # Every advertised tool takes one item or a list of them; see
             # bulk.py. Family members are reached through their family.

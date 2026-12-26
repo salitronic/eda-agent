@@ -113,7 +113,10 @@ def _resolved_signature(fn: Callable) -> inspect.Signature:
 
 def with_items(fn: Callable, name: str) -> Callable:
     """``fn`` with an ``items`` argument, or ``fn`` itself when it should
-    not take one (see ``takes_items``)."""
+    not take one (see ``takes_items``). Either way a path it writes to is
+    checked first (output_paths.py)."""
+    from ..output_paths import with_output_check
+    fn = with_output_check(fn, name)
     if not takes_items(name, fn):
         return fn
     sig = _resolved_signature(fn)
