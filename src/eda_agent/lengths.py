@@ -115,6 +115,13 @@ _NOT_IN_LENGTHS = re.compile(
     r"layer|net|ratio|coverage|^pins|^rows$|^cols$|page|number|density|"
     r"percent|pct|factor|scale|weight|segments|sides")
 
+#: A key that is a unit and nothing more ({"from": "1", "to": "2", "mm": 1.27}):
+#: the number is in that unit, whatever the session's.
+_UNIT_ALONE = frozenset({"mm", "mil", "mils"})
+
+#: Lengths whose name reads as a count: the numbers printed on a drawing.
+_LENGTHS_BY_NAME = frozenset({"drawing_numbers"})
+
 #: Arguments that are documents of lengths in a unit of their own, mm on
 #: every tool: a package as a datasheet draws it, the drafting rules, the
 #: drawing's totals. Given as an object or as its JSON text.
@@ -484,6 +491,11 @@ def _walk(obj: Any, keys: frozenset[str], k: float, name_for: Callable[[str, "re
                 continue
             # The name says the unit of all it holds.
             out[key] = value
+        elif key in _UNIT_ALONE and _numbers(value):
+            out[key] = value
+        elif in_points and key in _LENGTHS_BY_NAME and isinstance(value, list):
+            out[key] = [_scale(v, k) if _numbers(v)
+                        else _walk(v, keys, k, name_for, True, arcs) for v in value]
         elif key in arcs and isinstance(value, list):
             out[key] = _vertices(value, k, vertex)
         elif key in POINT_KEYS and isinstance(value, (list, dict)):
