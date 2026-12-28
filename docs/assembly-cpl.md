@@ -6,6 +6,9 @@ This processes the native Altium pick-and-place report offline. No board,
 library, existing placement file or external account is edited. Supply a
 new output directory and keep profiles with the design.
 
+For new Altium parts, choose the [library orientation](footprint-assembly.md)
+before deriving placement corrections. Recheck old offsets if library zero changes.
+
 ## Example profile
 
 ```json

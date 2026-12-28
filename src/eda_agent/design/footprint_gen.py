@@ -116,6 +116,7 @@ def generate_footprint(
     skip: list = None,
     tab_w: float = 0.0,
     tab_h: float = 0.0,
+    mark_pin1: bool = False,
 ) -> FootprintGeometry:
     """Compute a standard SMD footprint (see the module docstring).
 
@@ -163,7 +164,7 @@ def generate_footprint(
     geom = _family(fam, family, pin_count, pitch, pad_w, pad_h, row_span,
                    shape, silk, courtyard, body_w, body_h, hole, rows, cols,
                    exposed_pad, skip, tab_w, tab_h)
-    return _dress(geom, fam, silk, courtyard, body_w, body_h)
+    return _dress(geom, fam, silk, courtyard, body_w, body_h, mark_pin1)
 
 
 def _family(fam, family, pin_count, pitch, pad_w, pad_h, row_span, shape,
@@ -506,7 +507,7 @@ def _pin1_line(pads: list, hx: float, hy: float) -> list:
 
 
 def _dress(geom: FootprintGeometry, fam: str, silk: bool, courtyard: float,
-           body_w: float, body_h: float) -> FootprintGeometry:
+           body_w: float, body_h: float, mark_pin1: bool = False) -> FootprintGeometry:
     """Silk kept off the pads with a pin 1 mark, and a courtyard round all."""
     pads = list(geom.pads)
     bw = body_w or geom.width_mils
@@ -543,7 +544,7 @@ def _dress(geom: FootprintGeometry, fam: str, silk: bool, courtyard: float,
                 t for t in silk_tracks
                 if not any(abs(x + hx) < 1e-6 and abs(y - hy) < 1e-6
                            for x, y in ((t["x1"], t["y1"]), (t["x2"], t["y2"])))]
-        if _needs_pin1_line(fam, pads):
+        if _needs_pin1_line(fam, pads) or (mark_pin1 and fam in ("dual", "chip")):
             silk_tracks.extend(_pin1_line(pads, hx, hy))
     cy_tracks: list[dict] = []
     if courtyard > 0:
