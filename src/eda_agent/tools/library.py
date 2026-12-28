@@ -2122,7 +2122,8 @@ _LABEL_OP_KEYS = frozenset({
 
 async def _footprint_3d_body(bridge: Any, step: Any, spec: Any, model: Any,
                              fp_name: str, mode: str,
-                             lib_path: str = "") -> dict[str, Any]:
+                             lib_path: str = "", source_model: Any = None,
+                             angle: int = 0) -> dict[str, Any]:
     """The 3D body of a footprint built from a package drawing.
 
     First choice a STEP model designed from the same drawing
@@ -2140,7 +2141,7 @@ async def _footprint_3d_body(bridge: Any, step: Any, spec: Any, model: Any,
         import time as _time
         log = logging.getLogger(__name__)
         t0 = _time.monotonic()
-        plan = models3d.plan_model(spec, model)
+        plan = models3d.plan_model(spec, source_model or model)
         if plan is None:
             why_not_step = (f"the {spec.family} family is not modelled yet "
                             f"(modelled: {', '.join(models3d.MODELLED_FAMILIES)})"
@@ -2165,7 +2166,13 @@ async def _footprint_3d_body(bridge: Any, step: Any, spec: Any, model: Any,
                     "library.link_3d_model",
                     {"component_name": fp_name, "model_path": wrote["path"],
                      "offset_x": 0, "offset_y": 0, "offset_z": 0,
-                     "rotation_x": 0, "rotation_y": 0, "rotation_z": 0}))
+                     "rotation_x": 0, "rotation_y": 0, "rotation_z": angle}))
+                if linked is not None and angle and (
+                        not isinstance(linked, dict) or not isinstance(linked.get("applied"), dict)
+                        or linked["applied"].get("rotation") is not True):
+                    return {"kind": "step", "rotation_failed": True,
+                            "note": "Altium did not confirm the STEP rotation. "
+                                    "Inspect the body before saving."}
                 if linked is not None:
                     note = (f"3D body: STEP model from the drawing, written with "
                             f"{wrote['writer']} to {wrote['path']} and linked")
@@ -3508,6 +3515,7 @@ def register_library_tools(mcp):
         tab_h: float = 0.0,
         description: str = "",
         courtyard_layer: str = "",
+        assembly: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Create a COMPLETE standard footprint in ONE call from the land
         dimensions you give (pads, silk outline, courtyard). For a package
@@ -3515,6 +3523,8 @@ def register_library_tools(mcp):
         which sizes lands by IPC-7351B.
 
         Args:
+            assembly: {"role":"ic"} for pin 1 lower left, or
+                {"role":"diode","pins":{"1":"K","2":"A"}} for cathode left.
             name: Footprint name (e.g. "SOIC-8_3.9x4.9").
             family: "chip" | "sip" | "dual" (SOIC/SOP/SON/SOT/DIP; SOT-23
                 is dual with 3 pins) | "header" (2-row, odd/even) | "tab"
@@ -3549,13 +3559,21 @@ def register_library_tools(mcp):
         """
         from eda_agent.design.footprint_gen import generate_footprint
 
+        from ..design import footprint_assembly
+
+        report = None
         try:
+            config = footprint_assembly.options(assembly)
             geom = generate_footprint(
                 family, pin_count, pitch=pitch, pad_w=pad_w, pad_h=pad_h,
                 row_span=row_span, shape=shape, silk=silk,
                 courtyard=courtyard, body_w=body_w, body_h=body_h,
                 hole=hole, rows=rows, cols=cols, exposed_pad=exposed_pad,
-                skip=skip, tab_w=tab_w, tab_h=tab_h)
+                skip=skip, tab_w=tab_w, tab_h=tab_h,
+                mark_pin1=bool(config and config.get("role") in ("ic", "diode")))
+            if config is not None:
+                geom, report = footprint_assembly.standard(
+                    geom, family.strip().lower(), config, exposed_pad)
         except ValueError as e:
             return {"ok": False, "reason": str(e)}
 
@@ -3605,6 +3623,7 @@ def register_library_tools(mcp):
         return {
             "footprint": name,
             "family": family,
+            **({"assembly": report} if report else {}),
             "pin_count": pin_count,
             "pads": len(geom.pads),
             "tracks": len(tracks),
@@ -3630,19 +3649,20 @@ def register_library_tools(mcp):
         set_height: bool = True,
         model_3d: str = "auto",
         library_path: str = "",
+        assembly: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Create a COMPLETE footprint in the open PcbLib (brought forward,
         shown in 2D) from a package drawing.
 
-        Give the package as the datasheet draws it: lands are the
-        manufacturer's recommended pattern where given (not the package's
-        own pads), else IPC-7351B. Writes pads, paste, silk with a pin 1
-        dot, assembly outline, .Designator, courtyard and height (origin
-        the centroid, mm); pads read back.
+        Give the drawing in mm. Uses recommended lands or IPC-7351B.
+        Writes paste, silk, assembly, .Designator, courtyard and height.
+        Reads pads back.
 
         Dimensions min/nom/max, cited in ``source``; nominal-only warns.
 
         Args:
+            assembly: {"role":"ic"} for pin 1 lower left, or
+                {"role":"diode","pins":{"1":"K","2":"A"}} for cathode left.
             package: the PackageSpec as an object (or its JSON text):
                 ``family`` (chip, melf, molded, sod, sot23, sot89, sot223,
                 dpak, soic, son, qfn, qfp, plcc, bga, lga, crystal2,
@@ -3755,6 +3775,18 @@ def register_library_tools(mcp):
                     "shape that differs, and pass the compared id it returns"
                     + ("; these lands differ from the ones compared"
                        if compared else ""))}
+        # Check the drawing and comparison token in their source frame.
+        # Apply library zero before even the early create branch.
+        from ..design import footprint_assembly
+        source_model = model
+        report = None
+        try:
+            config = footprint_assembly.options(assembly)
+            if config is not None:
+                model, report = footprint_assembly.package(model, config)
+        except ValueError as exc:
+            return {"ok": False, "created": False, "reason": str(exc)}
+        angle = report["rotation_ccw"] if report else 0
         fp_name = model.name
         if any(ord(ch) < 32 for ch in fp_name) or not fp_name.strip():
             return {"ok": False, "created": False,
@@ -3952,7 +3984,12 @@ def register_library_tools(mcp):
         # it stayed small while the next steps ran.
         steps["fitted"] = await _fit_footprint_2d(bridge, fp_name)
         body = await _footprint_3d_body(bridge, step, spec, model, fp_name,
-                                        model_3d, lib_path=lib_path)
+                                        model_3d, lib_path=lib_path,
+                                        source_model=source_model, angle=angle)
+        if body.get("rotation_failed"):
+            return failed("model_3d", body["note"], True)
+        if report:
+            notes.extend(report["review"])
         notes.append(body["note"])
         pads_out: Any = [{"number": p.number, "x": p.x, "y": p.y,
                           "width": p.width, "height": p.height, "shape": p.shape,
@@ -3972,6 +4009,7 @@ def register_library_tools(mcp):
             **({"numbers_not_built": not_built} if not_built else {}),
             "library_path": lib_path,
             "family": model.family,
+            **({"assembly": report} if report else {}),
             "density": model.density,
             "description": model.description,
             "created": {"pads": len(plan["pads"]),
@@ -10051,6 +10089,7 @@ def register_library_tools(mcp):
         include_body_art: bool = True,
         unit: int = 0,
         model_3d_path: str = "",
+        assembly: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Convert a KiCad .kicad_sym / .kicad_mod into an Altium plan.
 
@@ -10063,6 +10102,8 @@ def register_library_tools(mcp):
         trusting it.
 
         Args:
+            assembly: {"role":"ic"} for pin 1 lower left, or
+                {"role":"diode","pins":{"1":"K","2":"A"}} for cathode left.
             symbol_path, footprint_path: the KiCad files; give either or
                 both.
             symbol_name: one symbol of a multi-symbol library; default
@@ -10134,6 +10175,11 @@ def register_library_tools(mcp):
         plan = build_altium_plan(
             comp, schlib_path, pcblib_path,
             include_body_art=include_body_art)
+        from ..design.footprint_assembly import import_plan
+        try:
+            import_plan(plan, pcblib_path, assembly)
+        except ValueError as exc:
+            return {"ok": False, "reason": str(exc)}
         if not plan["steps"]:
             return {"ok": False,
                     "reason": "the KiCad files carried no usable geometry",
@@ -10156,11 +10202,14 @@ def register_library_tools(mcp):
         footprint_name: str = "",
         include_body_art: bool = True,
         fetch_3d: bool = True,
+        assembly: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Convert an EasyEDA / LCSC part to KiCad files or an Altium plan
         (own converter, from EasyEDA's published format).
 
         Args:
+            assembly: {"role":"ic"} for pin 1 lower left, or
+                {"role":"diode","pins":{"1":"K","2":"A"}} for cathode left.
             lcsc_id: fetch online, e.g. "C7420".
             payload_path: or read a saved component JSON (offline).
             target: "inspect" parses only (use first on an unfamiliar
@@ -10291,6 +10340,11 @@ def register_library_tools(mcp):
                 footprint_name=footprint_name or None,
                 include_body_art=include_body_art,
             )
+            from ..design.footprint_assembly import import_plan
+            try:
+                import_plan(plan, pcblib_path, assembly)
+            except ValueError as exc:
+                return {"ok": False, "reason": str(exc)}
             if not plan["steps"]:
                 # An empty plan with ok=True reads as success, and the
                 # caller then executes nothing and believes the part was
