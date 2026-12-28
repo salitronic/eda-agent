@@ -3482,6 +3482,17 @@ Begin
     If SheetsSkipped > 0 Then Dec(SheetsSkipped);
 End;
 
+{ Generic project queries and counts report even zero skips, so a client   }
+{ can verify coverage in this same request. For missed sheets the dispatcher }
+{ supplies both counters with the warning; never emit duplicate JSON keys.  }
+Function ProjectReadCountsJson(Processed : Integer) : String;
+Begin
+    Result := ',"sheets_processed":' + IntToStr(Processed);
+    If SheetsSkipped = 0 Then
+        Result := Result + ',"sheets_seen":' + IntToStr(SheetsSeen)
+            + ',"sheets_skipped":0';
+End;
+
 { The reply with the sheet counts added when a project-wide read skipped a   }
 { sheet. Only a success whose data is an object is touched; an error, or a   }
 { reply that read no project sheet, goes back unchanged.                     }

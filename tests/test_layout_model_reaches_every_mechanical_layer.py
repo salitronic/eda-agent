@@ -25,7 +25,7 @@ def _pcb(name):
 
 def test_the_unnarrowed_read_walks_the_v7_layer_set():
     section = _pcb("LmCopperSection")
-    assert "Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);" in section
+    assert " Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);" in section
     assert "AddFilter_LayerSet(AllLayers)" not in section
 
 
@@ -33,7 +33,7 @@ def test_a_layer_the_legacy_set_cannot_hold_is_matched_by_name():
     section = _pcb("LmCopperSection")
     wide = section.index("Wide := (OnLayer <> eNoLayer) And (GetLayerString(OnLayer) = 'Unknown');")
     narrow = section.index("If (OnLayer <> eNoLayer) And Not Wide Then")
-    assert wide < narrow < section.index("Iter.FirstPCBObject")
+    assert wide < narrow < section.index("Obj := Iter.FirstPCBObject")
     # the match sits with the selection test, before anything is counted
     match = section.index("Wanted := LayerDisplayName(Obj.Layer) = LayerDisplayName(OnLayer);")
     assert section.index("If Wanted And Wide Then") < match < section.index("Inc(Idx);")
@@ -50,7 +50,7 @@ def test_a_layer_past_mechanical16_is_walked_alone():
     include = section.index("OneLayer.Include(OnLayer);", own)
     used = section.index("Iter.AddFilter_IPCB_LayerSet(OneLayer);", include)
     every = section.index("Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);", used)
-    assert every < section.index("Iter.FirstPCBObject")
+    assert every < section.index("Obj := Iter.FirstPCBObject")
     assert "OneLayer : IPCB_LayerSet;" in section
 
 

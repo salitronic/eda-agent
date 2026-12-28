@@ -1173,7 +1173,8 @@ def serve_mcp(no_dashboard: bool = False) -> int:
                          daemon=True).start()
 
     setup_logging()
-    logger.info("Starting EDA Agent MCP Server")
+    from .diag.health import runtime_identity
+    logger.info("Starting EDA Agent MCP Server, %s", runtime_identity())
 
     config = get_config()
     config.ensure_workspace()
@@ -1462,6 +1463,13 @@ def main() -> int:
     update_p.add_argument("--no-relaunch", action="store_true",
                           help="Leave the Altium loop running the old scripts.")
 
+    perf_p = subparsers.add_parser(
+        "perf", help="Summarize Altium command timings offline, slowest totals first",
+    )
+    perf_p.add_argument("--log", type=Path, help="Defaults to the workspace activity.log")
+    perf_p.add_argument("--prefix", default="", help="Only include matching request ID prefixes")
+    perf_p.add_argument("--json", action="store_true", help="Print machine-readable aggregates")
+
     # health -- offline, fast
     subparsers.add_parser(
         "health",
@@ -1710,6 +1718,10 @@ def main() -> int:
         return 0
     if args.command == "calc":
         return cli.cmd_calc(args.name, args.inputs, as_json=args.json)
+    if args.command == "perf":
+        from .diag.performance import report
+        path = args.log or get_config().workspace_dir / "activity.log"
+        return report(path, args.prefix, args.json)
     if args.command in ("health", "doctor"):
         from .diag.checks import format_report, overall_exit_code
         if args.command == "health":

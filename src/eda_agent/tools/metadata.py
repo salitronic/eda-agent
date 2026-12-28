@@ -162,6 +162,7 @@ _OFFLINE_SUBSTRINGS = ("_calc_", "calc_", "_compute_", "compute_")
 # editor, so they work with nothing running.
 _OFFLINE_BY_NAME = frozenset({"footprint_check_package",
                               "proj_prepare_assembly_cpl",
+                              "pcb_compare_drc_reports",
                               "footprint_render_package",
                               "footprint_check_3d_model",
                               "footprint_compare_pinout"})
@@ -211,6 +212,10 @@ INTERACTION_OVERRIDES = {
     # Reads the rules, or keeps an approved copy beside the board: nothing
     # in the design changes.
     "pcb_drc_rules": READONLY,
+    "pcb_read_geometry": READONLY,
+    "pcb_local_drc": READONLY,
+    "pcb_compare_drc_reports": READONLY,
+    "pcb_batch_track_widths": SILENT,
     # Reads the objects of one kind; writes nothing.
     "rows_read": READONLY,
     # Non-suppressible modal dialogs that block the single-threaded loop.

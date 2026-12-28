@@ -671,12 +671,12 @@ async def test_one_value_altium_cannot_hold_stops_the_whole_apply(tmp_path, monk
                     "key": [0, 0, 50, 0]}],
         "create": [{"kind": "arc", "layer": "Mechanical1", "width": 3.94,
                     "geom": [0, 0, _HUGE, 0, 1]}]}))
-    out = await tools["pcb_apply_geometry_map"](str(mp), board_path="b")
+    out = await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc")
     assert out["success"] is False and "nothing applied" in out["error"]
     assert out["out_of_range"] == {"create": 1}
     assert [c for c, _ in bridge.sent] == ["pcb.dump_free_primitives"]
     # A dry run still reports the match, the refusal included.
-    out = await tools["pcb_apply_geometry_map"](str(mp), board_path="b", dry_run=True)
+    out = await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc", dry_run=True)
     assert out["match"]["create"]["out_of_range"] == 1 and "error" not in out
 
 
@@ -687,9 +687,9 @@ async def test_apply_can_leave_the_pours_for_later(tmp_path, monkeypatch):
     tools = _tools(monkeypatch, bridge)
     mp = tmp_path / "map.json"
     mp.write_text(json.dumps({"vias": [{"key": [5, 5], "new": [6, 6]}]}))
-    await tools["pcb_apply_geometry_map"](str(mp), board_path="b", repour=False)
+    await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc", repour=False)
     assert bridge.sent[-1][1]["repour"] == "false"
-    await tools["pcb_apply_geometry_map"](str(mp), board_path="b")
+    await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc")
     assert "repour" not in bridge.sent[-1][1]
     body = _routine("PCB_ApplyFreePrimitives")
     guard = body[body.index("If DoRepour Then"):]

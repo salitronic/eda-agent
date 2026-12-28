@@ -5800,8 +5800,8 @@ Begin
 
     If Mode = 'query' Then
         Result := BuildSuccessResponse(RequestId,
-            '{"objects":[' + JsonItems + '],"count":' + IntToStr(TotalMatched) +
-            ',"sheets_processed":' + IntToStr(SheetsProcessed)
+            '{"objects":[' + JsonItems + '],"count":' + IntToStr(TotalMatched)
+            + ProjectReadCountsJson(SheetsProcessed)
             + ',"properties":' + RenderPropertyDiagJson(0) + '}')
     Else
         Result := BuildSuccessResponse(RequestId,
@@ -14383,8 +14383,8 @@ Begin
         End;
 
         Result := BuildSuccessResponse(RequestId,
-            '{"count":' + IntToStr(MatchCount) +
-            ',"sheets_processed":' + IntToStr(SheetsProcessed) + '}');
+            '{"count":' + IntToStr(MatchCount)
+            + ProjectReadCountsJson(SheetsProcessed) + '}');
     End
     Else
     Begin

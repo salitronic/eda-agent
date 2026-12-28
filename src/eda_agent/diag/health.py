@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from eda_agent.config import (
@@ -17,6 +18,14 @@ from eda_agent.config import (
     get_config,
 )
 from eda_agent.diag.checks import Check, Severity, Status
+
+
+def runtime_identity() -> str:
+    """Include actual import and interpreter paths, even for editable installs."""
+    import eda_agent
+
+    return (f"Python {sys.version.split()[0]} at {sys.executable}, "
+            f"eda-agent {eda_agent.__version__} at {eda_agent.__file__}")
 
 
 def _check_workspace_dir() -> Check:
@@ -109,7 +118,7 @@ def _check_bundled_scripts() -> Check:
     return Check(
         name="bundled DelphiScript project",
         status=Status.PASS,
-        message=str(prj),
+        message=f"{prj} (on disk: {_script_version(scripts / 'Main.pas') or 'unknown'})",
     )
 
 
@@ -404,6 +413,7 @@ def _check_script_registration() -> Check:
 def run_health_checks() -> list[Check]:
     """Order matters, earlier failures often explain later ones."""
     return [
+        Check(name="Python runtime and package", status=Status.PASS, message=runtime_identity()),
         _check_workspace_dir(),
         _check_pointer_file(),
         _check_bundled_scripts(),

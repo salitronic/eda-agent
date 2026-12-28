@@ -3732,6 +3732,8 @@ Function PCB_RunDRC(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
     JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys : String;
+    ExpectFile, RunKey, OneChar : String;
+    RunIndex : Integer;
     ReportPresent, AllowModal, ReportFresh, BatchOk : Boolean;
     ReportBefore, ReportAfter, OutputsBefore, OutputsAfter : Integer;
     BoardDoc : IServerDocument;
@@ -3754,6 +3756,17 @@ Begin
     { the batch check just below, which has no dialog at all.               }
     AllowStr := LowerCase(ExtractJsonValue(Params, 'allow_modal'));
     AllowModal := (AllowStr = 'true') Or (AllowStr = '1');
+    ExpectFile := ExtractJsonValue(Params, 'expect_file');
+    If ExpectFile <> '' Then
+    Begin
+        If AllowModal Or (Not LooksAbsolutePath(ExpectFile)) Or
+           (UpperCase(ExpectFile) <> UpperCase(CanonicalPathValue('expect_file', Board.FileName))) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'WRONG_DOCUMENT_FOCUSED',
+                'Use batch DRC on the requested PCB. Current board: ' + Board.FileName);
+            Exit;
+        End;
+    End;
 
     { THE DEFAULT IS THE BATCH CHECK, WHICH OPENS NO DIALOG.                 }
     { IPCB_Board.RunBatchDesignRuleCheck(ReportFilename, ReportFormat,      }
@@ -3764,8 +3777,8 @@ Begin
     { Claude session at once: on 2026-10-23 all 10 times the bridge was      }
     { blocked by a modal, it was this dialog left open by a pcb_run_drc.     }
     { It runs on the board object, so the focus never moves. The report goes }
-    { to the workspace, never the user's project folder, and the old one is  }
-    { deleted first: a report present afterwards is this run's.             }
+    { to the workspace, never the user's project folder. Use a fresh path   }
+    { per request so another run cannot overwrite the comparison baseline. }
     If Not AllowModal Then
     Begin
         ShelvedPolys := DrcShelvedPolygons(Board);
@@ -3780,7 +3793,21 @@ Begin
         Else
         Begin
             ReportPath := WorkspaceDir + 'drc_batch_report.html';
-            Try If FileExists(ReportPath) Then DeleteFile(ReportPath); Except End;
+            RunKey := '';
+            For RunIndex := 1 To Length(RequestId) Do
+            Begin
+                OneChar := Copy(RequestId, RunIndex, 1);
+                If Pos(OneChar, '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-') > 0 Then
+                    RunKey := RunKey + OneChar;
+                If Length(RunKey) >= 70 Then Break;
+            End;
+            If RunKey <> '' Then ReportPath := ChangeFileExt(ReportPath, '') + '_' + RunKey + '.html';
+            If FileExists(ReportPath) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'DRC_REPORT_EXISTS',
+                    'This report already exists. Run a fresh request to preserve the original.');
+                Exit;
+            End;
             BatchOk := False;
             Try
                 BatchOk := Board.RunBatchDesignRuleCheck(ReportPath, 0, False, False);
@@ -29777,7 +29804,40 @@ Begin
     Names.Add(Result);
 End;
 
-Function LmComponentsSection(Board : IPCB_Board) : String;
+{ The spatial index is a broad first pass. Add one coordinate on each
+  edge for tangencies. Fall back to a board walk outside the range of
+  the bridge sentinel so padding the window cannot overflow. }
+Function LmCanUseArea(MinX, MinY, MaxX, MaxY : Integer) : Boolean;
+Begin
+    Result := (MinX > -MAX_INT) And (MinY > -MAX_INT)
+        And (MaxX < MAX_INT) And (MaxY < MAX_INT);
+End;
+
+{ Use the actual extent, so a track crossing the window with both ends
+  outside still counts. Keep candidates with missing bounds. }
+Function LmScopeBounds(Prim : IPCB_Primitive; UseBox : Boolean;
+    MinX, MinY, MaxX, MaxY : Integer; Var Bounds : String) : Boolean;
+Var
+    R : TCoordRect;
+Begin
+    Result := True;
+    Bounds := 'null';
+    Try
+        R := Prim.BoundingRectangle;
+        If (R.Left > R.Right) Or (R.Bottom > R.Top) Then Exit;
+        If UseBox Then
+            Result := (R.Right >= MinX) And (R.Left <= MaxX)
+                And (R.Top >= MinY) And (R.Bottom <= MaxY);
+        If Result Then Bounds := Format('[%d,%d,%d,%d]', [R.Left, R.Bottom, R.Right, R.Top]);
+    Except
+        Result := True;
+        Bounds := 'null';
+    End;
+End;
+
+Function LmComponentsSection(Board : IPCB_Board; Offset, Limit : Integer;
+    Scoped, BoundsOnly : Boolean; Refs : TStringList; UseBox : Boolean;
+    MinX, MinY, MaxX, MaxY : Integer) : String;
 Var
     Iter : IPCB_BoardIterator;
     GIter : IPCB_GroupIterator;
@@ -29794,8 +29854,13 @@ Var
     Pieces, LayerKeys, LayerNames : TStringList;
     LyrKey : String;
     K : Integer;
+    Bounds, BoxFields : String;
+    Idx : Integer;
+    Wanted, More : Boolean;
 Begin
     Items := '';
+    Idx := 0;
+    More := False;
     Pieces := TStringList.Create;
     LayerKeys := TStringList.Create;
     LayerNames := TStringList.Create;
@@ -29807,6 +29872,35 @@ Begin
         Comp := Iter.FirstPCBObject;
         While Comp <> Nil Do
         Begin
+            If Scoped Then
+            Begin
+                Wanted := True;
+                If Refs.Count > 0 Then Wanted := Refs.IndexOf(Comp.Name.Text) >= 0;
+                If Wanted Then Wanted := LmScopeBounds(Comp, UseBox, MinX, MinY, MaxX, MaxY, Bounds);
+                If Wanted Then
+                Begin
+                    Inc(Idx);
+                    Wanted := Idx > Offset;
+                End;
+                If Not Wanted Then
+                Begin
+                    Comp := Iter.NextPCBObject;
+                    Continue;
+                End;
+                If Pieces.Count >= Limit Then
+                Begin
+                    More := True;
+                    Break;
+                End;
+                If BoundsOnly Then
+                Begin
+                    Pieces.Add('{"ref":"' + EscapeJsonString(Comp.Name.Text)
+                        + '","layer":"' + EscapeJsonString(LayerDisplayName(Comp.Layer))
+                        + '","bounds":' + Bounds + '}');
+                    Comp := Iter.NextPCBObject;
+                    Continue;
+                End;
+            End;
             Locked := False;
             Try Locked := Not Comp.Moveable; Except Locked := False; End;
 
@@ -29900,7 +29994,13 @@ Begin
                 Comp.GroupIterator_Destroy(GIter);
             End;
 
-            BR := Comp.BoundingRectangle;
+            If Scoped Then BoxFields := ',"bbox":' + Bounds + ',"bounds":' + Bounds
+            Else
+            Begin
+                BR := Comp.BoundingRectangle;
+                BoxFields := ',"bbox":[' + IntToStr(BR.X1) + ',' + IntToStr(BR.Y1) + ','
+                    + IntToStr(BR.X2) + ',' + IntToStr(BR.Y2) + ']';
+            End;
             Entry := '{"ref":"' + EscapeJsonString(Comp.Name.Text)
                 + '","footprint":"' + EscapeJsonString(Comp.Pattern)
                 + '","comment":"' + EscapeJsonString(Comp.Comment.Text)
@@ -29909,8 +30009,7 @@ Begin
                 + ',"layer":"' + EscapeJsonString(LayerDisplayName(Comp.Layer))
                 + '","locked":' + BoolToJsonStr(Locked)
                 + ',"height":' + IntToStr(Comp.Height)
-                + ',"bbox":[' + IntToStr(BR.X1) + ',' + IntToStr(BR.Y1) + ','
-                + IntToStr(BR.X2) + ',' + IntToStr(BR.Y2) + ']'
+                + BoxFields
                 + ',"mech":[' + Prims + '],"bodies":[' + Bodies + ']}';
             Pieces.Add(Entry);
             Comp := Iter.NextPCBObject;
@@ -29919,10 +30018,12 @@ Begin
         Board.BoardIterator_Destroy(Iter);
     End;
     Items := LmJoinPieces(Pieces);
+    Entry := '"components":[' + Items + ']';
+    If Scoped Then Entry := Entry + ',"offset":' + IntToStr(Offset)
+        + ',"count":' + IntToStr(Pieces.Count) + ',"more":' + BoolToJsonStr(More);
     Pieces.Free;
     LayerKeys.Free;
     LayerNames.Free;
-    Entry := '"components":[' + Items + ']';
     Result := Entry;
 End;
 
@@ -29957,9 +30058,13 @@ Begin
         + '],"from_hole":' + BoolToJsonStr(FromHole) + ',"mask":' + Manual;
 End;
 
-Function LmPadsSection(Board : IPCB_Board; Offset : Integer; Limit : Integer) : String;
+Function LmPadsSection(Board : IPCB_Board; Offset : Integer; Limit : Integer;
+    Scoped, BoundsOnly : Boolean; Nets, Refs : TStringList; UseBox : Boolean;
+    MinX, MinY, MaxX, MaxY : Integer) : String;
 Var
     Iter : IPCB_BoardIterator;
+    SIter : IPCB_SpatialIterator;
+    UseSpatial : Boolean;
     Pad : IPCB_Pad;
     LayerStack : IPCB_LayerStack_V7;
     LayerObj : IPCB_LayerObject_V7;
@@ -29969,8 +30074,11 @@ Var
     Items, Copper, HoleStr, Mode, Body : String;
     More, Simple : Boolean;
     Pieces : TStringList;
+    Bounds, BoxField : String;
+    Wanted : Boolean;
 Begin
     Items := '';
+    BoxField := '';
     Pieces := TStringList.Create;
     Idx := 0;
     Emitted := 0;
@@ -29994,14 +30102,40 @@ Begin
             End;
         End;
 
-        Iter := Board.BoardIterator_Create;
+        UseSpatial := Scoped And UseBox And LmCanUseArea(MinX, MinY, MaxX, MaxY);
+        If UseSpatial Then SIter := Board.SpatialIterator_Create
+        Else Iter := Board.BoardIterator_Create;
         Try
-            Iter.AddFilter_ObjectSet(MkSet(ePadObject));
-            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
-            Iter.AddFilter_Method(eProcessAll);
-            Pad := Iter.FirstPCBObject;
+            If UseSpatial Then
+            Begin
+                SIter.AddFilter_ObjectSet(MkSet(ePadObject));
+                SIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+                SIter.AddFilter_Area(MinX - 1, MinY - 1, MaxX + 1, MaxY + 1);
+                Pad := SIter.FirstPCBObject;
+            End
+            Else
+            Begin
+                Iter.AddFilter_ObjectSet(MkSet(ePadObject));
+                Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+                Iter.AddFilter_Method(eProcessAll);
+                Pad := Iter.FirstPCBObject;
+            End;
             While Pad <> Nil Do
             Begin
+                If Scoped Then
+                Begin
+                    Wanted := True;
+                    If Refs.Count > 0 Then Wanted := Refs.IndexOf(LmOwner(Pad)) >= 0;
+                    If Wanted And (Nets.Count > 0) Then Wanted := Nets.IndexOf(LmNetName(Pad)) >= 0;
+                    If Wanted Then Wanted := LmScopeBounds(Pad, UseBox, MinX, MinY, MaxX, MaxY, Bounds);
+                    If Not Wanted Then
+                    Begin
+                        If UseSpatial Then Pad := SIter.NextPCBObject
+                        Else Pad := Iter.NextPCBObject;
+                        Continue;
+                    End;
+                    BoxField := ',"bounds":' + Bounds;
+                End;
                 If Idx >= Offset Then
                 Begin
                     If Emitted >= Limit Then
@@ -30009,6 +30143,13 @@ Begin
                         More := True;
                         Break;
                     End;
+                    If BoundsOnly Then
+                        Pieces.Add('{"comp":"' + EscapeJsonString(LmOwner(Pad))
+                            + '","name":"' + EscapeJsonString(Pad.Name)
+                            + '","layer":"' + LayerDisplayName(Pad.Layer)
+                            + '","net":"' + EscapeJsonString(LmNetName(Pad)) + '"' + BoxField + '}')
+                    Else
+                    Begin
                     { Per copper layer: the stack arrays, read for every   }
                     { layer whatever the pad mode, as Altium's own          }
                     { FormatPaintBrush does. Top, mid and bottom follow as  }
@@ -30068,14 +30209,17 @@ Begin
                         + ',"hole_type":"' + HoleStr
                         + '","hole_width":' + IntToStr(Pad.HoleWidth)
                         + ',"hole_rotation":' + FloatToJsonStr(Pad.HoleRotation)
-                        + ',"plated":' + BoolToJsonStr(Pad.Plated) + LmMaskJson(Pad) + '}');
+                        + ',"plated":' + BoolToJsonStr(Pad.Plated) + LmMaskJson(Pad) + BoxField + '}');
+                    End;
                     Inc(Emitted);
                 End;
                 Inc(Idx);
-                Pad := Iter.NextPCBObject;
+                If UseSpatial Then Pad := SIter.NextPCBObject
+                Else Pad := Iter.NextPCBObject;
             End;
         Finally
-            Board.BoardIterator_Destroy(Iter);
+            If UseSpatial Then Board.SpatialIterator_Destroy(SIter)
+            Else Board.BoardIterator_Destroy(Iter);
         End;
     Finally
         SigLayers.Free;
@@ -30196,9 +30340,15 @@ Begin
 End;
 
 Function LmCopperSection(Board : IPCB_Board; Offset : Integer; Limit : Integer;
-    Trace : Boolean; Kinds : String; OnLayer : TLayer; SelectedOnly : Boolean) : String;
+    Trace : Boolean; Kinds : String; OnLayer : TLayer;
+    Scoped, RoutesOnly, BoundsOnly : Boolean; Nets, Refs : TStringList; UseBox : Boolean;
+    MinX, MinY, MaxX, MaxY : Integer; SelectedOnly : Boolean) : String;
 Var
     Iter : IPCB_BoardIterator;
+    SIter : IPCB_SpatialIterator;
+    UseSpatial : Boolean;
+    NetIter : IPCB_BoardIterator;
+    RouteNet : IPCB_Net;
     Obj : IPCB_Primitive;
     Track : IPCB_Track;
     Arc : IPCB_Arc;
@@ -30230,6 +30380,7 @@ Var
     PourAddr, LastPourAddr : Integer;
     PourLayer, LastPourLayer : TLayer;
     LastPourCommon : String;
+    Bounds : String;
 Begin
     Items := '';
     Chunk := '';
@@ -30274,16 +30425,57 @@ Begin
     End;
     If Passes.Count = 0 Then
         If Not WantGrouped Then Passes.Add('all');
-    For P := 0 To Passes.Count - 1 Do
+    { Walk the net table once for any number of named routes. Only direct
+      track, arc and via members belong to this mode. Full copper reads
+      still check inherited polygon nets and footprint objects. }
+    P := 0;
+    If RoutesOnly Then NetIter := Board.BoardIterator_Create;
+    Try
+    If RoutesOnly Then
     Begin
-        If More Then Break;
-        Iter := Board.BoardIterator_Create;
+        NetIter.AddFilter_ObjectSet(MkSet(eNetObject));
+        NetIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        NetIter.AddFilter_Method(eProcessAll);
+    End;
+    While Not More Do
+    Begin
+        If RoutesOnly Then
+        Begin
+            If P = 0 Then RouteNet := NetIter.FirstPCBObject
+            Else RouteNet := NetIter.NextPCBObject;
+            Inc(P);
+            If RouteNet = Nil Then Break;
+            If Nets.IndexOf(RouteNet.Name) < 0 Then Continue;
+            Kind := 'routes';
+        End
+        Else
+        Begin
+            If P >= Passes.Count Then Break;
+            Kind := Trim(Passes[P]);
+            Inc(P);
+        End;
+        { Spatial iterators skip group objects. On AD 25.8 they also miss
+          vias whose BoundingRectangle intersects only at its outer edge.
+          Walk those kinds directly and keep the exact intersection test. }
+        UseSpatial := Scoped And UseBox And LmCanUseArea(MinX, MinY, MaxX, MaxY)
+            And (Kind <> 'polygon') And (Kind <> 'all') And (Kind <> 'via') And (Not RoutesOnly)
+            And ((OnLayer = eNoLayer) Or (GetLayerString(OnLayer) <> 'Unknown'));
+        If RoutesOnly Then GIter := RouteNet.GroupIterator_Create
+        Else If UseSpatial Then SIter := Board.SpatialIterator_Create
+        Else Iter := Board.BoardIterator_Create;
         Try
             { One object type per pass; 'all' is the unnarrowed read. A read of }
             { polygons then never walks the tracks: on a 10,000-object board the }
             { pours came last, and a reader that wanted them read everything.    }
-            Kind := Trim(Passes[P]);
-            If Kind = 'track' Then Iter.AddFilter_ObjectSet(MkSet(eTrackObject))
+            If RoutesOnly Then GIter.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eViaObject))
+            Else If UseSpatial Then
+            Begin
+                If Kind = 'track' Then SIter.AddFilter_ObjectSet(MkSet(eTrackObject))
+                Else If Kind = 'arc' Then SIter.AddFilter_ObjectSet(MkSet(eArcObject))
+                Else If Kind = 'region' Then SIter.AddFilter_ObjectSet(MkSet(eRegionObject))
+                Else If Kind = 'fill' Then SIter.AddFilter_ObjectSet(MkSet(eFillObject));
+            End
+            Else If Kind = 'track' Then Iter.AddFilter_ObjectSet(MkSet(eTrackObject))
             Else If Kind = 'arc' Then Iter.AddFilter_ObjectSet(MkSet(eArcObject))
             Else If Kind = 'via' Then Iter.AddFilter_ObjectSet(MkSet(eViaObject))
             Else If Kind = 'region' Then Iter.AddFilter_ObjectSet(MkSet(eRegionObject))
@@ -30297,7 +30489,14 @@ Begin
             { cannot hold gets a V7 set of its own, so the board hands out    }
             { that layer only; the match by name below stays as a guard.      }
             Wide := (OnLayer <> eNoLayer) And (GetLayerString(OnLayer) = 'Unknown');
-            If (OnLayer <> eNoLayer) And Not Wide Then
+            If RoutesOnly Then GIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers)
+            Else If UseSpatial Then
+            Begin
+                If OnLayer = eNoLayer Then SIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers)
+                Else SIter.AddFilter_LayerSet(MkSet(OnLayer));
+                SIter.AddFilter_Area(MinX - 1, MinY - 1, MaxX + 1, MaxY + 1);
+            End
+            Else If (OnLayer <> eNoLayer) And Not Wide Then
                 Iter.AddFilter_LayerSet(MkSet(OnLayer))
             Else If Wide Then
             Begin
@@ -30307,8 +30506,13 @@ Begin
             End
             Else
                 Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
-            Iter.AddFilter_Method(eProcessAll);
-            Obj := Iter.FirstPCBObject;
+            If RoutesOnly Then Obj := GIter.FirstPCBObject
+            Else If UseSpatial Then Obj := SIter.FirstPCBObject
+            Else
+            Begin
+                Iter.AddFilter_Method(eProcessAll);
+                Obj := Iter.FirstPCBObject;
+            End;
             While Obj <> Nil Do
             Begin
                 { Selected only: an object not selected is not counted either, }
@@ -30323,6 +30527,45 @@ Begin
                 Begin
                     Try Wanted := LayerDisplayName(Obj.Layer) = LayerDisplayName(OnLayer);
                     Except Wanted := False; End;
+                End;
+                If Wanted And Scoped Then
+                Begin
+                    If RoutesOnly Then Wanted := (Not Obj.InPolygon) And (Not Obj.InComponent);
+                    { Use the same owners as the row. Poured pieces have no
+                      component and can inherit the net of their polygon. }
+                    If Refs.Count > 0 Then
+                    Begin
+                        Wanted := False;
+                        Try
+                            If Obj.InComponent And (Not Obj.InPolygon) Then
+                                Wanted := Refs.IndexOf(Obj.Component.Name.Text) >= 0;
+                        Except Wanted := False; End;
+                    End;
+                    If Wanted And (Nets.Count > 0) Then
+                    Begin
+                        Wanted := False;
+                        Try
+                            NetObj := Obj.Net;
+                            If NetObj <> Nil Then Wanted := Nets.IndexOf(NetObj.Name) >= 0;
+                        Except Wanted := False; End;
+                        If Not Wanted Then
+                        Begin
+                            Try
+                                If Obj.InPolygon Then
+                                Begin
+                                    PourOwner := Obj.Polygon;
+                                    If PourOwner <> Nil Then
+                                    Begin
+                                        NetObj := PourOwner.Net;
+                                        If NetObj <> Nil Then Wanted := Nets.IndexOf(NetObj.Name) >= 0;
+                                    End;
+                                End;
+                            Except Wanted := False; End;
+                        End;
+                    End;
+                    If Wanted Then
+                        If UseBox Or (Idx >= Offset) Then
+                            Wanted := LmScopeBounds(Obj, UseBox, MinX, MinY, MaxX, MaxY, Bounds);
                 End;
                 If Wanted Then
                 Begin
@@ -30427,10 +30670,30 @@ Begin
                             LastPourLayer := PourLayer;
                             LastPourCommon := Common;
                         End;
+                        { Bounds are per object. Keep them out of both caches. }
+                        If Scoped Then Common := ',"bounds":' + Bounds + Common;
                         Entry := '';
                         { One Format call, not a join per number: each join is a  }
                         { script operation, and tracks are most of a board.        }
-                        If Oid = eTrackObject Then
+                        If BoundsOnly Then
+                        Begin
+                            If Oid = eTrackObject Then Entry := '{"k":"track"' + Common
+                            Else If Oid = eArcObject Then Entry := '{"k":"arc"' + Common
+                            Else If Oid = eFillObject Then Entry := '{"k":"fill"' + Common
+                            Else If Oid = eRegionObject Then Entry := '{"k":"region"' + Common
+                            Else If Oid = eViaObject Then
+                            Begin
+                                Via := Obj;
+                                Entry := '{"k":"via","low":"' + LmLayerNameCached(Via.LowLayer, LayerKeys, LayerNames)
+                                    + '","high":"' + LmLayerNameCached(Via.HighLayer, LayerKeys, LayerNames) + '"' + Common;
+                            End
+                            Else If Oid = ePolyObject Then
+                            Begin
+                                Poly := Obj;
+                                Entry := '{"k":"polygon","name":"' + EscapeJsonString(Poly.Name) + '"' + Common;
+                            End;
+                        End
+                        Else If Oid = eTrackObject Then
                         Begin
                             Track := Obj;
                             Entry := Format('{"k":"track","v":[%d,%d,%d,%d,%d]%s',
@@ -30527,11 +30790,18 @@ Begin
                     End;
                     Inc(Idx);
                 End;
-                Obj := Iter.NextPCBObject;
+                If RoutesOnly Then Obj := GIter.NextPCBObject
+                Else If UseSpatial Then Obj := SIter.NextPCBObject
+                Else Obj := Iter.NextPCBObject;
             End;
         Finally
-            Board.BoardIterator_Destroy(Iter);
+            If RoutesOnly Then RouteNet.GroupIterator_Destroy(GIter)
+            Else If UseSpatial Then Board.SpatialIterator_Destroy(SIter)
+            Else Board.BoardIterator_Destroy(Iter);
         End;
+    End;
+    Finally
+        If RoutesOnly Then Board.BoardIterator_Destroy(NetIter);
     End;
     { Grouped: the tracks and arcs of dimensions and coordinate markers,    }
     { from those few objects' own pieces. Altium's board text leaves them  }
@@ -30917,6 +31187,36 @@ Begin
     Result := '"path":"' + EscapeJsonString(Path) + '","problem":"' + EscapeJsonString(Problem) + '"';
 End;
 
+Function LmScopeNames(Raw : String; Names : TStringList) : Boolean;
+Var
+    Name : String;
+Begin
+    Result := False;
+    If (Raw = '') Or (Copy(Raw, Length(Raw), 1) = ',') Then Exit;
+    Names.Sorted := True;
+    Names.Duplicates := dupIgnore;
+    While Raw <> '' Do
+    Begin
+        Name := Trim(SplitNextComma(Raw));
+        If Name = '' Then Exit;
+        Names.Add(Name);
+    End;
+    Result := Names.Count > 0;
+End;
+
+Function LmScopeInteger(Params, Key : String; Var Value : Integer) : Boolean;
+Var
+    S : String;
+Begin
+    Result := False;
+    S := Trim(ExtractJsonValue(Params, Key));
+    If Not IsIntStr(S) Then Exit;
+    Try
+        Value := StrToInt(S);
+        Result := True;
+    Except Result := False; End;
+End;
+
 Function PCB_GetLayoutModel(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -30924,6 +31224,10 @@ Var
     Offset, Limit : Integer;
     Kinds, KindList, KindOne, LayerStr, Bad : String;
     OnLayer : TLayer;
+    Keys, ExpectFile, ActualFile : String;
+    Scoped, UseBox, Valid, RoutesOnly, BoundsOnly : Boolean;
+    MinX, MinY, MaxX, MaxY : Integer;
+    Nets, Refs : TStringList;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -30936,14 +31240,86 @@ Begin
     Section := LowerCase(ExtractJsonValue(Params, 'section'));
     Offset := StrToIntDef(ExtractJsonValue(Params, 'offset'), 0);
     Limit := StrToIntDef(ExtractJsonValue(Params, 'limit'), 1500);
+    Keys := JsonIndexOf(Params);
+    Scoped := Pos('|scope_version=', Keys) > 0;
+    RoutesOnly := False;
+    BoundsOnly := False;
+    UseBox := False;
+    MinX := 0; MinY := 0; MaxX := 0; MaxY := 0;
+    If Scoped Then
+    Begin
+        If ExtractJsonValue(Params, 'scope_version') <> '1' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'Unsupported layout scope version');
+            Exit;
+        End;
+        ExpectFile := ExtractJsonValue(Params, 'expect_file');
+        ActualFile := Board.FileName;
+        If (Not LooksAbsolutePath(ExpectFile)) Or
+            ((Copy(ExpectFile, 2, 1) = ':') And (Copy(ExpectFile, 3, 1) <> '\')) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'expect_file requires the full PCB path');
+            Exit;
+        End;
+        If UpperCase(ExpectFile) <> UpperCase(CanonicalPathValue('expect_file', ActualFile)) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'WRONG_DOCUMENT_FOCUSED',
+                'The board is ' + ActualFile + ', expected ' + ExpectFile);
+            Exit;
+        End;
+        If (Section <> 'components') And (Section <> 'pads') And (Section <> 'copper') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'Scope supports components, pads and copper');
+            Exit;
+        End;
+        If ((Section = 'components') And (Pos('|nets=', Keys) > 0))
+            Or ((Section <> 'copper') And ((Pos('|kinds=', Keys) > 0)
+                Or (Pos('|layer=', Keys) > 0) Or (Pos('|selected=', Keys) > 0))) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'Filter not supported on this section');
+            Exit;
+        End;
+        BoundsOnly := LowerCase(ExtractJsonValue(Params, 'bounds_only')) = 'true';
+        If Pos('|routes_only=', Keys) > 0 Then
+        Begin
+            RoutesOnly := LowerCase(ExtractJsonValue(Params, 'routes_only')) = 'true';
+            If (Not RoutesOnly) Or (Section <> 'copper') Or (Pos('|nets=', Keys) = 0)
+                Or (Pos('|components=', Keys) > 0) Or (Pos('|kinds=', Keys) > 0)
+                Or (Pos('|layer=', Keys) > 0) Or (Pos('|selected=', Keys) > 0) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_SCOPE',
+                    'routes_only requires copper with nets and optional bounds');
+                Exit;
+            End;
+        End;
+        Valid := True;
+        If Pos('|offset=', Keys) > 0 Then Valid := LmScopeInteger(Params, 'offset', Offset);
+        If Valid And (Pos('|limit=', Keys) > 0) Then Valid := LmScopeInteger(Params, 'limit', Limit);
+        If (Not Valid) Or (Offset < 0) Or (Limit <= 0) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'Expected offset >= 0 and limit > 0');
+            Exit;
+        End;
+        UseBox := (Pos('|xmin=', Keys) > 0) Or (Pos('|ymin=', Keys) > 0)
+            Or (Pos('|xmax=', Keys) > 0) Or (Pos('|ymax=', Keys) > 0);
+        If UseBox Then
+        Begin
+            Valid := LmScopeInteger(Params, 'xmin', MinX) And LmScopeInteger(Params, 'ymin', MinY)
+                And LmScopeInteger(Params, 'xmax', MaxX) And LmScopeInteger(Params, 'ymax', MaxY);
+            If (Not Valid) Or (MinX > MaxX) Or (MinY > MaxY) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_SCOPE',
+                    'Use four ordered integer coordinates xmin, ymin, xmax, ymax');
+                Exit;
+            End;
+        End;
+    End;
     If Limit <= 0 Then Limit := 1500;
 
     Body := '';
     If Section = 'board' Then Body := LmBoardSection(Board);
     If Section = 'stamp' Then Body := LmStampSection(Board);
     If Section = 'text' Then Body := LmTextSection(Board);
-    If Section = 'components' Then Body := LmComponentsSection(Board);
-    If Section = 'pads' Then Body := LmPadsSection(Board, Offset, Limit);
     If Section = 'copper' Then
     Begin
         { kinds, layer and selected narrow the copper read. A kind or layer }
@@ -30955,6 +31331,11 @@ Begin
         Begin
             KindOne := LmNextKind(Kinds);
             If KindOne = '' Then Continue;
+            If Scoped And (KindOne = 'grouped') Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'A scoped read cannot include grouped');
+                Exit;
+            End;
             If LmCopperKindKnown(KindOne) Then
             Begin
                 If KindList <> '' Then KindList := KindList + ',';
@@ -30981,9 +31362,41 @@ Begin
                 Exit;
             End;
         End;
-        Body := LmCopperSection(Board, Offset, Limit,
+    End;
+    Nets := Nil;
+    Refs := Nil;
+    If Scoped Then
+    Begin
+        Nets := TStringList.Create;
+        Refs := TStringList.Create;
+    End;
+    Try
+        If Scoped Then
+        Begin
+            Valid := True;
+            If Pos('|nets=', Keys) > 0 Then Valid := LmScopeNames(ExtractJsonValue(Params, 'nets'), Nets);
+            If Valid And (Pos('|components=', Keys) > 0) Then
+                Valid := LmScopeNames(ExtractJsonValue(Params, 'components'), Refs);
+            If Not Valid Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_SCOPE', 'Supply nonempty names separated by commas');
+                Exit;
+            End;
+        End;
+        If Section = 'components' Then Body := LmComponentsSection(Board, Offset, Limit,
+            Scoped, BoundsOnly, Refs, UseBox, MinX, MinY, MaxX, MaxY);
+        If Section = 'pads' Then Body := LmPadsSection(Board, Offset, Limit,
+            Scoped, BoundsOnly, Nets, Refs, UseBox, MinX, MinY, MaxX, MaxY);
+        If Section = 'copper' Then Body := LmCopperSection(Board, Offset, Limit,
             LowerCase(ExtractJsonValue(Params, 'trace')) = 'true', KindList, OnLayer,
+            Scoped, RoutesOnly, BoundsOnly, Nets, Refs, UseBox, MinX, MinY, MaxX, MaxY,
             LowerCase(ExtractJsonValue(Params, 'selected')) = 'true');
+    Finally
+        If Scoped Then
+        Begin
+            Refs.Free;
+            Nets.Free;
+        End;
     End;
     If Section = 'rules' Then Body := LmRulesSection(Board);
     If Section = 'classes' Then Body := LmClassesSection(Board);
@@ -30997,6 +31410,9 @@ Begin
         Exit;
     End;
 
+    If RoutesOnly Then Body := '"routes_only":true,' + Body;
+    If BoundsOnly Then Body := '"bounds_only":true,' + Body;
+    If Scoped Then Body := '"scope_version":1,"file":"' + EscapeJsonString(ActualFile) + '",' + Body;
     Response := BuildSuccessResponse(RequestId,
         '{"section":"' + Section + '","units":"coord","coord_per_mil":10000,' + Body + '}');
     Result := Response;
@@ -32356,6 +32772,296 @@ Begin
         + ',"name":"' + EscapeJsonString(NameMask) + '"'
         + ',"bounds":"' + EscapeJsonString(BoxStr) + '"}');
     Result := Response;
+End;
+
+{ Width edits use integer coordinates throughout. Reversing the two ends
+  still names the same copper. A second object at that location, even one
+  with a different width or net, makes the requested edit ambiguous. }
+Function StrictWidthKey(X1, Y1, X2, Y2, LayerNo : Integer) : String;
+Begin
+    If (X1 < X2) Or ((X1 = X2) And (Y1 <= Y2)) Then
+        Result := Format('%d,%d,%d,%d,%d', [LayerNo, X1, Y1, X2, Y2])
+    Else
+        Result := Format('%d,%d,%d,%d,%d', [LayerNo, X2, Y2, X1, Y1]);
+End;
+
+Function StrictWidthNumber(Var Rest : String; Var Value : Integer) : Boolean;
+Var
+    S : String;
+Begin
+    Result := False;
+    S := SplitNextTab(Rest);
+    If Not IsIntStr(S) Then Exit;
+    Value := StrToIntDef(S, 0);
+    Result := IntToStr(Value) = S;
+End;
+
+{ One headerless TSV row per requested track, followed by no other fields.
+  Keep the original order for reporting, and narrow the board walk to the
+  actual layers and candidate start coordinates before building keys. }
+Function StrictWidthPlan(Board : IPCB_Board; Lines, Keys, Nets, OldWidths,
+    NewWidths, Starts : TStringList; Layers : IPCB_LayerSet; Var Row : Integer) : String;
+Var
+    I, X1, Y1, X2, Y2, OldW, NewW : Integer;
+    Rest, LayerName, Cache, Key : String;
+    Lyr : TLayer;
+Begin
+    Cache := '';
+    Starts.Sorted := True;
+    Starts.Duplicates := dupIgnore;
+    For I := 0 To Lines.Count - 1 Do
+    Begin
+        Row := I + 1;
+        Rest := Lines[I];
+        If (I = 0) And (Length(Rest) > 0) Then
+            If Ord(Rest[1]) = 65279 Then Rest := Copy(Rest, 2, Length(Rest));
+        Result := 'Expected x1, y1, x2, y2, old width and new width as decimal integers';
+        If Not StrictWidthNumber(Rest, X1) Then Exit;
+        If Not StrictWidthNumber(Rest, Y1) Then Exit;
+        If Not StrictWidthNumber(Rest, X2) Then Exit;
+        If Not StrictWidthNumber(Rest, Y2) Then Exit;
+        If Not StrictWidthNumber(Rest, OldW) Then Exit;
+        If Not StrictWidthNumber(Rest, NewW) Then Exit;
+        Result := 'Expected a nonzero segment and distinct positive widths';
+        If ((X1 = X2) And (Y1 = Y2)) Or (OldW <= 0) Or (NewW <= 0) Or (OldW = NewW) Then Exit;
+        LayerName := SplitNextTab(Rest);
+        Result := 'Expected one signal layer and one exact nonempty net name';
+        If (Trim(LayerName) = '') Or (Trim(Rest) = '') Or (Pos(#9, Rest) > 0) Then Exit;
+        Lyr := ResolveLayerIdCached(Board, LayerName, Cache);
+        If (Lyr < eTopLayer) Or (Lyr > eBottomLayer) Then Exit;
+        Key := StrictWidthKey(X1, Y1, X2, Y2, Lyr);
+        Result := 'Duplicate segment in the edit list';
+        If Keys.IndexOf(Key) >= 0 Then Exit;
+        Keys.Add(Key);
+        OldWidths.Add(IntToStr(OldW));
+        NewWidths.Add(IntToStr(NewW));
+        Nets.Add(Rest);
+        Starts.Add(IntToStr(X1));
+        Starts.Add(IntToStr(X2));
+        Layers.Include(Lyr);
+    End;
+    Row := 0;
+    Result := '';
+End;
+
+Function StrictWidthCheck(Prim : IPCB_Primitive; Key, NetName, WidthText : String) : String;
+Var
+    Track : IPCB_Track;
+Begin
+    Result := 'Track no longer available';
+    If Prim = Nil Then Exit;
+    If Prim.ObjectId <> eTrackObject Then Exit;
+    Result := 'Track is not free copper';
+    If Prim.InComponent Or Prim.InPolygon Or Prim.InDimension Or Prim.IsKeepout Then Exit;
+    Result := 'Track is locked';
+    If Not Prim.Moveable Then Exit;
+    Result := 'Track net mismatch';
+    If Prim.Net = Nil Then Exit;
+    If Prim.Net.Name <> NetName Then Exit;
+    Track := Prim;
+    Result := 'Track endpoints or layer mismatch';
+    If StrictWidthKey(Track.X1, Track.Y1, Track.X2, Track.Y2, Track.Layer) <> Key Then Exit;
+    Result := 'Track width mismatch';
+    If IntToStr(Track.Width) <> WidthText Then Exit;
+    Result := '';
+End;
+
+{ Always finish the search for duplicates before opening an edit. Store
+  primitive interfaces and the corresponding input rows in board order. }
+Function StrictWidthFind(Board : IPCB_Board; Keys, Nets, OldWidths, Starts,
+    Rows : TStringList; Layers : IPCB_LayerSet; Matches : TInterfaceList;
+    Var Row : Integer) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Prim : IPCB_Primitive;
+    Track : IPCB_Track;
+    I : Integer;
+    Key : String;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eTrackObject));
+        Iter.AddFilter_IPCB_LayerSet(Layers);
+        Iter.AddFilter_Method(eProcessAll);
+        Prim := Iter.FirstPCBObject;
+        While Prim <> Nil Do
+        Begin
+            Track := Prim;
+            If Starts.IndexOf(IntToStr(Track.X1)) >= 0 Then
+            Begin
+                Key := StrictWidthKey(Track.X1, Track.Y1, Track.X2, Track.Y2, Track.Layer);
+                I := Keys.IndexOf(Key);
+                If I >= 0 Then
+                Begin
+                    Row := I + 1;
+                    If Rows.IndexOf(IntToStr(I)) >= 0 Then
+                    Begin
+                        Result := 'Ambiguous track on this layer';
+                        Exit;
+                    End;
+                    Result := StrictWidthCheck(Prim, Key, Nets[I], OldWidths[I]);
+                    If Result <> '' Then Exit;
+                    Matches.Add(Prim);
+                    Rows.Add(IntToStr(I));
+                    Row := 0;
+                End;
+            End;
+            Prim := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+    For I := 0 To Keys.Count - 1 Do
+        If Rows.IndexOf(IntToStr(I)) < 0 Then
+        Begin
+            Row := I + 1;
+            Result := 'No matching track on this layer';
+            Exit;
+        End;
+End;
+
+{ pcb.strict_track_widths. Preview and apply both check the entire file
+  against the board in front. Never replay a write after an exception. }
+Function PCB_StrictTrackWidths(Params : String; RequestId : String; PreviewOnly : Boolean) : String;
+Var
+    Board : IPCB_Board;
+    Prim : IPCB_Primitive;
+    Track : IPCB_Track;
+    Layers : IPCB_LayerSet;
+    Lines, Keys, Nets, OldWidths, NewWidths, Starts, Rows : TStringList;
+    Matches : TInterfaceList;
+    Expected, Actual, Path, Mode, Why, Stage : String;
+    Requested, Row, I, J, Attempted, Applied, Verified : Integer;
+Begin
+    Expected := ExtractJsonValue(Params, 'expect_file');
+    Path := ExtractJsonValue(Params, 'in_path');
+    Mode := ExtractJsonValue(Params, 'mode');
+    Requested := 0;
+    Row := 0;
+    Attempted := 0;
+    Applied := 0;
+    Verified := 0;
+    Actual := '';
+    Why := '';
+    Stage := 'validating the request';
+    Lines := TStringList.Create;
+    Keys := TStringList.Create;
+    Nets := TStringList.Create;
+    OldWidths := TStringList.Create;
+    NewWidths := TStringList.Create;
+    Starts := TStringList.Create;
+    Rows := TStringList.Create;
+    Try
+        Try
+            If (PreviewOnly And (Mode <> 'preview')) Or ((Not PreviewOnly) And (Mode <> 'apply')) Then
+                Why := 'Use get_track_width_preview for preview and strict_track_widths for apply'
+            Else If Not LmScopeInteger(Params, 'count', Requested) Then Why := 'Invalid edit count'
+            Else If Requested <= 0 Then Why := 'Expected at least one width edit'
+            Else If (Not LooksAbsolutePath(Expected)) Or (Not LooksAbsolutePath(Path))
+                Or ((Copy(Path, 2, 1) = ':') And (Copy(Path, 3, 1) <> '\'))
+                Or (UpperCase(Path) = UpperCase(Expected)) Then
+                Why := 'Supply separate absolute expect_file and in_path paths';
+            If Why = '' Then
+            Begin
+                Actual := FrontPCBBoardPath(0);
+                If (Actual = '') Or (UpperCase(Actual) <> UpperCase(Expected)) Then
+                    Why := 'The expected PCB must be focused';
+            End;
+            If Why = '' Then
+            Begin
+                Board := GetPCBBoardForMutation(Why);
+                If Board = Nil Then Why := 'No active PCB'
+                Else If UpperCase(Board.FileName) <> UpperCase(Expected) Then Why := 'Unexpected PCB';
+            End;
+            If Why = '' Then
+            Begin
+                Stage := 'reading the edit list';
+                If Not LoadTextFile(Lines, Path) Then Why := 'Cannot read the edit list'
+                Else If Lines.Count <> Requested Then Why := 'Edit count does not match the file'
+                Else
+                Begin
+                    Layers := LayerSet.CreateLayerSet;
+                    Why := StrictWidthPlan(Board, Lines, Keys, Nets, OldWidths, NewWidths, Starts, Layers, Row);
+                End;
+            End;
+            If Why = '' Then
+            Begin
+                Stage := 'checking the current tracks';
+                { As in PCB_SetTrackWidth, the host owns this interface list. }
+                Matches := CreateObject(TInterfaceList);
+                Why := StrictWidthFind(Board, Keys, Nets, OldWidths, Starts, Rows, Layers, Matches, Row);
+                If (Why = '') And (Rows.Count <> Requested) Then Why := 'Incomplete track set';
+                If UpperCase(FrontPCBBoardPath(0)) <> UpperCase(Expected) Then Why := 'PCB focus changed';
+            End;
+            If (Why = '') And (Mode = 'apply') Then
+            Begin
+                Stage := 'opening the edit';
+                PcbBeginEdit(0);
+                Try
+                    Stage := 'setting the width';
+                    For J := 0 To Matches.Count - 1 Do
+                    Begin
+                        I := StrToInt(Rows[J]);
+                        Row := I + 1;
+                        Prim := Matches.Items[J];
+                        Why := StrictWidthCheck(Prim, Keys[I], Nets[I], OldWidths[I]);
+                        If Why <> '' Then Break;
+                        Track := Prim;
+                        Inc(Attempted);
+                        Track.BeginModify;
+                        Try
+                            Track.Width := StrToInt(NewWidths[I]);
+                            Inc(Applied);
+                        Finally
+                            Track.EndModify;
+                        End;
+                        Why := StrictWidthCheck(Prim, Keys[I], Nets[I], NewWidths[I]);
+                        If Why <> '' Then Break;
+                        Row := 0;
+                    End;
+                Finally
+                    PcbEndEdit(0);
+                End;
+                If Why = '' Then
+                Begin
+                    Stage := 'verifying after the edit';
+                    For J := 0 To Matches.Count - 1 Do
+                    Begin
+                        I := StrToInt(Rows[J]);
+                        Row := I + 1;
+                        Prim := Matches.Items[J];
+                        Why := StrictWidthCheck(Prim, Keys[I], Nets[I], NewWidths[I]);
+                        If Why <> '' Then Break;
+                        Inc(Verified);
+                        Row := 0;
+                    End;
+                    If (Verified <> Requested) And (Why = '') Then Why := 'Incomplete readback';
+                End;
+            End;
+        Except
+            Why := 'Altium exception while ' + Stage;
+        End;
+        If Attempted > 0 Then
+        Begin
+            Try MarkDocDirtyByPath(Actual); Except Why := Why + ' Could not mark PCB modified'; End;
+            Try Board.GraphicallyInvalidate; Except Why := Why + ' Could not refresh PCB'; End;
+        End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonBool('ok', Why = '') + ',' + JsonStr('file', Actual) + ',' + JsonStr('mode', Mode)
+            + ',' + JsonInt('requested', Requested) + ',' + JsonInt('matched', Rows.Count)
+            + ',' + JsonInt('attempted', Attempted) + ',' + JsonInt('applied', Applied)
+            + ',' + JsonInt('verified', Verified) + ',' + JsonBool('modified', Attempted > 0)
+            + ',' + JsonStr('reason', Why) + ',' + JsonInt('row', Row)));
+    Finally
+        Rows.Free;
+        Starts.Free;
+        NewWidths.Free;
+        OldWidths.Free;
+        Nets.Free;
+        Keys.Free;
+        Lines.Free;
+    End;
 End;
 
 {..............................................................................}
@@ -36297,6 +37003,8 @@ Begin
         'polygon_repour_mode':     Result := PCB_PolygonRepourMode(Params, RequestId);
         'dump_free_primitives':    Result := PCB_DumpFreePrimitives(Params, RequestId);
         'apply_free_primitives':   Result := PCB_ApplyFreePrimitives(Params, RequestId);
+        'get_track_width_preview': Result := PCB_StrictTrackWidths(Params, RequestId, True);
+        'strict_track_widths':     Result := PCB_StrictTrackWidths(Params, RequestId, False);
         'set_text_visibility':     Result := PCB_SetTextVisibility(Params, RequestId);
         'set_text_style':          Result := PCB_SetTextStyle(Params, RequestId);
         'lock_net_routing':        Result := PCB_LockNetRouting(Params, RequestId);

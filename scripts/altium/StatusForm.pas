@@ -3240,6 +3240,10 @@ Begin
     If EdNoteSerial <> SerialBefore Then Exit;
     If Target = '' Then Exit;
     If CommandOnlyLooks(Command) Or CommandLeavesDocuments(Command, Params) Then Exit;
+    { A failed strict preflight is a successful IPC response but no edit.
+      Keep the conservative journal fallback for any unknown outcome. }
+    If (Command = 'pcb.strict_track_widths') And (Tag <> 'EXCEPTION') Then
+        If Pos('"attempted":0,"applied":0,"verified":0,"modified":false', Reply) > 0 Then Exit;
     Done := (Tag = 'EXCEPTION') Or (Pos('"success":true', Copy(Reply, 1, 300)) > 0);
     If Not Done Then Exit;
     Marked := EdMarkResolved(Target, TargetAge, Command, Params, Front, Session);
@@ -3714,6 +3718,7 @@ Var
     FocusBefore, FocusAfter, SessionNote : String;
     EnsureOut, EnsureRefusal, EnsureNote : String;
     StartMs, DurationMs : Cardinal;
+    PhaseStartMs, SetupMs, HandlerMs, WriteMs : Cardinal;
     ResultTag : String;
     DashIsError : Boolean;
     Actor, OwnTarget : String;
@@ -3793,6 +3798,9 @@ Begin
     StatusLastCommand := Command;
     Inc(StatusRequestCount);
     StartMs := GetTickCount;
+    SetupMs := 0;
+    HandlerMs := 0;
+    WriteMs := 0;
     ResultTag := 'OK';
 
     { MCP liveness: any inbound command (typically application.ping every }
@@ -3877,6 +3885,7 @@ Begin
         Try
             { The Config tab's permissions: refused here, where every request
               passes, so a client running older Python is held to them too. }
+            SetupMs := GetTickCount - StartMs;
             ResponseContent := SettingRefusal(Command, Params, RequestId);
             If (ResponseContent = '') And (EnsureRefusal <> '') Then
                 ResponseContent := EnsureRefusal;
@@ -3891,7 +3900,14 @@ Begin
                 OwnRefused := ResponseContent <> '';
             End;
             If ResponseContent = '' Then
-                ResponseContent := ProcessCommand(Command, Params, RequestId);
+            Begin
+                PhaseStartMs := GetTickCount;
+                Try
+                    ResponseContent := ProcessCommand(Command, Params, RequestId);
+                Finally
+                    HandlerMs := GetTickCount - PhaseStartMs;
+                End;
+            End;
             If Writes And (Actor <> 'user') And (Not OwnRefused) And (EnsureRefusal = '')
                 And (OwnTarget <> '') And Not CommandOnlyLooks(Command) Then
                 OwnerSet(OwnerKey(OwnTarget), RequestTag(RequestId), Command);
@@ -3959,7 +3975,9 @@ Begin
                         + 'document. Tools that act on the focused '
                         + 'document will now act on the new one.')));
 
+        PhaseStartMs := GetTickCount;
         WriteResponseFile(RequestId, ResponseContent);
+        WriteMs := GetTickCount - PhaseStartMs;
     Finally
         EndProgress(RequestId);
         NamedDocs.Free;
@@ -3972,7 +3990,9 @@ Begin
     { logged, it would bury every other line. Only a failed one is kept.  }
     If (Command <> 'pcb.cockpit_state') Or (ResultTag <> 'OK') Then
         AppendLog(FormatLogStamp(0) + ',' + IntToStr(DurationMs) + ',' + Command + ',' + ResultTag
-                  + ',' + IntToStr(Length(ResponseContent)) + ',' + Copy(ResponseContent, 1, 200));
+                  + ',' + IntToStr(Length(ResponseContent)) + ',' + Copy(ResponseContent, 1, 200)
+                  + #9 + 'phase_ms=' + IntToStr(SetupMs) + '/' + IntToStr(HandlerMs)
+                  + '/' + IntToStr(WriteMs));
 
     { Surface the error message to the dashboard (inline detail row + last- }
     { error banner) when the response is success=false.                    }

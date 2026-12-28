@@ -2345,10 +2345,11 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                      "layer"),
         "when": (("copper", "layer"), ("read", "copper"), ("read", "track"),
                  ("read", "arc"), ("read", "via"), ("selected", "copper"),
-                 ("track", "geometry")),
+                 ("track", "geometry"), ("geometry", "window"),
+                 ("geometry", "net"), ("geometry", "bounds")),
         "document_kind": "board",
         "backends": ("altium",),
-        "use": ["pcb_get_copper", "pcb_get_selected_objects"],
+        "use": ["pcb_get_copper", "pcb_read_geometry", "pcb_get_selected_objects"],
         "avoid": [
             ("obj_query", "fine for a few objects; for a layer's geometry it "
                           "reads property by property"),
@@ -2356,6 +2357,9 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                                          "no copper"),
         ],
         "note": (
+            "For a window or named nets, use pcb_read_geometry with the "
+            "full board path. Give nets together and routes_only=True for "
+            "just their tracks, arcs and vias. "
             "pcb_get_copper(kinds=..., layer=..., selected=...) reads one "
             "layer of one kind in a second or two; every kind of a busy "
             "board takes minutes, and each page walks the board again. "

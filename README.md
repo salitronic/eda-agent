@@ -395,6 +395,12 @@ The last one uses `lib_add_pins`: one call places the whole pinout in a single t
 
 ### PCB spot-checks
 
+For a bus or a small area, `pcb_read_geometry` filters objects inside
+Altium. Supply the full PCB path and a list of nets with `routes_only=true`
+for tracks, arcs and vias. For a window, give absolute `bounds` and use
+`bounds_only=true` to skip detailed outlines. The result is a partial
+page. See `docs/ALTIUM_PERFORMANCE.md` for paging and nearby copper.
+
 > *"Any unrouted nets on the board?"*
 >
 > *"What's the total trace length for the USB differential pair, split by layer?"*
@@ -602,6 +608,7 @@ All intelligence lives in Python. The DelphiScript side is a pass-through layer 
 | `eda-agent altium365-logout` | Forget the saved Nexar login |
 | `eda-agent sdk-reach [--detail N] [--json]` | How many of the properties Altium's SDK declares on each object type `obj_query` and `obj_modify` reach (needs the SDK index in `reference/altium_sdk`) |
 | `eda-agent health` | Fast offline preconditions: workspace dir + writable, pointer file + matches config, bundled scripts findable, bridge constructable. Exit 0 = clean, 1 = critical fail |
+| `eda-agent perf [--log PATH] [--prefix ID] [--json]` | Offline timing report for the workspace activity log or a saved log. Includes failures, duration percentiles, timing phases and layout read modes where recorded. See `docs/ALTIUM_PERFORMANCE.md` in the source tree. |
 | `eda-agent doctor [--library PATH]... [--json]` | Full preflight talking to Altium: all `health` checks plus process running, script polling responsive, script-version matches bundled, a read-only command round-trip, optional `--library` lib reachability checks (no hardcoded paths; repeat the flag for each lib you want tested) |
 
 ## Configuration
