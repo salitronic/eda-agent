@@ -562,9 +562,12 @@ def parse_footprint_shapes(blob: str) -> list[EeShape]:
                 x=_f(f, 1), y=_f(f, 2), width=_f(f, 3), height=_f(f, 4),
                 layer=_i(f, 5, 3)))
         elif cmd == "HOLE":
+            # EasyEDA's HOLE~cx~cy~radius~id~locked stores a RADIUS in
+            # field 3 (same convention as PAD's holeRadius), while the
+            # neutral EeHole model stores the full diameter.
             out.append(EeHole(
                 kind="hole", raw=raw,
-                cx=_f(f, 1), cy=_f(f, 2), diameter=_f(f, 3)))
+                cx=_f(f, 1), cy=_f(f, 2), diameter=_f(f, 3) * 2.0))
         elif cmd == "TEXT":
             out.append(EeText(
                 kind="text", raw=raw,
