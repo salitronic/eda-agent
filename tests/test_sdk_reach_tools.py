@@ -100,6 +100,71 @@ def test_net_figures_sends_the_nets_asked_for(monkeypatch):
     assert params["limit"] == "20"
 
 
+def test_net_figures_keeps_internal_spaces_in_distinct_names(monkeypatch):
+    tools, bridge = _pcb(monkeypatch)
+    names = ["BUS A", "BUSA", "BUS  A", "CLK /1", "CLK/1"]
+    asyncio.run(tools["pcb_net_figures"](nets=[f" {n} " for n in names]))
+    assert bridge.sent[0][1]["nets"].split(",") == names
+    body = _body("PCB.pas", "PCB_NetFigures")
+    assert "Trim(SplitNextComma(Rest))" in body
+    assert "Wanted.IndexOf(Name)" in body
+    assert "StringReplace" not in body
+
+
+@pytest.mark.parametrize("nets", [None, []])
+def test_net_figures_all_nets_omits_filter(monkeypatch, nets):
+    tools, bridge = _pcb(monkeypatch)
+    asyncio.run(tools["pcb_net_figures"](nets=nets))
+    assert bridge.sent == [("pcb.net_figures", {"limit": "500"})]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"nets": [" ", ""]}, {"nets": ["GND", "A,B"]}, {"limit": 0}, {"limit": -1},
+])
+def test_net_figures_rejects_ambiguous_request(monkeypatch, kwargs):
+    tools, bridge = _pcb(monkeypatch)
+    out = asyncio.run(tools["pcb_net_figures"](**kwargs))
+    assert out["ok"] is False and bridge.sent == []
+
+
+def test_net_figures_reports_incomplete_coverage_on_old_script(monkeypatch):
+    class OldBridge:
+        async def send_command_async(self, *args, **kwargs):
+            return {"nets_listed": 1, "read_errors": 0, "nets": [{"net": "AB"}]}
+
+    tools, _ = _tools(pcb, "register_pcb_tools", monkeypatch, OldBridge())
+    out = asyncio.run(tools["pcb_net_figures"](nets=["A B"]))
+    assert out["complete"] is False and out["coverage_warning"]
+
+
+def test_net_figures_distinguishes_unread_missing_and_limited_names():
+    body = _body("PCB.pas", "PCB_NetFigures")
+    assert "(RawNames <> '') And (Wanted.Count = 0)" in body
+    assert "Wanted.Duplicates := dupIgnore" in body
+    assert body.index("Found.Add(Name)") < body.index("If Items.Count < Limit")
+    assert body.index("LimitHit := True") < body.index("Limited.Add(")
+    assert "If Found.IndexOf(Wanted[I]) < 0 Then" in body
+    assert "JsonInt('nets_requested', Wanted.Count)" in body
+    assert "JsonRaw('limited_nets', '[' + LmJoinPieces(Limited)" in body
+    assert "JsonRaw('missing_nets', '[' + LmJoinPieces(Missing)" in body
+    assert body.index("BeforeErrors := Misses") < body.index("NetFigureRow(Net, Name, Misses)")
+    assert "If Misses > BeforeErrors Then" in body and "ErrorNames.Add(" in body
+    assert "JsonRaw('read_error_nets', '[' + LmJoinPieces(ErrorNames)" in body
+    assert "JsonBool('complete', (Not LimitHit) And (Missing.Count = 0) And (Misses = 0))" in body
+    row = _body("PCB.pas", "NetFigureRow")
+    assert "Misses := Misses + Errors" in row and "JsonInt('read_errors', Errors)" in row
+
+
+def test_net_figures_forwards_duplicates_for_informational_report(monkeypatch):
+    tools, bridge = _pcb(monkeypatch)
+    asyncio.run(tools["pcb_net_figures"](nets=["A B", "a b", " A B "]))
+    assert bridge.sent[0][1]["nets"] == "A B,a b,A B"
+    body = _body("PCB.pas", "PCB_NetFigures")
+    assert "DuplicateNames.Duplicates := dupIgnore" in body
+    assert body.index("If Wanted.IndexOf(Name) >= 0 Then") < body.index("DuplicateNames.Add(")
+    assert "JsonRaw('duplicate_requests', '[' + LmJoinPieces(DuplicateNames)" in body
+
+
 def test_guides_can_only_be_cleared(monkeypatch):
     tools, bridge = _pcb(monkeypatch)
     assert "pcb_guides" not in tools
