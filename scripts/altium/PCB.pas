@@ -33619,6 +33619,36 @@ Begin
         + JsonStr('problem', Problem)));
 End;
 
+{ Flag the affected row if an unavailable SDK property falls back to zero. }
+Function NetFigureRow(Net : IPCB_Net; Name : String; Var Misses : Integer) : String;
+Var
+    InPair : Boolean;
+    Routed, SigLen : Double;
+    Delay, SigDelay : Double;
+    Vias, Pins, Errors : Integer;
+Begin
+    Errors := 0;
+    Routed := 0; SigLen := 0; Delay := 0; SigDelay := 0;
+    Vias := 0; Pins := 0; InPair := False;
+    Try Routed := CoordToMilsF(Net.RoutedLength); Except Inc(Errors); End;
+    Try SigLen := Net.GetState_SignalLength / 10000; Except Inc(Errors); End;
+    Try Delay := Net.GetState_DelayTotal; Except Inc(Errors); End;
+    Try SigDelay := Net.GetState_SignalDelay; Except Inc(Errors); End;
+    Try Vias := Net.ViaCount; Except Inc(Errors); End;
+    Try Pins := Net.PinCount; Except Inc(Errors); End;
+    Try InPair := Net.InDifferentialPair; Except Inc(Errors); End;
+    Misses := Misses + Errors;
+    Result := JsonObj(JsonStr('net', Name) + ','
+        + JsonFloat('routed_length_mils', Routed) + ','
+        + JsonFloat('signal_length_mils', SigLen) + ','
+        + JsonFloat('delay_total', Delay) + ','
+        + JsonFloat('signal_delay', SigDelay) + ','
+        + JsonInt('vias', Vias) + ','
+        + JsonInt('pads', Pins) + ','
+        + JsonBool('in_differential_pair', InPair) + ','
+        + JsonInt('read_errors', Errors));
+End;
+
 {..............................................................................}
 { PCB_NetFigures - Altium's own figures per net: routed and signal length,    }
 { the delays it calculates, vias and pads.                                   }
@@ -33629,65 +33659,115 @@ Var
     Board : IPCB_Board;
     Iter : IPCB_BoardIterator;
     Net : IPCB_Net;
-    Want, Items, Name : String;
-    Limit, Listed, Misses : Integer;
-    InPair : Boolean;
-    Routed, SigLen : Double;
-    Delay, SigDelay : Double;
-    Vias, Pins : Integer;
+    Wanted, Found, Missing, Limited, Items : TStringList;
+    DuplicateNames, ErrorNames : TStringList;
+    RawNames, Rest, Name : String;
+    Limit, Misses, BeforeErrors, I : Integer;
+    LimitHit : Boolean;
 Begin
-    Want := ',' + UpperCase(StringReplace(ExtractJsonValue(Params, 'nets'), ' ', '', -1)) + ',';
+    RawNames := ExtractJsonValue(Params, 'nets');
     Limit := StrToIntDef(ExtractJsonValue(Params, 'limit'), 500);
+    If Limit < 1 Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'limit must be positive');
+        Exit;
+    End;
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
         Exit;
     End;
-    Items := '';
-    Listed := 0;
-    Misses := 0;
-    Iter := Board.BoardIterator_Create;
+    Wanted := TStringList.Create;
+    Found := TStringList.Create;
+    Missing := TStringList.Create;
+    Limited := TStringList.Create;
+    Items := TStringList.Create;
+    DuplicateNames := TStringList.Create;
+    ErrorNames := TStringList.Create;
     Try
-        Iter.AddFilter_ObjectSet(MkSet(eNetObject));
-        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
-        Iter.AddFilter_Method(eProcessAll);
-        Net := Iter.FirstPCBObject;
-        While Net <> Nil Do
+        { Trim only CSV field edges. An internal space is part of the net name. }
+        Wanted.Sorted := True;
+        Wanted.Duplicates := dupIgnore;
+        Found.Sorted := True;
+        Found.Duplicates := dupIgnore;
+        DuplicateNames.Sorted := True;
+        DuplicateNames.Duplicates := dupIgnore;
+        Rest := RawNames;
+        While Rest <> '' Do
         Begin
-            Name := Net.Name;
-            If (Want = ',,') Or (Pos(',' + UpperCase(Name) + ',', Want) > 0) Then
+            Name := Trim(SplitNextComma(Rest));
+            If Name <> '' Then
             Begin
-                If Listed >= Limit Then Break;
-                Routed := 0; SigLen := 0; Delay := 0; SigDelay := 0;
-                Vias := 0; Pins := 0; InPair := False;
-                Try Routed := CoordToMilsF(Net.RoutedLength); Except Inc(Misses); End;
-                Try SigLen := Net.GetState_SignalLength / 10000; Except Inc(Misses); End;
-                Try Delay := Net.GetState_DelayTotal; Except Inc(Misses); End;
-                Try SigDelay := Net.GetState_SignalDelay; Except Inc(Misses); End;
-                Try Vias := Net.ViaCount; Except Inc(Misses); End;
-                Try Pins := Net.PinCount; Except Inc(Misses); End;
-                Try InPair := Net.InDifferentialPair; Except Inc(Misses); End;
-                If Items <> '' Then Items := Items + ',';
-                Items := Items + JsonObj(JsonStr('net', Name) + ','
-                    + JsonFloat('routed_length_mils', Routed) + ','
-                    + JsonFloat('signal_length_mils', SigLen) + ','
-                    + JsonFloat('delay_total', Delay) + ','
-                    + JsonFloat('signal_delay', SigDelay) + ','
-                    + JsonInt('vias', Vias) + ','
-                    + JsonInt('pads', Pins) + ','
-                    + JsonBool('in_differential_pair', InPair));
-                Inc(Listed);
+                If Wanted.IndexOf(Name) >= 0 Then
+                    DuplicateNames.Add('"' + EscapeJsonString(Name) + '"')
+                Else
+                    Wanted.Add(Name);
             End;
-            Net := Iter.NextPCBObject;
         End;
+        If (RawNames <> '') And (Wanted.Count = 0) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'nets contains no valid names');
+            Exit;
+        End;
+        Misses := 0;
+        LimitHit := False;
+        Iter := Board.BoardIterator_Create;
+        Try
+            Iter.AddFilter_ObjectSet(MkSet(eNetObject));
+            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+            Iter.AddFilter_Method(eProcessAll);
+            Net := Iter.FirstPCBObject;
+            While Net <> Nil Do
+            Begin
+                Name := Net.Name;
+                If (Wanted.Count = 0) Or (Wanted.IndexOf(Name) >= 0) Then
+                Begin
+                    If Wanted.Count > 0 Then Found.Add(Name);
+                    If Items.Count < Limit Then
+                    Begin
+                        BeforeErrors := Misses;
+                        Items.Add(NetFigureRow(Net, Name, Misses));
+                        If Misses > BeforeErrors Then
+                            ErrorNames.Add('"' + EscapeJsonString(Name) + '"');
+                    End
+                    Else
+                    Begin
+                        LimitHit := True;
+                        If Wanted.Count = 0 Then Break;
+                        { Keep checking names after the cap, without reading metrics. }
+                        Limited.Add('"' + EscapeJsonString(Name) + '"');
+                    End;
+                    If (Wanted.Count > 0) And (Found.Count = Wanted.Count) Then Break;
+                End;
+                Net := Iter.NextPCBObject;
+            End;
+        Finally
+            Board.BoardIterator_Destroy(Iter);
+        End;
+        For I := 0 To Wanted.Count - 1 Do
+            If Found.IndexOf(Wanted[I]) < 0 Then
+                Missing.Add('"' + EscapeJsonString(Wanted[I]) + '"');
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonInt('nets_requested', Wanted.Count) + ','
+            + JsonInt('nets_listed', Items.Count) + ','
+            + JsonInt('read_errors', Misses) + ','
+            + JsonBool('limit_hit', LimitHit) + ','
+            + JsonBool('complete', (Not LimitHit) And (Missing.Count = 0) And (Misses = 0)) + ','
+            + JsonRaw('missing_nets', '[' + LmJoinPieces(Missing) + ']') + ','
+            + JsonRaw('limited_nets', '[' + LmJoinPieces(Limited) + ']') + ','
+            + JsonRaw('duplicate_requests', '[' + LmJoinPieces(DuplicateNames) + ']') + ','
+            + JsonRaw('read_error_nets', '[' + LmJoinPieces(ErrorNames) + ']') + ','
+            + JsonRaw('nets', '[' + LmJoinPieces(Items) + ']')));
     Finally
-        Board.BoardIterator_Destroy(Iter);
+        ErrorNames.Free;
+        DuplicateNames.Free;
+        Items.Free;
+        Limited.Free;
+        Missing.Free;
+        Found.Free;
+        Wanted.Free;
     End;
-    Result := BuildSuccessResponse(RequestId, JsonObj(
-        JsonInt('nets_listed', Listed) + ','
-        + JsonInt('read_errors', Misses) + ','
-        + JsonRaw('nets', '[' + Items + ']')));
 End;
 
 {..............................................................................}

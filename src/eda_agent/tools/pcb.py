@@ -7755,14 +7755,35 @@ def register_pcb_tools(mcp):
         ``delay_total`` and ``signal_delay`` (Altium's propagation
         figures), ``vias``, ``pads`` and ``in_differential_pair``.
 
+        Check ``complete`` before comparing lengths. A false value can mean
+        missing names (``missing_nets``), truncation (``limit_hit``) or
+        unavailable measurements (``read_errors``, also counted per row).
+        For a filter, ``nets_requested`` counts distinct names and
+        ``limited_nets`` lists matches omitted by the limit.
+        The reply lists repeated names in ``duplicate_requests`` and
+        rows with unavailable measurements in ``read_error_nets``.
+
         Args:
-            nets: Only these nets. Empty lists every net.
-            limit: The most nets to list (default 500).
+            nets: Exact names, case insensitive. Internal spaces matter.
+                Omit or pass [] for all nets. Commas are unsupported.
+            limit: Positive maximum number of rows (default 500).
         """
+        if limit < 1:
+            return {"ok": False, "reason": "limit must be positive"}
         params = {"limit": str(int(limit))}
         if nets:
-            params["nets"] = ",".join(n.strip() for n in nets if n.strip())
-        return await get_bridge().send_command_async("pcb.net_figures", params, timeout=180.0)
+            names = [n.strip() for n in nets if n.strip()]
+            if not names or any("," in name for name in names):
+                return {"ok": False, "reason": "Supply nonblank net names without commas"}
+            params["nets"] = ",".join(names)
+        out = await get_bridge().send_command_async("pcb.net_figures", params, timeout=180.0)
+        if isinstance(out, dict) and "nets" in out and "complete" not in out:
+            out["complete"] = False
+            out["coverage_warning"] = (
+                "The running Altium script cannot verify net coverage. "
+                "Reload the updated script before relying on these measurements."
+            )
+        return out
 
     @mcp.tool()
     async def pcb_clear_guides() -> dict[str, Any]:
