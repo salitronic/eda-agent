@@ -1354,14 +1354,17 @@ def register_project_tools(mcp):
                 "JLCPCB Part #".
             name: file name stem; default the board's name.
             not_placed: designators meant to be left off the assembly
-                (fitted by hand, not fitted). Any other part without an
-                LCSC number refuses the export.
+                (fitted by hand, not fitted). They are in neither file. A
+                name that is not on the board refuses the export, and so
+                does any other part without an LCSC number. Variants are
+                not read: name their unfitted parts here.
             board_path: the .PcbDoc to export. Empty uses the only open
                 board; with several open the export is refused until one
                 is named.
 
         Returns:
-            ``bom_path``, ``cpl_path``, ``parts``, ``bom_rows``,
+            ``bom_path``, ``cpl_path``, ``parts`` (in the files),
+            ``bom_rows``, ``not_placed`` (left out of both files),
             ``without_lcsc`` (designators with no LCSC number) and
             ``origin_mils``.
         """
@@ -1378,6 +1381,16 @@ def register_project_tools(mcp):
                  if isinstance(c, dict) and c.get("designator")]
         if not comps:
             return {"ok": False, "reason": "no components were read from the board"}
+        left_off = {str(d).strip().upper() for d in (not_placed or []) if str(d).strip()}
+        unknown = sorted(left_off - {str(c["designator"]).upper() for c in comps})
+        if unknown:
+            return {"ok": False, "not_on_the_board": unknown, "reason": (
+                f"not_placed names {', '.join(unknown)}, which the board does not "
+                "have, so the part meant would be placed. Nothing was written.")}
+        placed = [c for c in comps if str(c["designator"]).upper() not in left_off]
+        if not placed:
+            return {"ok": False, "reason": (
+                "not_placed names every part of the board. Nothing was written.")}
         board = await bridge.send_command_async("project.get_board_info", {})
         ox = float((board or {}).get("origin_x", 0) or 0)
         oy = float((board or {}).get("origin_y", 0) or 0)
@@ -1408,12 +1421,13 @@ def register_project_tools(mcp):
             part = lcsc(ref)
             if not part:
                 missing.append(ref)
+            if ref.upper() in left_off:
+                continue
             key = (str(c.get("comment", "")), str(c.get("footprint", "")), part)
             groups.setdefault(key, []).append(ref)
 
         from ..preferences import check_on, check_skipped, if_the_user_insists
         checking = check_on("fab_export")
-        left_off = {str(d).strip().upper() for d in (not_placed or []) if str(d).strip()}
         unexplained = [r for r in missing if r.upper() not in left_off]
         if checking and unexplained:
             return {"ok": False, "check": "fab_export",
@@ -1438,18 +1452,18 @@ def register_project_tools(mcp):
         with open(cpl_path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
-            for c in comps:
+            for c in placed:
                 x = (float(c.get("x", 0)) - ox) * MM_PER_MIL
                 y = (float(c.get("y", 0)) - oy) * MM_PER_MIL
                 side = "Bottom" if str(c.get("side", "")).lower().startswith("b") else "Top"
                 w.writerow([text_cell(c["designator"]), f"{x:.4f}mm", f"{y:.4f}mm", side,
                             f"{float(c.get('rotation', 0)) % 360:g}"])
         out = {"ok": True, "board": board_doc, "bom_path": bom_path, "cpl_path": cpl_path,
-               "parts": len(comps), "bom_rows": len(groups),
+               "parts": len(placed), "bom_rows": len(groups),
                "without_lcsc": missing, "origin_mils": [ox, oy]}
         if not checking:
             out["unchecked"] = check_skipped("fab_export")
-        elif left_off:
+        if left_off:
             out["not_placed"] = sorted(left_off)
         if missing:
             out["note"] = (f"{len(missing)} parts have no LCSC number in "
