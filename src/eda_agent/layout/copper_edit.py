@@ -56,6 +56,11 @@ class Obstacles:
     (net, layer) of each pour the new copper lies on or too near to, since
     until that repour the two are joined, and a pour that is a reference or
     a supply is cut by what crosses it.
+
+    An internal plane is not an obstacle to a via: Altium makes the antipad
+    from its plane clearance rule. But where the via's own net has a part of
+    that split layer, another net's part is one: a via there misses its plane.
+    A track there clashes, since a line drawn on a plane layer splits it.
     """
 
     def __init__(self, board: LayoutBoard, rules: Optional[RuleSet] = None,
@@ -68,6 +73,7 @@ class Obstacles:
         self._grid: dict[tuple[str, int, int], list[Item]] = {}
         for it in conductive_items(board):
             self._put(it)
+        self._plane_nets = {(g.layer, g.net) for g in board.regions if g.kind == "plane"}
         self.keepouts: list[tuple[str, geom.Shape]] = []
         copper = set(board.copper_layers())
         for t in board.tracks:
@@ -113,6 +119,9 @@ class Obstacles:
             if (old.kind, old.idx) in skip or old is new:
                 continue
             if old.net and old.net == new.net:
+                continue
+            if (old.kind == "plane" and new.kind == "via"
+                    and (new.layer, new.net) not in self._plane_nets):
                 continue
             need = self.required(new, old)
             gap = geom.clearance(new.shape, old.shape)

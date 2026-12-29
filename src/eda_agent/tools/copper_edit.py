@@ -182,7 +182,9 @@ def register_copper_edit_tools(mcp) -> None:
         board edge. Nothing is written when any piece clashes: the
         ``clashes`` say which piece, with what, and by how much, so move a
         waypoint and call again. A pour gives way at the next repour, so
-        crossing one is no clash: ``crosses_pours`` names it.
+        crossing one is no clash: ``crosses_pours`` names it. A via passes
+        another net's internal plane, unless its own net has a part of that
+        split plane; a track on a plane layer clashes.
 
         Args:
             expect_file: full path of the focused board; refused otherwise.
