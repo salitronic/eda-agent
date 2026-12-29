@@ -2160,6 +2160,22 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "UseInvertedRectangle, InvertedTTTextBorder; "
                  "ConvertedString reads the text as shown."),
     },
+    {
+        "task": "Join board objects in a union, or take them out",
+        "keywords": ("union", "group", "unions", "ungroup", "together"),
+        "when": (("create", "union"), ("make", "union"), ("break", "union"),
+                 ("union", "parts"), ("group", "parts"), ("union",)),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["obj_modify", "rows_write"],
+        "avoid": [],
+        "note": ("obj_modify sets UnionIndex on parts and free objects, and "
+                 "rows_write sets union on parts: the same number joins, 0 "
+                 "takes out. Altium lists the members as a union only after "
+                 "the board is saved, closed and reopened. Until then "
+                 "a part in it cannot be dragged by hand and Break from "
+                 "Union shows it empty."),
+    },
     # FAST ROUTES. Each answers a question whose first answer used to be a
     # tool that looks at every object on the board, or none at all.
     {
