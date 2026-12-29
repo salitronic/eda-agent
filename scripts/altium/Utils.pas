@@ -35,23 +35,9 @@ Begin
     Result := Coord * 25.4 / 10000000;
 End;
 
-{ Altium's version as major * 100 + minor (22.8 is 2208), 0 when it cannot  }
-{ be read.                                                                  }
-Function AltiumVersionCode(Dummy : Integer) : Integer;
-Var
-    Ver, Rest : String;
-    Major, Minor : Integer;
-Begin
-    Ver := '';
-    Try Ver := Client.GetProductVersion; Except Ver := ''; End;
-    Result := 0;
-    If Pos('.', Ver) < 2 Then Exit;
-    Major := StrToIntDef(Copy(Ver, 1, Pos('.', Ver) - 1), 0);
-    Rest := Copy(Ver, Pos('.', Ver) + 1, Length(Ver));
-    If Pos('.', Rest) > 0 Then Rest := Copy(Rest, 1, Pos('.', Rest) - 1);
-    Minor := StrToIntDef(Rest, 0);
-    Result := Major * 100 + Minor;
-End;
+{ AltiumVersionCode now lives in Main.pas, ahead of this unit: Main.pas     }
+{ gates on it (ServerDocHasFileName) and the merged unit declares functions }
+{ in file order, Main first.                                                }
 
 { Custom pad shapes arrived in Altium Designer 22.8 (release notes, August  }
 { 2022). Before that eCustomShape is an undeclared identifier: on AD 21.4   }
@@ -698,10 +684,16 @@ Begin
     If Result <> '' Then Exit;
     { No focused document: the editor's current view still names the one }
     { on screen, a free library outside every project included.          }
-    Try
-        View := Client.CurrentView;
-        If View <> Nil Then Result := View.OwnerDocument.FileName;
-    Except Result := ''; End;
+    { Below AD 25 IServerDocument.FileName does not exist and asking it  }
+    { stops the loop (ServerDocHasFileName, Main.pas): with no focused    }
+    { document the answer is simply none there.                           }
+    If ServerDocHasFileName(0) Then
+    Begin
+        Try
+            View := Client.CurrentView;
+            If View <> Nil Then Result := View.OwnerDocument.FileName;
+        Except Result := ''; End;
+    End;
 End;
 
 Procedure RestoreFocusedDoc(SavedPath : String);

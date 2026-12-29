@@ -32,6 +32,25 @@ def _fn(unit: str, func: str) -> str:
     ("Utils.pas", "ViaStructureSet", "If AltiumVersionCode(0) < 2600 Then Exit;",
      "ViaStructureType :="),
     ("Utils.pas", "ViaStructureOf", "(Code < 2500) Then Exit;", "Via.ViaStructure"),
+    # IServerDocument.FileName does not exist before AD 25 (measured AD
+    # 20.0.13): every read of it gates on ServerDocHasFileName first. The
+    # gate must precede the member in the body, and Pascal's And does not
+    # short-circuit, so the member must not sit inside a condition.
+    ("StatusForm.pas", "EdFrontPath", "If ServerDocHasFileName(0) Then", "Doc.FileName"),
+    ("Application.pas", "EnsureFrontPath", "If Not ServerDocHasFileName(0) Then",
+     "OwnerDocument.FileName"),
+    ("Application.pas", "App_GetActiveDocument", "If ServerDocHasFileName(0) Then",
+     "ServerDoc.FileName"),
+    ("Application.pas", "App_CloseDocument", "If ServerDocHasFileName(0) Then",
+     "ServerDoc.FileName"),
+    ("Application.pas", "App_SetActiveDocument", "If ServerDocHasFileName(0) Then",
+     "ServerDoc.FileName"),
+    ("Main.pas", "DocServerPath", "If ServerDocHasFileName(0) Then", "ServerDoc.FileName"),
+    ("Utils.pas", "CurrentFocusedDocPath", "If ServerDocHasFileName(0) Then",
+     "OwnerDocument.FileName"),
+    ("Generic.pas", "Gen_LaunchCommand", "ServerDocHasFileName(0)", "ServerDoc.FileName"),
+    ("Project.pas", "Proj_ExportMultiboard", "If ServerDocHasFileName(0) Then",
+     "OwnerDocument.FileName"),
 ])
 def test_the_version_is_checked_before_the_member(unit, func, gate, member):
     body = _fn(unit, func)

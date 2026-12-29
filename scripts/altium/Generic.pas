@@ -1174,6 +1174,26 @@ Begin
     Result := Major >= Wanted;
 End;
 
+{ LineStyle: SchObjectHasLineStyle above is the allow-list measured on AD
+  25.8.1, but AD 20's ISch_Rectangle lacks the member: a generic query of a
+  rectangle asked for LineStyle raised "Undeclared identifier: LineStyle" in
+  an error box no Try catches (measured AD 20.0.13, 2026-12-16) and stopped
+  the loop. Rectangle and polyline join the allow-list from AD 25, the
+  version it was measured on; line and blanket carry it on every version. }
+Function SchLineStyleReadable(Obj : ISch_GraphicalObject) : Boolean;
+Var
+    Id : Integer;
+Begin
+    Result := False;
+    If Obj = Nil Then Exit;
+    Result := SchObjectHasLineStyle(Obj);
+    If Result And Not AltiumMajorAtLeast(25) Then
+    Begin
+        Id := Obj.ObjectId;
+        Result := (Id = eBlanket) Or (Id = eLine);
+    End;
+End;
+
 { The value of KEY in a pin record "K1=V1|K2=V2|...", '' when absent. }
 Function PinRecordValue(Rec : String; Key : String) : String;
 Var
@@ -3402,7 +3422,7 @@ Begin
         End
         Else If PropName = 'LineStyle' Then
         Begin
-            If SchObjectHasLineStyle(Obj) Then
+            If SchLineStyleReadable(Obj) Then
                 Result := IntToStr(Obj.LineStyle)
             Else
                 NotePropertyDiag('unreadable', PropName);
@@ -4143,7 +4163,7 @@ Begin
         End
         Else If PropName = 'LineStyle' Then
         Begin
-            If SchObjectHasLineStyle(Obj) And IsIntStr(Value) Then
+            If SchLineStyleReadable(Obj) And IsIntStr(Value) Then
                 Obj.LineStyle := StrToIntDef(Value, 0)
             Else
                 Matched := False;
@@ -6528,7 +6548,7 @@ Begin
     Begin
         ServerDoc := Nil;
         Try ServerDoc := View.OwnerDocument; Except ServerDoc := Nil; End;
-        If ServerDoc <> Nil Then
+        If (ServerDoc <> Nil) And ServerDocHasFileName(0) Then
             Try ViewPath := ServerDoc.FileName; Except ViewPath := ''; End;
     End;
 

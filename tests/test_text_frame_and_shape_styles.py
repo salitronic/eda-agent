@@ -93,10 +93,15 @@ def test_transparent_and_line_style_are_asked_only_of_the_allowed_types():
         "eBlanket", "ePolygon", "eRectangle", "eEllipse"}
     assert _types(_routine(code, "SchObjectHasLineStyle")) == {
         "eBlanket", "eLine", "eRectangle", "ePolyline"}
+    # LineStyle is asked through SchLineStyleReadable, the AD 20 narrowing of
+    # the same allow-list: it calls SchObjectHasLineStyle first and refuses
+    # rectangle and polyline below AD 25, whose interfaces lack the member.
+    readable = _routine(code, "SchLineStyleReadable")
+    assert "SchObjectHasLineStyle(Obj)" in readable
     for routine in ("GetSchPropertyGated", "SetSchProperty"):
         body = _routine(code, routine)
         for prop, guard in (("Transparent", "SchObjectHasTransparent(Obj)"),
-                            ("LineStyle", "SchObjectHasLineStyle(Obj)")):
+                            ("LineStyle", "SchLineStyleReadable(Obj)")):
             branch = body.split(f"Else If PropName = '{prop}' Then", 1)[1]
             branch = re.split(r"\bElse If PropName\b", branch, maxsplit=1)[0]
             assert branch.index(guard) < branch.index(f"Obj.{prop}"), (routine, prop)

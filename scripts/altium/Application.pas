@@ -94,9 +94,22 @@ Var
 Begin
     Result := Path;
     If (Path = '') Or EdLooksFull(Path) Then Exit;
+    { A bare name resolves to the one loaded file of that name, and to
+      nothing when the name is ambiguous or unknown (ResolveLoadedDocPath,
+      Main.pas). AD 25+ only: the search counts a free document through
+      DocServerPath, which is gated (ServerDocHasFileName), so below AD 25
+      a same-named free copy is invisible and a project member would look
+      like the one loaded file — the guess #436 refuses. There the bare
+      name stays bare and the callers refuse it. }
+    If ServerDocHasFileName(0) Then
+    Begin
+        Result := ResolveLoadedDocPath(Path);
+        If EdLooksFull(Result) Then Exit;
+    End;
+    Result := Path;
     ServerDoc := Nil;
     Try ServerDoc := Client.GetDocumentByPath(Path); Except ServerDoc := Nil; End;
-    If ServerDoc <> Nil Then
+    If (ServerDoc <> Nil) And ServerDocHasFileName(0) Then
     Begin
         Try
             If EdLooksFull(ServerDoc.FileName) Then Result := ServerDoc.FileName;
@@ -238,7 +251,11 @@ Begin
         If ServerDoc <> Nil Then
         Begin
             FileName := '';
-            Try FileName := ServerDoc.FileName; Except End;
+            { Below AD 25 the member does not exist and asking stops the loop
+              (ServerDocHasFileName): the branch is skipped and the SCH and
+              PCB server fallbacks below answer instead. }
+            If ServerDocHasFileName(0) Then
+                Try FileName := ServerDoc.FileName; Except End;
             If FileName <> '' Then
             Begin
                 Data := '{"file_name":"' + EscapeJsonString(ExtractFileName(FileName)) + '"';
@@ -332,7 +349,7 @@ End;
 { is itself closed without saving.                                          }
 Function App_CloseDocument(Params : String; RequestId : String) : String;
 Var
-    FilePath : String;
+    FilePath, Note, GuardJson : String;
     ServerDoc, Again : IServerDocument;
     WasModified, Discard, KeptByProject, Closed : Boolean;
 Begin
@@ -351,15 +368,21 @@ Begin
     End;
     { Asked for a copy opened under a forward-slash path, Altium hands back }
     { the original document, and closing it closed the wrong one (AD 25.8). }
-    { Only the document named is closed.                                    }
-    If PathKey(ServerDoc.FileName) <> PathKey(FilePath) Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'OTHER_DOCUMENT',
-            FilePath + ' led to ' + ServerDoc.FileName + ' instead; nothing was '
-            + 'closed. A copy opened under a forward-slash path does this: close '
-            + 'it from its tab.');
-        Exit;
-    End;
+    { Only the document named is closed. Below AD 25 the member does not      }
+    { exist and asking stops the loop (ServerDocHasFileName): the check is    }
+    { skipped there and the document named is the one closed. The version is  }
+    { read first, in an If of its own, and the FileName read sits in the Then }
+    { body: Pascal's And does not short-circuit, so a FileName inside the     }
+    { condition would be asked on AD 20 too, and stop the loop the same way.  }
+    If ServerDocHasFileName(0) Then
+        If PathKey(ServerDoc.FileName) <> PathKey(FilePath) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'OTHER_DOCUMENT',
+                FilePath + ' led to ' + ServerDoc.FileName + ' instead; nothing was '
+                + 'closed. A copy opened under a forward-slash path does this: close '
+                + 'it from its tab.');
+            Exit;
+        End;
     WasModified := False;
     Try WasModified := ServerDoc.Modified; Except WasModified := False; End;
     { Changes a tool made through the API do not set Modified; the bridge }
@@ -387,10 +410,24 @@ Begin
     KeptByProject := False;
     If Discard And WasModified And (UpperCase(ExtractFileExt(FilePath)) = '.SCHDOC') Then
         KeptByProject := DocBelongsToOpenProject(FilePath);
+    { The wrong-document check above needs IServerDocument.FileName and is
+      skipped below AD 25. A forward-slash path is the one that triggers the
+      mix-up (AD 25.8), so say so in the answer rather than let the silence
+      read as "the right document was closed", but only when a document was
+      really closed: with closed:false the note would contradict the field
+      beside it, and "may be what this closed" is all the skipped check ever
+      knew. }
+    Note := '';
+    If Closed And (Not ServerDocHasFileName(0)) And (Pos('/', FilePath) > 0) Then
+        Note := 'Wrong-document check unavailable below AD 25: a copy opened under '
+            + 'a forward-slash path can resolve to the original, which may be what '
+            + 'this closed.';
+    GuardJson := '';
+    If Note <> '' Then GuardJson := ',' + JsonStr('guard_note', Note);
     Result := BuildSuccessResponse(RequestId, JsonObj(JsonBool('closed', Closed)
         + ',' + JsonBool('discarded', Discard And WasModified And Not KeptByProject)
         + ',' + JsonBool('project_may_hold_edit', KeptByProject)
-        + ',' + JsonStr('file_path', FilePath)));
+        + ',' + JsonStr('file_path', FilePath) + GuardJson));
 End;
 
 Function App_RunProcess(Params : String; RequestId : String) : String;
@@ -802,10 +839,41 @@ Var
     View : IServerDocumentView;
 Begin
     Result := '';
+    { Below AD 25 IServerDocument.FileName does not exist and asking it      }
+    { stops the loop (ServerDocHasFileName): the workspace model's focused    }
+    { document names the one in front instead, a bare name included.          }
+    If Not ServerDocHasFileName(0) Then
+    Begin
+        Result := CurrentFocusedDocPath(0);
+        Exit;
+    End;
     Try
         View := Client.CurrentView;
         If View <> Nil Then Result := View.OwnerDocument.FileName;
     Except Result := ''; End;
+End;
+
+{ Is the document in front the one asked for? Below AD 25 a free document's
+  front path can only be its bare name: DM_FullPath has no full path there
+  and the server document's FileName does not exist (EdFrontPath,
+  StatusForm.pas), so the path comparison alone refuses a document that is
+  in fact in front. The view's own document, reached by the absolute path
+  the caller already holds, settles it by identity instead. Only another
+  open document of the SAME name could be confused this way, and those are
+  exactly the two no pre-AD 25 API can tell apart. }
+Function EdFrontMatches(Doc, Front : String; ServerDoc : IServerDocument) : Boolean;
+Var
+    View : IServerDocumentView;
+Begin
+    Result := EnsureSame(Front, Doc);
+    If Result Then Exit;
+    Result := False;
+    If (ServerDoc = Nil) Or (Front = '') Then Exit;
+    If UpperCase(ExtractFileName(Front)) <> UpperCase(ExtractFileName(Doc)) Then Exit;
+    View := Nil;
+    Try View := Client.CurrentView; Except View := Nil; End;
+    If View = Nil Then Exit;
+    Result := View.OwnerDocument = ServerDoc;
 End;
 
 { Is DOC one of PROJECT's documents (shared files outside its folder too)? }
@@ -1003,7 +1071,7 @@ End;
 { PCB.PcbDoc, or the same-named file of another project.                    }
 Function App_SetActiveDocument(Params : String; RequestId : String) : String;
 Var
-    Doc, Prj, Why, Front : String;
+    Doc, Prj, Why, Front, RepPath : String;
     Project : IProject;
     ServerDoc : IServerDocument;
     Opened, ProjectOpened : Boolean;
@@ -1087,14 +1155,18 @@ Begin
     End;
     Try Client.ShowDocument(ServerDoc); Except End;
     Front := EnsureFrontPath(0);
-    If Not EnsureSame(Front, Doc) Then
+    If Not EdFrontMatches(Doc, Front, ServerDoc) Then
     Begin
         Result := BuildErrorResponse(RequestId, 'WRONG_DOCUMENT', Doc
             + ' could not be brought to the front (' + Front + ' is).');
         Exit;
     End;
+    { Below AD 25 IServerDocument.FileName does not exist (ServerDocHasFileName);
+      the path asked for and opened is the one to report. }
+    RepPath := Doc;
+    If ServerDocHasFileName(0) Then RepPath := ServerDoc.FileName;
     Result := BuildSuccessResponse(RequestId, '{"success":true,'
-        + JsonStr('file_path', ServerDoc.FileName) + ',' + JsonStr('project_path', Prj) + ','
+        + JsonStr('file_path', RepPath) + ',' + JsonStr('project_path', Prj) + ','
         + JsonBool('opened', Opened) + ',' + JsonBool('project_opened', ProjectOpened) + '}');
 End;
 

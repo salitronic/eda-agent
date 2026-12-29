@@ -231,7 +231,10 @@ Begin
             Poly := Obj;
             If Field = 'width' Then Result := IntToStr(Poly.LineWidth)
             Else If Field = 'color' Then Result := IntToStr(Poly.Color)
-            Else If Field = 'style' Then Result := IntToStr(Poly.LineStyle)
+            { AD 20's ISch_Polyline is unmeasured for LineStyle; asking a
+              member the interface lacks stops the loop (SchLineStyleReadable
+              in Generic.pas): blank below AD 25. }
+            Else If (Field = 'style') And AltiumMajorAtLeast(25) Then Result := IntToStr(Poly.LineStyle)
             Else If Field = 'vertices' Then Result := RowsSGVertices(Poly)
             Else If Field = 'points' Then Result := IntToStr(Poly.VerticesCount)
             Else If Field = 'start_shape' Then Result := LineShapeName(Poly.StartLineShape)
@@ -504,8 +507,16 @@ Begin
             End
             Else If Field = 'style' Then
             Begin
-                Poly.LineStyle := RowsIntOr(V, 0);
-                Result := True;
+                { AD 20's ISch_Polyline is unmeasured for LineStyle, and
+                  writing a member the interface lacks stops the loop the way
+                  reading it did (SchLineStyleReadable, Generic.pas): below
+                  AD 25 the field is refused here, like the read, and the
+                  caller reports it "was not written". }
+                If AltiumMajorAtLeast(25) Then
+                Begin
+                    Poly.LineStyle := RowsIntOr(V, 0);
+                    Result := True;
+                End;
             End
             Else If Field = 'vertices' Then
             Begin

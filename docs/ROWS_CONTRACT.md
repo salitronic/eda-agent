@@ -127,7 +127,8 @@ moved, added or removed since the read is refused, not written in the place
 of another. A sheet is walked FIRST LEVEL only: a placed part's drawing and
 the sheet template are never listed nor written. Fields: `width` 0 smallest
 / 1 small / 2 medium / 3 large, `style` 0 solid / 1 dashed / 2 dotted / 3
-dash dot (lines and polylines), `color` packed BGR, polyline `vertices`
+dash dot (lines on every version; polylines from Altium 25, blank below),
+`color` packed BGR, polyline `vertices`
 (type `v`), `points` (read-only count), `start_shape` / `end_shape` by name
 (None, Arrow, Solid Arrow, Tail, Solid Tail, Circle, Square), `shape_size`
 0..3; line `x1 y1 x2 y2`; arc centre `x y`, `radius`, `start_angle`,
