@@ -6884,10 +6884,11 @@ def register_pcb_tools(mcp):
         points inside the board outline, at least ``edge_clearance_mils``
         from its edge, are tried, so a round or flanged board gets vias
         only on the board. A point is skipped when any pad or via (any
-        net: no via in a pad), a part's 3D body (``avoid_parts``), or a
-        track, arc or keep-out of another net lies within
-        ``via_size_mils/2 + clearance_mils``; the rest get a through via
-        on the net. Dry run by default: check ``placed`` and
+        net: no via in a pad), a part's 3D body (``avoid_parts``), a
+        track, arc, fill or solid region of another net, a keep-out or a
+        cutout in the board lies within ``via_size_mils/2 +
+        clearance_mils``; the rest get a through via on the net. Poured
+        copper does not block: repour after placing. Dry run by default: check ``placed`` and
         ``skipped``, then call again with ``dry_run=False``.
 
         Args:
