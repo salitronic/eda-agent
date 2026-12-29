@@ -1046,12 +1046,13 @@ def register_application_tools(mcp):
             # snapshot one (issue #94 reports unrelated sheets rewritten).
             # Both this and the path lookup above take the focused project.
             try:
-                await get_bridge().send_command_async(
+                from .save_result import not_saved
+                save_error = not_saved(await get_bridge().send_command_async(
                     "project.save",
                     {"project_path": project_path} if project_path else {},
                     timeout=60.0,
-                )
-                saved = True
+                ))
+                saved = not save_error
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 # Still snapshot the on-disk state: a checkpoint of
                 # something beats none. But SAY SO. A checkpoint is a

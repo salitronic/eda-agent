@@ -200,6 +200,28 @@ def test_the_plan_fills_the_parts_and_stamps_its_part_data(tools):
     assert any("R3" in n["where"] for n in out["plan_notes"])
 
 
+def test_a_plan_footprint_the_part_did_not_take_fails_the_draw(tools):
+    """The bridge names such a part in footprints_not_applied with failed: 0,
+    so a part with no footprint was answered ok and its sheet saved."""
+    fns, mod, mp, tmp = tools
+
+    class _NoModel(_Bridge):
+        async def send_command_async(self, command, params=None, **kw):
+            reply = await super().send_command_async(command, params, **kw)
+            if command == "generic.set_sch_components_parameters":
+                return {"updated": 2, "failed": 0, "total": 2,
+                        "footprints_applied": 0, "footprints_not_applied": ["R1"]}
+            return reply
+
+    mp.setattr(mod, "get_bridge", lambda: _NoModel())
+    out = asyncio.run(fns["sch_draw_template"](POSITIONS, "S.SchDoc",
+                                               png_path=str(tmp / "p.png"),
+                                               plan_json=_plan()))
+    assert out["ok"] is False, out
+    assert any("R1" in str(e) and "footprint" in str(e) for e in out["errors"])
+    assert "reopened" not in out, "a sheet that failed is not saved"
+
+
 def test_a_drawing_that_differs_from_the_plan_is_not_wired(tools):
     fns, mod, mp, tmp = tools
     bridge = _Bridge()

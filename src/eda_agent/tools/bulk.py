@@ -272,14 +272,29 @@ def _item_result(result: Any) -> Any:
     return result
 
 
+#: The names tools count their work under. A reply that failed something and
+#: has only zeros here did nothing.
+DONE_COUNTS = ("placed", "added", "created", "applied", "moves_applied", "moved",
+               "changed", "unchanged", "updated", "written", "renamed", "stubbed",
+               "attached", "bound", "pads_bound", "set", "converted", "modified",
+               "already_compliant", "tracks", "arcs", "vias",
+               # A dry run's.
+               "would_update")
+
+
 def _failed(result: Any) -> bool:
     if not isinstance(result, dict):
         return False
     if result.get("ok") is False or result.get("success") is False:
         return True
+    # A refusal made in Python: {"error": "No valid moves provided"}.
+    if result.get("error"):
+        return True
     # A placer that placed nothing and failed something says so in counts:
     # sch_place_components answered placed 0, failed 1 and was counted a
     # success.
-    placed, failed = result.get("placed"), result.get("failed")
-    return (isinstance(placed, int) and isinstance(failed, int)
-            and placed == 0 and failed > 0)
+    failed = result.get("failed")
+    if isinstance(failed, list):
+        failed = len(failed)
+    done = [result[k] for k in DONE_COUNTS if isinstance(result.get(k), int)]
+    return isinstance(failed, int) and failed > 0 and bool(done) and not any(done)

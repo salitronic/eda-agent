@@ -2371,19 +2371,22 @@ def register_design_tools(mcp) -> None:
     async def design_validate(project_path: Optional[str] = None) -> dict[str, Any]:
         """ERC + connectivity sanity report on the focused project.
 
-        Runs run_erc, project.get_messages, and get_unconnected_pins,
-        then bundles the output into a structured ValidationReport that
-        the planner can read and respond to. Schematic-only in this
+        Reads the violations from run_erc (from project.get_messages when
+        that failed) and the floating pins from get_unconnected_pins, as
+        a structured ValidationReport the planner can respond to. Schematic-only in this
         slice, PCB validation is a separate later slice.
 
         Args:
             project_path: Optional absolute path to a .PrjPcb. If omitted,
-                uses the focused project.
+                uses the focused project. ERC runs on the focused project
+                only: naming another leaves it in ``unread``.
 
         Returns:
             ValidationReport dict: ``{passed, project_path, errors,
-            warnings, notes}`` where each error/warning is an Issue with
-            ``{category, severity, text, refdes, pin, net, sheet}``.
+            warnings, notes, unread}`` where each error/warning is an Issue
+            with ``{category, severity, text, refdes, pin, net, sheet}``.
+            ``passed`` needs no error and an answer to every read;
+            ``unread`` names those without one.
         """
         report = run_validate(project_path)
         return report.to_dict()

@@ -817,7 +817,9 @@ def register_route_tools(mcp):
             ``{"tracks": {placed, failed}, "vias": {placed, failed},
             "checkpoint": ..., "repoured": bool, "via_in_pad": [...],
             "decisions": [...], "notes": [...]}``, ``{"error": ...,
-            "unanswered": [...]}`` or ``{"error": ...}``. ``via_in_pad`` lists the
+            "unanswered": [...]}`` or ``{"error": ...}``. ``repoured`` is true
+            when a pour was rebuilt and none failed; ``repour`` {rebuilt,
+            shelved, failed} counts them, when it ran. ``via_in_pad`` lists the
             vias written into pads (BGA balls, exposed pads), which the
             fabrication notes must ask to be filled and capped.
         """
@@ -892,9 +894,19 @@ def register_route_tools(mcp):
         relied = bool(summary.get("pours") or summary.get("planes")
                       or summary.get("old_pours"))
         out["repoured"] = False
+        stale = 0       # pours the repour left as they were
         if repour and relied:
-            await bridge.send_command_async("pcb.repour_polygons", {}, timeout=600.0)
-            out["repoured"] = True
+            r = await bridge.send_command_async("pcb.repour_polygons", {}, timeout=600.0) or {}
+            out["repoured"] = bool(r.get("repoured"))
+            out["repour"] = {k: int(r.get(k) or 0) for k in ("rebuilt", "shelved", "failed")}
+            stale = out["repour"]["shelved"] + out["repour"]["failed"]
+            if stale:
+                out["notes"].append(
+                    f"{stale} polygon(s) were not repoured ({out['repour']['failed']} failed, "
+                    f"{out['repour']['shelved']} shelved): a failed one may still lie "
+                    "as it was before the new tracks and vias, and a shelved one "
+                    "joins nothing. Run pcb_repour_polygons, with "
+                    "restore_shelved=True for shelved ones.")
         # The vias written into pads (BGA balls, exposed pads): the fab
         # notes must ask for each to be filled and capped.
         out["via_in_pad"] = list(result.get("via_in_pad") or [])
@@ -905,7 +917,8 @@ def register_route_tools(mcp):
             result.get("live_version"),
             f"Applied to Altium: {placed['tracks']['placed']} of {len(tracks)} tracks, "
             f"{placed['vias']['placed']} of {len(vias)} vias"
-            + ("; pours rebuilt." if out["repoured"] else "."))
+            + (f"; {stale} polygon(s) not repoured." if stale else
+               "; pours rebuilt." if out["repoured"] else "."))
         out["live_view"] = ({"version": pub["version"]} if pub else
                             "not updated: this server no longer holds the job's board")
         return out

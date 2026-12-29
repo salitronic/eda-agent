@@ -1395,8 +1395,9 @@ Then the tools that use them, on a public example board opened in Altium
   net has tracks only where a pour left it apart.
 * `pcb_autoroute_apply` places exactly the `tracks` and `vias` counts the
   result lists, names the checkpoint it took, and when the job relied on
-  planes or pours answers `repoured: true` with the polygons repoured
-  round the new copper (`repour=false` leaves them alone).
+  pours answers `repoured: true` with the polygons repoured round the new
+  copper (`repour=false` leaves them alone). `repour` counts them: a board
+  with planes only answers `repoured: false` and zeros.
 * Then `pcb_run_drc`: Altium's own count of clearance violations and
   unrouted nets should match the job's summary. A net joined by a pour
   that Altium leaves unjoined means its repour and the engine's differ

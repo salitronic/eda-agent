@@ -665,7 +665,9 @@ _SCHEMATIC = """\
 4. **`design_validate(project_path=...)`**: ERC + unconnected pins +
     atomic-parts warnings, structured ValidationReport.
 
-5. **Iterate.** If `passed: false`, read the report's errors, fix the
+5. **Iterate.** If `unread` is not empty, a check did not run: follow
+    `notes` (bring a sheet of the project to the front) and validate again
+    before changing the design. If `passed: false`, read the report's errors, fix the
     plan or the template, and redraw. Cap at 3 rounds; escalate with
     the latest report rather than thrashing.
 

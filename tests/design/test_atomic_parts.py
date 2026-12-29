@@ -197,6 +197,8 @@ class _FakeBridge:
 
     def send_command(self, command: str, params: dict[str, Any] | None = None) -> Any:
         self.calls.append((command, params or {}))
+        if command == "generic.run_erc":
+            return {"violation_count": 0, "violations": []}
         if command == "project.get_messages":
             return {"messages": [], "count": 0}
         if command == "generic.get_unconnected_pins":

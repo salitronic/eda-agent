@@ -570,14 +570,19 @@ def register_project_tools(mcp):
             project_path: Optional path to specific project. If None, saves active project.
 
         Returns:
-            Dictionary confirming save operation
+            ``success``, ``project_path`` and ``project_file_saved``.
+            ``success`` is false, with a ``reason``, when Altium did not
+            write a document or the project file (``writes_failed_at``
+            names the documents).
         """
         bridge = get_bridge()
         params = {}
         if project_path:
             params["project_path"] = project_path
         result = await bridge.send_command_async("project.save", params)
-        return result
+        from .save_result import not_saved
+        short = not_saved(result)
+        return {**result, "success": False, "reason": short} if short else result
 
     @mcp.tool()
     async def proj_close(
