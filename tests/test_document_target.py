@@ -114,7 +114,36 @@ def test_set_active_document_takes_a_full_path_only():
     assert "DM_FocusedProject" not in body          # the old focused-project walk
     assert "Copy(LowerDocPath" not in body           # the old "ends with" match
     assert "EnsureMember(Project, Doc)" in body
-    assert body.index("Client.ShowDocument(ServerDoc)") < body.index("If Not EnsureSame(Front, Doc) Then")
+    # EdFrontMatches: below AD 25 a free document's front path is only its
+    # bare name, so the shown document's identity settles the check too.
+    assert body.index("Client.ShowDocument(ServerDoc)") < body.index("If Not EdFrontMatches(Doc, Front, ServerDoc) Then")
+
+
+def test_close_document_says_when_the_wrong_document_check_could_not_run():
+    body = _routine("Application.pas", "App_CloseDocument")
+    # Below AD 25 the OTHER_DOCUMENT check needs IServerDocument.FileName and
+    # is skipped; a forward-slash path is the one that triggers the mix-up, so
+    # the answer carries a guard_note, but only when a document was really
+    # closed, else it contradicts closed:false beside it, and worded as a
+    # possibility, which is all a skipped check ever knew.
+    gate = body.index("If Closed And (Not ServerDocHasFileName(0)) And (Pos('/', FilePath) > 0) Then")
+    assert gate < body.index("guard_note")
+    assert "may be what" in body
+    # and the note is appended to the reply, not merely built
+    assert "GuardJson))" in body
+
+
+def test_open_full_path_resolves_a_bare_name_only_where_the_search_is_complete():
+    body = _routine("Application.pas", "EdOpenFullPath")
+    # Below AD 25 DocServerPath is gated (ServerDocHasFileName), so
+    # ResolveLoadedDocPath cannot see a free document: a same-named project
+    # member would look like the one loaded file and the answer would name
+    # the wrong file — the guess #436 refuses. The search runs on AD 25+
+    # only; below it the bare name stays bare and the callers refuse it.
+    gate = body.index("If ServerDocHasFileName(0) Then")
+    assert gate < body.index("ResolveLoadedDocPath(Path)")
+    # the AD 25+ server-document read still follows the search
+    assert "Client.GetDocumentByPath" in body
 
 
 def test_the_new_commands_are_dispatched_and_classified():

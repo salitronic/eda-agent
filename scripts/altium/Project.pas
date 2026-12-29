@@ -10352,9 +10352,16 @@ Begin
     Else AddStringParameter('Action', 'ExportToXT');
     AddStringParameter('FileName', OutputPath);
     RunProcess('MultiBoardAssembly:ExportPart');
-    Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)
-        + ',' + JsonStr('format', Format)
-        + ',' + JsonStr('document', View.OwnerDocument.FileName) + '}');
+    { Below AD 25 IServerDocument.FileName does not exist
+      (ServerDocHasFileName): the assembly path is reported instead. }
+    If ServerDocHasFileName(0) Then
+        Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)
+            + ',' + JsonStr('format', Format)
+            + ',' + JsonStr('document', View.OwnerDocument.FileName) + '}')
+    Else
+        Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)
+            + ',' + JsonStr('format', Format)
+            + ',' + JsonStr('document', CurrentFocusedDocPath(0)) + '}');
 End;
 
 Function HandleProjectCommand(Action : String; Params : String; RequestId : String) : String;

@@ -903,7 +903,10 @@ def register_application_tools(mcp):
             ``{"closed": bool, "discarded": bool, "project_may_hold_edit":
             bool, "file_path": ...}``; an
             error when the path is not open, or when the document reads
-            modified and ``discard_changes`` is not set.
+            modified and ``discard_changes`` is not set. Below Altium 25
+            the wrong-document check cannot run (IServerDocument.FileName
+            does not exist there) and a forward-slash path was asked for,
+            the reply carries ``guard_note`` saying the check was skipped.
         """
         params = {"file_path": file_path}
         if discard_changes:

@@ -23,9 +23,14 @@ UNITS = ("Library", "PCBGeneric", "PCB", "Generic", "Audit", "Project", "Applica
 
 
 def test_the_gate_reads_major_and_minor():
+    # AltiumVersionCode lives in Main.pas: the AD 20 fix moved it ahead of
+    # Utils.pas because Main.pas gates on it (ServerDocHasFileName) and the
+    # merged unit declares functions in file order, Main first.
+    main = load(ALTIUM / "Main.pas", minimum=10)
     utils = load(ALTIUM / "Utils.pas", minimum=10)
-    code = utils["AltiumVersionCode"]
+    code = main["AltiumVersionCode"]
     assert "Client.GetProductVersion" in code and "Major * 100 + Minor" in code
+    assert "AltiumVersionCode(0) >= 2500" in main["ServerDocHasFileName"]
     assert "AltiumVersionCode(0) >= 2208" in utils["PadCustomShapeSupported"]
     body = utils["ShapeIsCustom"]
     assert body.index("If Not PadCustomShapeSupported(0) Then Exit;") < body.index("eCustomShape")

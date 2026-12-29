@@ -3019,15 +3019,23 @@ Var
     Doc : IServerDocument;
 Begin
     Result := '';
-    Try
-        View := Client.CurrentView;
-        If View <> Nil Then
-        Begin
-            Doc := View.OwnerDocument;
-            If Doc <> Nil Then Result := Doc.FileName;
+    { Below AD 25 IServerDocument.FileName does not exist: asking it raised
+      "Undeclared identifier: FileName" here (measured AD 20.0.13,
+      2026-12-16, the line the error box pointed at) and stopped the loop.
+      ServerDocHasFileName skips the read; the focused-document line below
+      answers on every version. }
+    If ServerDocHasFileName(0) Then
+    Begin
+        Try
+            View := Client.CurrentView;
+            If View <> Nil Then
+            Begin
+                Doc := View.OwnerDocument;
+                If Doc <> Nil Then Result := Doc.FileName;
+            End;
+        Except
+            Result := '';
         End;
-    Except
-        Result := '';
     End;
     If Not EdLooksFull(Result) Then Result := EdOpenFullPath(CurrentFocusedDocPath(0));
 End;
@@ -3647,7 +3655,9 @@ Begin
             Fronted := True;
             Front := EdFrontPath(0);
         End;
-        If Not EnsureSame(Front, Doc) Then
+        { EdFrontMatches: below AD 25 a free document's front path is its bare
+          name and the identity of the shown document settles the check. }
+        If Not EdFrontMatches(Doc, Front, ServerDoc) Then
         Begin
             Result := BuildErrorResponse(RequestId, 'WRONG_DOCUMENT', 'target_document ' + Doc
                 + ' could not be brought to the front (' + Front + ' is). Nothing was run.');
@@ -3679,7 +3689,7 @@ Begin
             Try Client.ShowDocument(ServerDoc); Except End;
             Fronted := True;
             Front := EdFrontPath(0);
-            If (Not EnsureSame(Front, Doc)) Or (Not FocusedProjectPathIs(Prj)) Then
+            If (Not EdFrontMatches(Doc, Front, ServerDoc)) Or (Not FocusedProjectPathIs(Prj)) Then
             Begin
                 Result := BuildErrorResponse(RequestId, 'WRONG_PROJECT', 'target_document '
                     + Doc + ' is listed by several open projects ('
