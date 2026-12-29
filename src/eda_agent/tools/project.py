@@ -1354,14 +1354,17 @@ def register_project_tools(mcp):
                 "JLCPCB Part #".
             name: file name stem; default the board's name.
             not_placed: designators meant to be left off the assembly
-                (fitted by hand, not fitted). Any other part without an
-                LCSC number refuses the export.
+                (fitted by hand, not fitted). They are in neither file. A
+                name that is not on the board refuses the export, and so
+                does any other part without an LCSC number. Variants are
+                not read: name their unfitted parts here.
             board_path: the .PcbDoc to export. Empty uses the only open
                 board; with several open the export is refused until one
                 is named.
 
         Returns:
-            ``bom_path``, ``cpl_path``, ``parts``, ``bom_rows``,
+            ``bom_path``, ``cpl_path``, ``parts`` (in the files),
+            ``bom_rows``, ``not_placed`` (left out of both files),
             ``without_lcsc`` (designators with no LCSC number) and
             ``origin_mils``.
         """
@@ -1378,6 +1381,16 @@ def register_project_tools(mcp):
                  if isinstance(c, dict) and c.get("designator")]
         if not comps:
             return {"ok": False, "reason": "no components were read from the board"}
+        left_off = {str(d).strip().upper() for d in (not_placed or []) if str(d).strip()}
+        unknown = sorted(left_off - {str(c["designator"]).upper() for c in comps})
+        if unknown:
+            return {"ok": False, "not_on_the_board": unknown, "reason": (
+                f"not_placed names {', '.join(unknown)}, which the board does not "
+                "have, so the part meant would be placed. Nothing was written.")}
+        placed = [c for c in comps if str(c["designator"]).upper() not in left_off]
+        if not placed:
+            return {"ok": False, "reason": (
+                "not_placed names every part of the board. Nothing was written.")}
         board = await bridge.send_command_async("project.get_board_info", {})
         ox = float((board or {}).get("origin_x", 0) or 0)
         oy = float((board or {}).get("origin_y", 0) or 0)
@@ -1408,12 +1421,13 @@ def register_project_tools(mcp):
             part = lcsc(ref)
             if not part:
                 missing.append(ref)
+            if ref.upper() in left_off:
+                continue
             key = (str(c.get("comment", "")), str(c.get("footprint", "")), part)
             groups.setdefault(key, []).append(ref)
 
         from ..preferences import check_on, check_skipped, if_the_user_insists
         checking = check_on("fab_export")
-        left_off = {str(d).strip().upper() for d in (not_placed or []) if str(d).strip()}
         unexplained = [r for r in missing if r.upper() not in left_off]
         if checking and unexplained:
             return {"ok": False, "check": "fab_export",
@@ -1438,21 +1452,21 @@ def register_project_tools(mcp):
         with open(cpl_path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
-            for c in comps:
+            for c in placed:
                 x = (float(c.get("x", 0)) - ox) * MM_PER_MIL
                 y = (float(c.get("y", 0)) - oy) * MM_PER_MIL
                 side = "Bottom" if str(c.get("side", "")).lower().startswith("b") else "Top"
                 w.writerow([text_cell(c["designator"]), f"{x:.4f}mm", f"{y:.4f}mm", side,
                             f"{float(c.get('rotation', 0)) % 360:g}"])
         out = {"ok": True, "board": board_doc, "bom_path": bom_path, "cpl_path": cpl_path,
-               "parts": len(comps), "bom_rows": len(groups),
+               "parts": len(placed), "bom_rows": len(groups),
                "without_lcsc": missing, "origin_mils": [ox, oy]}
         if not checking:
             out["unchecked"] = check_skipped("fab_export")
-        elif left_off:
+        if left_off:
             out["not_placed"] = sorted(left_off)
-        if missing:
-            out["note"] = (f"{len(missing)} parts have no LCSC number in "
+        if unexplained:
+            out["note"] = (f"{len(unexplained)} parts have no LCSC number in "
                            f"{' / '.join(keys)}; JLC leaves them unplaced")
         return out
 
@@ -2593,6 +2607,7 @@ def register_project_tools(mcp):
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
         overwrite: bool = False,
+        board_path: str = "",
     ) -> dict[str, Any]:
         """Execute a specific output container from an OutJob file.
 
@@ -2633,6 +2648,9 @@ def register_project_tools(mcp):
             overwrite: answer Yes when Altium asks to overwrite an output
                 that is already there (``overwrite_answered``). Off, the
                 question comes back as ``dialog``.
+            board_path: the .PcbDoc the OutJob plots, for the fab check.
+                Needed when its project has more than one; it does not
+                change what the OutJob plots.
 
         Returns:
             ``success``, ``container_name``, ``container_type``,
@@ -2644,7 +2662,8 @@ def register_project_tools(mcp):
 
         bridge = get_bridge()
         refusal, checked = await _fab_gate(bridge, outjob_path, [container_name],
-                                           fab, fab_tier, outer_oz, fab_limits)
+                                           fab, fab_tier, outer_oz, fab_limits,
+                                           board_path)
         if refusal:
             return {"success": False, "container_name": container_name, **refusal}
         params: dict[str, Any] = {"container_name": container_name}
@@ -2695,18 +2714,48 @@ def register_project_tools(mcp):
             return "", f"could not bring {board_path} forward: {e}"
         return board_path, ""
 
-    async def _outjob_board(bridge, outjob_path):
-        """The .PcbDoc of the open project that lists ``outjob_path``, as
-        Altium holds it, or ""."""
+    async def _plotted_boards(bridge, outjob_path, kinds) -> Optional[set[str]]:
+        """The board file names the OutJob's fab outputs are set to, in lower
+        case; None when one names none (the project's default) or it could
+        not be read."""
+        import ntpath
+
         from ..bridge.exceptions import AltiumError
 
+        try:
+            reply = await bridge.send_command_async(
+                "project.outjob_edit", {"outjob_path": outjob_path, "action": "list"})
+        except AltiumError:
+            return None
+        wanted = {str(k).strip().lower() for k in kinds}
+        found = [ntpath.basename(str(o.get("document_path") or "")).lower()
+                 for o in (reply or {}).get("outputers") or [] if isinstance(o, dict)
+                 and wanted & {str(o.get(key) or "").strip().lower()
+                               for key in ("generator", "name")}] \
+            if isinstance(reply, dict) else []
+        if not found or any(not f.endswith(".pcbdoc") for f in found):
+            return None
+        return set(found)
+
+    async def _outjob_board(bridge, outjob_path, board_path="", kinds=()):
+        """``(board, problem)``: the .PcbDoc of the open project that lists
+        ``outjob_path``, as Altium holds it, or ``board_path`` when no such
+        project is found. Of several boards it is the one the OutJob's
+        ``kinds`` outputs are set to; where they name none or several,
+        ``board_path`` must."""
+        import ntpath
+
+        from ..bridge.exceptions import AltiumError
+        from ..bridge.path_spelling import same_file
+
+        named = str(board_path or "").strip()
         want = str(outjob_path or "").lower()
         if not want:
-            return ""
+            return named, ""
         try:
             listing = await bridge.send_command_async("project.get_open_projects", {})
         except AltiumError:
-            return ""
+            return named, ""
         projects = (listing or {}).get("projects") or [] if isinstance(listing, dict) else []
         for proj in projects:
             prj = str((proj or {}).get("project_path") or "")
@@ -2720,9 +2769,32 @@ def register_project_tools(mcp):
             docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
             paths = [str((d or {}).get("file_path") or "") for d in docs if isinstance(d, dict)]
             if any(p.lower() == want for p in paths):
-                boards = [p for p in paths if p.lower().endswith(".pcbdoc")]
-                return boards[0] if boards else ""
-        return ""
+                boards = sorted({ntpath.normcase(p): p for p in paths
+                                 if p.lower().endswith(".pcbdoc")}.values())
+                listed = "; ".join(boards) or "none"
+                plotted = (await _plotted_boards(bridge, outjob_path, kinds)
+                           if len(boards) > 1 else None)
+                if plotted:
+                    own = [b for b in boards if ntpath.basename(b).lower() in plotted]
+                    if named and own and not any(
+                            same_file(b, named) or ntpath.basename(b).lower() == named.lower()
+                            for b in own):
+                        return "", (f"the OutJob's fab outputs are set to "
+                                    f"{'; '.join(own)}, not to {named}")
+                    if not named and len(plotted) == len(own) == 1:
+                        return own[0], ""
+                if named:
+                    mine = [b for b in boards if same_file(b, named)] or [
+                        b for b in boards if ntpath.basename(b).lower() == named.lower()]
+                    if len(mine) != 1:
+                        return "", (f"{named} is not a board of the OutJob's project "
+                                    f"(its boards: {listed})")
+                    return mine[0], ""
+                if len(boards) > 1:
+                    return "", ("the OutJob's project has several boards; name the one "
+                                f"it plots with board_path: {listed}")
+                return (boards[0] if boards else ""), ""
+        return named, ""
 
     async def _board_holes(bridge) -> Optional[list[dict[str, Any]]]:
         """Every drilled via and pad of the focused board, in mm, for the
@@ -2755,7 +2827,7 @@ def register_project_tools(mcp):
         return holes
 
     async def _fab_gate(bridge, outjob_path, containers, fab, fab_tier, outer_oz,
-                        fab_limits=None):
+                        fab_limits=None, board_path=""):
         """``(refusal, note)`` for containers about to write fab files: the
         board checked against ``fab`` first. Nothing to check when no
         container writes a fab output."""
@@ -2787,7 +2859,11 @@ def register_project_tools(mcp):
                         "against its published limits first. Fabs with data: "
                         + ", ".join(v["vendor"] for v in fab_library.list_vendors())
                         + "; or fab 'custom' with fab_limits, your own figures")}, {}
-        board = await _outjob_board(bridge, path)
+        board, problem = await _outjob_board(bridge, path, board_path, kinds)
+        if problem:
+            return {"check": "fab_export", "if_the_user_insists": hint,
+                    "fab_outputs": kinds,
+                    "reason": problem}, {}
         if board:
             try:
                 await bridge.send_command_async("pcb.focus_board", {"board_path": board})
@@ -2908,11 +2984,14 @@ def register_project_tools(mcp):
     # "produced" means. Defined after proj_run_outjob in this scope, which
     # is fine: the tools look these up when they are CALLED, by which time
     # registration has finished.
-    def _scan_output_dir(output_dir, started_at, fresh_window_seconds):
+    def _scan_output_dir(output_dir, started_at, fresh_window_seconds, claimed=None):
         """(exists, files) for one container's output directory.
 
         ``files`` is every file under it, each flagged ``newly_produced``
         when its mtime is at or after the run start less the window.
+        ``claimed`` holds what the containers before this one wrote, path to
+        (mtime, size): containers that share a folder run within the window
+        of each other, and a file untouched since is the earlier one's.
         """
         from pathlib import Path
 
@@ -2932,8 +3011,42 @@ def register_project_tools(mcp):
                 continue
             files.append({"path": str(f), "size": st.st_size,
                           "modified_at": st.st_mtime,
-                          "newly_produced": st.st_mtime >= cutoff})
+                          "newly_produced": st.st_mtime >= cutoff and
+                          (claimed or {}).get(str(f)) != (st.st_mtime, st.st_size)})
         return True, files
+
+    def _claim(claimed, files):
+        """Note a container's own files, so that no later one is credited with them."""
+        claimed.update((f["path"], (f["modified_at"], f["size"]))
+                       for f in files if f["newly_produced"])
+
+    def _containers_short(containers, results):
+        """What went wrong with each container that should have written a file.
+
+        A Printer container and one without outputs write none by design:
+        Altium's own fabrication OutJob starts with a "Print Job".
+        """
+        by_name = {r["container"]: r for r in results}
+        short = []
+        for c in containers:
+            c = c if isinstance(c, dict) else {"name": str(c)}
+            name = c.get("name")
+            writes = (str(c.get("type") or "").lower() != "printer"
+                      and c.get("outputs") != [])
+            result = by_name.get(name)
+            # A reason beside ok is a run Altium raised an error or a dialog
+            # in: some files came, and the set may not be complete.
+            if name and writes and (
+                    not result or not result["ok"] or result.get("reason")):
+                short.append(f"{name}: {(result or {}).get('reason') or 'not run'}")
+        return short
+
+    def _no_outputs(containers):
+        """The containers listed without outputs: nothing is expected of
+        them, and an output Altium could not list looks the same."""
+        return [c.get("name") for c in containers
+                if isinstance(c, dict) and c.get("outputs") == []
+                and str(c.get("type") or "").lower() != "printer"]
 
     def _drill_report_duplicates(paths):
         """Each fresh NC drill report that lists holes at the same point.
@@ -2960,7 +3073,7 @@ def register_project_tools(mcp):
                 found.append({"report": str(p), "count": sum(counts) or 1})
         return found
 
-    def _judge_outjob_run(run, started_at, fresh_window_seconds):
+    def _judge_outjob_run(run, started_at, fresh_window_seconds, claimed=None):
         """A run reply with ``success`` decided by what was written.
 
         The handler reports only that the process was issued. Anything
@@ -2971,7 +3084,7 @@ def register_project_tools(mcp):
         out = dict(run)
         out_dir = run.get("output_dir") or ""
         exists, files = _scan_output_dir(out_dir, started_at,
-                                         fresh_window_seconds)
+                                         fresh_window_seconds, claimed)
         fresh = [f["path"] for f in files if f["newly_produced"]]
         out["output_dir_exists"] = exists
         out["files_written"] = len(fresh)
@@ -3041,6 +3154,7 @@ def register_project_tools(mcp):
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
         overwrite: bool = False,
+        board_path: str = "",
     ) -> dict[str, Any]:
         """Run every container in an OutJob and report what each produced.
 
@@ -3057,10 +3171,13 @@ def register_project_tools(mcp):
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing runs
                 when a container writes fab files and the board is
                 outside the fab's limits.
-            overwrite: as proj_run_outjob.
+            overwrite, board_path: as proj_run_outjob.
 
         Returns:
-            Dict with ``ok``, ``outjob_path``, ``containers_run``
+            Dict with ``ok`` (every container that writes files did,
+            without an error or a dialog; ``reason`` names the others),
+            ``containers_without_outputs`` (nothing was expected of them),
+            ``outjob_path``, ``containers_run``
             (list of container names), ``results`` (per-container
             dicts each with ``container``, ``container_type``,
             ``output_dir``, ``ok``, ``files``).
@@ -3084,11 +3201,12 @@ def register_project_tools(mcp):
         names = [c.get("name") if isinstance(c, dict) else str(c) for c in containers]
         refusal, checked = await _fab_gate(
             bridge, outjob_path or str(listing.get("outjob_path") or ""),
-            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits)
+            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits, board_path)
         if refusal:
             return {"ok": False, "containers_run": [], "results": [], **refusal}
 
         per_container: list[dict[str, Any]] = []
+        claimed: dict[str, tuple] = {}
         for c in containers:
             name = c.get("name") if isinstance(c, dict) else str(c)
             if not name:
@@ -3107,11 +3225,12 @@ def register_project_tools(mcp):
                                   "and run again (not run)"})
                     continue
             run = await _send_run(bridge, params, 300.0, folder, overwrite)
-            judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
+            judged = _judge_outjob_run(run, started_at, fresh_window_seconds, claimed)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
             exists, files = _scan_output_dir(out_dir, started_at,
-                                             fresh_window_seconds)
+                                             fresh_window_seconds, claimed)
+            _claim(claimed, files)
             entry: dict[str, Any] = {
                 "container": name,
                 # From what was written, not from the handler, which
@@ -3134,13 +3253,15 @@ def register_project_tools(mcp):
         produced = [r for r in per_container if r["ok"]]
         names = [c.get("name") if isinstance(c, dict) else str(c)
                  for c in containers]
+        short = _containers_short(containers, per_container)
         return {
-            "ok": bool(produced),
+            "ok": bool(produced) and not short,
             "not_run": names[len(per_container):],
             "containers_with_output": len(produced),
-            "reason": "" if produced else (
-                "no container wrote a file under its output_dir; each "
-                "result says what was checked"),
+            "containers_without_outputs": _no_outputs(containers),
+            "reason": ("no container wrote a file under its output_dir; each "
+                       "result says what was checked") if not produced
+            else "; ".join(short),
             "outjob_path": (
                 (per_container[0].get("output_dir") if per_container else "")
                 if not outjob_path else outjob_path
@@ -3161,6 +3282,7 @@ def register_project_tools(mcp):
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
         overwrite: bool = False,
+        board_path: str = "",
     ) -> dict[str, Any]:
         """Generate a fabrication package from an OutJob (Gerbers, NC drill,
         IPC-356, pick-and-place, assembly, BOM) and report every file produced.
@@ -3180,12 +3302,16 @@ def register_project_tools(mcp):
                 container ran still count as newly produced.
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing is
                 generated while the board is outside the fab's limits.
-            overwrite: as proj_run_outjob.
+            overwrite, board_path: as proj_run_outjob.
 
         Returns:
             {"ok", "outjob_path", "containers_run", "results" (per-container
              with output_dir + files), "extras" (step/dxf results),
-             "all_files" (flat list of newly-produced file paths)}.
+             "all_files" (flat list of newly-produced file paths)}. ``ok``
+            needs every container that writes files to be ok without an
+            error or a dialog, and the STEP if asked for; ``reason`` names
+            what is not. ``containers_without_outputs``: nothing was
+            expected of these; look if one should have written.
         """
         from pathlib import Path
         import time as _time
@@ -3209,11 +3335,12 @@ def register_project_tools(mcp):
         names = [c.get("name") if isinstance(c, dict) else str(c) for c in containers]
         refusal, checked = await _fab_gate(
             bridge, outjob_path or str(listing.get("outjob_path") or ""),
-            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits)
+            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits, board_path)
         if refusal:
             return {"ok": False, "containers_run": [], "results": [], **refusal}
         per_container: list[dict[str, Any]] = []
         all_files: list[str] = []
+        claimed: dict[str, tuple] = {}
         for c in containers:
             name = c.get("name") if isinstance(c, dict) else str(c)
             if not name:
@@ -3232,11 +3359,12 @@ def register_project_tools(mcp):
                                   "and run again (not run)"})
                     continue
             run = await _send_run(bridge, params, 300.0, folder, overwrite)
-            judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
+            judged = _judge_outjob_run(run, started_at, fresh_window_seconds, claimed)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
             exists, files = _scan_output_dir(out_dir, started_at,
-                                             fresh_window_seconds)
+                                             fresh_window_seconds, claimed)
+            _claim(claimed, files)
             all_files.extend(f["path"] for f in files if f["newly_produced"])
             entry: dict[str, Any] = {
                 "container": name,
@@ -3291,16 +3419,25 @@ def register_project_tools(mcp):
                 "project.export_dxf", {}, timeout=120.0
             )
 
+        short = _containers_short(containers, per_container)
+        # The DXF is never written, which its own result says.
+        step = extras.get("step")
+        if isinstance(step, dict) and (step.get("ok") is False
+                                       or step.get("success") is False):
+            short.append("STEP: " + str(step.get("reason") or step.get("error")
+                                        or "not written"))
         return {
-            "ok": bool(all_files),
-            "reason": "" if all_files else (
-                "no container wrote a file under its output_dir, so there "
-                "is no fabrication package; each result says what was "
-                "checked"),
+            "ok": bool(all_files) and not short,
+            "reason": ("no container wrote a file under its output_dir, so "
+                       "there is no fabrication package; each result says "
+                       "what was checked") if not all_files
+            else ("the package is not complete: " + "; ".join(short)) if short
+            else "",
             "outjob_path": outjob_path,
             "containers_run": [r["container"] for r in per_container],
             "results": per_container,
             "extras": extras,
+            "containers_without_outputs": _no_outputs(containers),
             "all_files": sorted(set(all_files)),
             **checked,
         }

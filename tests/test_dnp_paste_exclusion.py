@@ -95,6 +95,38 @@ async def test_nothing_not_fitted_means_nothing_is_edited(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_a_variant_nothing_was_checked_against_is_not_a_full_build(
+        monkeypatch, dry_run):
+    """With no compiled components the audit answers checked: 0 and an
+    empty list, which read as "no Not-Fitted components" and left paste on
+    every part the variant leaves off."""
+    bridge = _Bridge(not_fitted={"variant": "Assembly-A", "checked": 0, "items": []})
+    tool = _capture_tool(monkeypatch, bridge)
+    out = await tool(dry_run=dry_run)
+
+    assert out["ok"] is False
+    assert "Assembly-A" in out["reason"]
+    assert "pcb.apply_dnp_paste_exclusion" not in bridge.commands()
+
+
+@pytest.mark.asyncio
+async def test_a_variant_that_was_checked_and_fits_everything_is_ok(monkeypatch):
+    bridge = _Bridge(not_fitted={"variant": "Assembly-A", "checked": 40, "items": []})
+    out = await _capture_tool(monkeypatch, bridge)()
+    assert out["ok"] is True and "no Not-Fitted" in out["note"]
+
+
+@pytest.mark.asyncio
+async def test_no_active_variant_is_said_as_that(monkeypatch):
+    """checked is 0 here too, and rightly: with no variant every part is
+    fitted, so this is no failure."""
+    bridge = _Bridge(not_fitted={"variant": "", "checked": 0, "items": []})
+    out = await _capture_tool(monkeypatch, bridge)()
+    assert out["ok"] is True and "named no current variant" in out["note"]
+
+
+@pytest.mark.asyncio
 async def test_dry_run_changes_nothing_and_names_the_targets(monkeypatch):
     """The board edit is the kind worth previewing: a wrong variant
     selection strips paste off parts that are meant to be fitted."""

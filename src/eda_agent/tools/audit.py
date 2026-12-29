@@ -1199,7 +1199,9 @@ def register_audit_tools(mcp):
               - ``variant``: the current variant's description (empty
                 when the project has no variant selected: DNP only
                 applies to a variant)
-              - ``checked``: total flattened-project components
+              - ``checked``: total flattened-project components. 0 with
+                a variant named means nothing was checked: compile the
+                project (proj_compile) and call again
               - ``violations``: how many are NotFitted in this variant
               - ``items``: per-violation `{designator, comment, unique_id}`
         """

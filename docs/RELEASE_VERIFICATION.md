@@ -4094,6 +4094,9 @@ With the scripts deployed, on scratch libraries:
    `fab="OSH Park"` and a 4 mil track on the board it is refused naming the
    track, the board it examined and OSH Park's quote; with
    `fab="JLCPCB"` it runs and the reply carries `fab_check`.
+   With two boards in the project, the one `proj_outjob_outputs` shows as the
+   Gerber output's `document_path` is checked; where it shows none, the run is
+   refused until `board_path` names one.
 
 ## 78. Stacks, member gates, heights, connectivity and library reads
 

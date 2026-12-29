@@ -60,7 +60,8 @@ def test_both_files_come_from_the_board(tmp_path, monkeypatch):
     assert not refused["ok"] and refused["check"] == "fab_export"
     assert refused["without_lcsc"] == ["U1"] and not list(tmp_path.glob("*.csv"))
     out = asyncio.run(tools["proj_export_jlc_assembly"](str(tmp_path), not_placed=["u1"]))
-    assert out["without_lcsc"] == ["U1"] and out["bom_rows"] == 2
+    assert out["without_lcsc"] == ["U1"] and out["bom_rows"] == 1
+    assert "note" not in out   # nothing is left for JLC to skip
     assert out["not_placed"] == ["U1"]
     bom = list(csv.reader(open(out["bom_path"], encoding="utf-8")))
     assert bom[0] == ["Comment", "Designator", "Footprint", "LCSC Part #"]
@@ -95,3 +96,23 @@ def test_with_two_boards_open_the_export_names_its_board(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("*.csv"))
     out = asyncio.run(run(str(tmp_path), not_placed=["U1"], board_path=r"C:\b\Two.PcbDoc"))
     assert out["ok"] and out["board"] == r"C:\b\Two.PcbDoc" and two.focused == out["board"]
+
+
+def test_a_part_left_off_is_in_neither_file(tmp_path, monkeypatch):
+    """C2 has an LCSC number, so JLC would fit it if either file named it."""
+    run = _tool(monkeypatch, _B())
+    out = asyncio.run(run(str(tmp_path), not_placed=["c2", "U1"]))
+    assert out["ok"] and out["not_placed"] == ["C2", "U1"] and out["parts"] == 1
+    for path, wanted in ((out["bom_path"], ["100nF", "C1", "C0402", "C307331"]),
+                         (out["cpl_path"], ["C1", "2.5400mm", "0.0000mm", "Bottom", "90"])):
+        rows = list(csv.reader(open(path, encoding="utf-8")))
+        assert rows[1:] == [wanted]
+
+
+def test_a_name_that_is_not_on_the_board_refuses(tmp_path, monkeypatch):
+    run = _tool(monkeypatch, _B())
+    out = asyncio.run(run(str(tmp_path), not_placed=["C22", "U1"]))
+    assert not out["ok"] and out["not_on_the_board"] == ["C22"]
+    out = asyncio.run(run(str(tmp_path), not_placed=["C1", "C2", "U1"]))
+    assert not out["ok"] and "every part" in out["reason"]
+    assert not list(tmp_path.glob("*.csv"))
