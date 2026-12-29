@@ -265,7 +265,7 @@ class _Bridge:
             key = "tracks" if command.endswith("tracks") else "vias"
             return {"placed": len(params[key].split("|")), "failed": 0}
         if command == "pcb.repour_polygons":
-            return {"success": True}
+            return {"repoured": True, "rebuilt": 1, "shelved": 0, "failed": 0}
         raise AssertionError(command)
 
 
