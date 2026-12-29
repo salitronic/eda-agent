@@ -20222,6 +20222,17 @@ End;
 
 
 
+{..............................................................................}
+{ PcbArcSweep - degrees counter-clockwise from the start angle to the end, in }
+{ (0, 360]: 315 to 45 is 90, not 270, and equal angles are a full circle.     }
+{..............................................................................}
+Function PcbArcSweep(StartAngle : Double; EndAngle : Double) : Double;
+Begin
+    Result := EndAngle - StartAngle;
+    While Result <= 0 Do Result := Result + 360;
+    While Result > 360 Do Result := Result - 360;
+End;
+
 { PCB_GetDifferentialPairs                                                     }
 {                                                                              }
 { Enumerate every IPCB_DifferentialPair on the active PCB and report per-pair }
@@ -20271,8 +20282,7 @@ Function PCB_GetDifferentialPairs(Params : String; RequestId : String) : String;
                     Else If Prim.ObjectId = eArcObject Then
                     Begin
                         Arc := Prim;
-                        SweepDeg := Abs(Arc.EndAngle - Arc.StartAngle);
-                        If SweepDeg > 360 Then SweepDeg := SweepDeg - 360;
+                        SweepDeg := PcbArcSweep(Arc.StartAngle, Arc.EndAngle);
                         Total := Total + (SweepDeg / 360.0) * 2.0 * 3.14159265358979 *
                                           CoordToMilsF(Arc.Radius);
                     End;
@@ -29114,7 +29124,8 @@ Begin
                     Else
                     Begin
                         Arc := Prim;
-                        LenMils := LenMils + CoordToMilsF(Arc.Radius) * Abs(Arc.EndAngle - Arc.StartAngle) * 3.14159265358979 / 180;
+                        LenMils := LenMils + CoordToMilsF(Arc.Radius)
+                            * PcbArcSweep(Arc.StartAngle, Arc.EndAngle) * 3.14159265358979 / 180;
                     End;
                 End;
             End;
