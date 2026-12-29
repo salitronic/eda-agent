@@ -2908,11 +2908,14 @@ def register_project_tools(mcp):
     # "produced" means. Defined after proj_run_outjob in this scope, which
     # is fine: the tools look these up when they are CALLED, by which time
     # registration has finished.
-    def _scan_output_dir(output_dir, started_at, fresh_window_seconds):
+    def _scan_output_dir(output_dir, started_at, fresh_window_seconds, claimed=None):
         """(exists, files) for one container's output directory.
 
         ``files`` is every file under it, each flagged ``newly_produced``
         when its mtime is at or after the run start less the window.
+        ``claimed`` holds what the containers before this one wrote, path to
+        (mtime, size): containers that share a folder run within the window
+        of each other, and a file untouched since is the earlier one's.
         """
         from pathlib import Path
 
@@ -2932,8 +2935,32 @@ def register_project_tools(mcp):
                 continue
             files.append({"path": str(f), "size": st.st_size,
                           "modified_at": st.st_mtime,
-                          "newly_produced": st.st_mtime >= cutoff})
+                          "newly_produced": st.st_mtime >= cutoff and
+                          (claimed or {}).get(str(f)) != (st.st_mtime, st.st_size)})
         return True, files
+
+    def _claim(claimed, files):
+        """Note a container's own files, so that no later one is credited with them."""
+        claimed.update((f["path"], (f["modified_at"], f["size"]))
+                       for f in files if f["newly_produced"])
+
+    def _containers_short(containers, results):
+        """What went wrong with each container that should have written a file.
+
+        A Printer container and one without outputs write none by design:
+        Altium's own fabrication OutJob starts with a "Print Job".
+        """
+        by_name = {r["container"]: r for r in results}
+        short = []
+        for c in containers:
+            c = c if isinstance(c, dict) else {"name": str(c)}
+            name = c.get("name")
+            writes = (str(c.get("type") or "").lower() != "printer"
+                      and c.get("outputs") != [])
+            result = by_name.get(name)
+            if name and writes and not (result and result["ok"]):
+                short.append(f"{name}: {(result or {}).get('reason') or 'not run'}")
+        return short
 
     def _drill_report_duplicates(paths):
         """Each fresh NC drill report that lists holes at the same point.
@@ -2960,7 +2987,7 @@ def register_project_tools(mcp):
                 found.append({"report": str(p), "count": sum(counts) or 1})
         return found
 
-    def _judge_outjob_run(run, started_at, fresh_window_seconds):
+    def _judge_outjob_run(run, started_at, fresh_window_seconds, claimed=None):
         """A run reply with ``success`` decided by what was written.
 
         The handler reports only that the process was issued. Anything
@@ -2971,7 +2998,7 @@ def register_project_tools(mcp):
         out = dict(run)
         out_dir = run.get("output_dir") or ""
         exists, files = _scan_output_dir(out_dir, started_at,
-                                         fresh_window_seconds)
+                                         fresh_window_seconds, claimed)
         fresh = [f["path"] for f in files if f["newly_produced"]]
         out["output_dir_exists"] = exists
         out["files_written"] = len(fresh)
@@ -3060,7 +3087,9 @@ def register_project_tools(mcp):
             overwrite: as proj_run_outjob.
 
         Returns:
-            Dict with ``ok``, ``outjob_path``, ``containers_run``
+            Dict with ``ok`` (every container that writes files did, and
+            its result is ok; ``reason`` names the others),
+            ``outjob_path``, ``containers_run``
             (list of container names), ``results`` (per-container
             dicts each with ``container``, ``container_type``,
             ``output_dir``, ``ok``, ``files``).
@@ -3089,6 +3118,7 @@ def register_project_tools(mcp):
             return {"ok": False, "containers_run": [], "results": [], **refusal}
 
         per_container: list[dict[str, Any]] = []
+        claimed: dict[str, tuple] = {}
         for c in containers:
             name = c.get("name") if isinstance(c, dict) else str(c)
             if not name:
@@ -3107,11 +3137,12 @@ def register_project_tools(mcp):
                                   "and run again (not run)"})
                     continue
             run = await _send_run(bridge, params, 300.0, folder, overwrite)
-            judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
+            judged = _judge_outjob_run(run, started_at, fresh_window_seconds, claimed)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
             exists, files = _scan_output_dir(out_dir, started_at,
-                                             fresh_window_seconds)
+                                             fresh_window_seconds, claimed)
+            _claim(claimed, files)
             entry: dict[str, Any] = {
                 "container": name,
                 # From what was written, not from the handler, which
@@ -3134,13 +3165,14 @@ def register_project_tools(mcp):
         produced = [r for r in per_container if r["ok"]]
         names = [c.get("name") if isinstance(c, dict) else str(c)
                  for c in containers]
+        short = _containers_short(containers, per_container)
         return {
-            "ok": bool(produced),
+            "ok": bool(produced) and not short,
             "not_run": names[len(per_container):],
             "containers_with_output": len(produced),
-            "reason": "" if produced else (
-                "no container wrote a file under its output_dir; each "
-                "result says what was checked"),
+            "reason": ("no container wrote a file under its output_dir; each "
+                       "result says what was checked") if not produced
+            else "; ".join(short),
             "outjob_path": (
                 (per_container[0].get("output_dir") if per_container else "")
                 if not outjob_path else outjob_path
@@ -3185,7 +3217,9 @@ def register_project_tools(mcp):
         Returns:
             {"ok", "outjob_path", "containers_run", "results" (per-container
              with output_dir + files), "extras" (step/dxf results),
-             "all_files" (flat list of newly-produced file paths)}.
+             "all_files" (flat list of newly-produced file paths)}. ``ok``
+            needs every container that writes files to be ok; ``reason``
+            names those that are not.
         """
         from pathlib import Path
         import time as _time
@@ -3214,6 +3248,7 @@ def register_project_tools(mcp):
             return {"ok": False, "containers_run": [], "results": [], **refusal}
         per_container: list[dict[str, Any]] = []
         all_files: list[str] = []
+        claimed: dict[str, tuple] = {}
         for c in containers:
             name = c.get("name") if isinstance(c, dict) else str(c)
             if not name:
@@ -3232,11 +3267,12 @@ def register_project_tools(mcp):
                                   "and run again (not run)"})
                     continue
             run = await _send_run(bridge, params, 300.0, folder, overwrite)
-            judged = _judge_outjob_run(run, started_at, fresh_window_seconds)
+            judged = _judge_outjob_run(run, started_at, fresh_window_seconds, claimed)
             judged = judged if isinstance(judged, dict) else {}
             out_dir = judged.get("output_dir")
             exists, files = _scan_output_dir(out_dir, started_at,
-                                             fresh_window_seconds)
+                                             fresh_window_seconds, claimed)
+            _claim(claimed, files)
             all_files.extend(f["path"] for f in files if f["newly_produced"])
             entry: dict[str, Any] = {
                 "container": name,
@@ -3291,12 +3327,14 @@ def register_project_tools(mcp):
                 "project.export_dxf", {}, timeout=120.0
             )
 
+        short = _containers_short(containers, per_container)
         return {
-            "ok": bool(all_files),
-            "reason": "" if all_files else (
-                "no container wrote a file under its output_dir, so there "
-                "is no fabrication package; each result says what was "
-                "checked"),
+            "ok": bool(all_files) and not short,
+            "reason": ("no container wrote a file under its output_dir, so "
+                       "there is no fabrication package; each result says "
+                       "what was checked") if not all_files
+            else ("the package is not complete: " + "; ".join(short)) if short
+            else "",
             "outjob_path": outjob_path,
             "containers_run": [r["container"] for r in per_container],
             "results": per_container,
