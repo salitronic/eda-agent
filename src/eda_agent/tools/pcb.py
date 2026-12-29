@@ -7042,7 +7042,8 @@ def register_pcb_tools(mcp):
             ``restored``, ``components_requested`` vs
             ``components_matched``, ``pads_changed``,
             ``pads_skipped_through_hole``, ``items``; a dry run gives
-            ``designators`` and ``source``; a refused restore gives
+            ``designators`` and ``source``; a refused restore, or a
+            variant whose parts could not be checked, gives
             {"ok": False, "reason"} and touches nothing.
         """
         bridge = get_bridge()
@@ -7079,15 +7080,30 @@ def register_pcb_tools(mcp):
                      for i in items if isinstance(i, dict)]
             names = [n for n in names if n]
             variant = str((found or {}).get("variant", ""))
+            if not names and variant and (found or {}).get("checked") == 0:
+                # The audit answers an empty list when it had no compiled
+                # component to look at, the same list as a full build.
+                return {
+                    "ok": False,
+                    "source": source,
+                    "variant": variant,
+                    "reason": f"no component could be checked against variant "
+                              f"{variant!r}, so its Not-Fitted parts are not "
+                              "known and nothing was changed. Compile the "
+                              "project (proj_compile) and call again, or pass "
+                              "the designators",
+                }
             if not names:
                 return {
                     "ok": True,
                     "components_matched": 0,
                     "pads_changed": 0,
                     "source": source,
-                    "variant": (found or {}).get("variant", ""),
+                    "variant": variant,
                     "note": "no Not-Fitted components in the current "
-                            "variant; nothing to exclude",
+                            "variant; nothing to exclude" if variant else
+                            "Altium named no current variant, and no component "
+                            "is Not-Fitted without one; nothing to exclude",
                 }
 
         if dry_run:
