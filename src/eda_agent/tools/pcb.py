@@ -11488,8 +11488,8 @@ def register_pcb_tools(mcp):
         Args:
             designators: Comma-separated list of component designators
             axis: "x" or "y" (default "x")
-            start: First position in mils
-            end: Last position in mils
+            start: First position, in the session's unit
+            end: Last position, in the session's unit
 
         Returns:
             Dictionary with distribution result

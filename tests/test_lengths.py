@@ -200,15 +200,22 @@ NOT_LENGTH_NAMES = re.compile(
     r"depth_of_field|offset$|page|seed|level|quality|precision|decimals|sector|"
     r"budget|cost|penalty|^delta$|gain|^dc$|^ac$|^c_|^r_|tol|^font_id|"
     r"part_id|^part$|_parts$|owner|unit$|^set$|^vcc$|^supply|^value$|_value$|span|share|"
-    r"threshold|below$|zones|correction|repeat|start$|end$|first|last|"
+    r"threshold|below$|zones|correction|repeat|first|last|"
     r"^x$|^y$|^width$|^height$|^size$|^radius$|^margin$|^corner_radius$|"
     r"^line_width$|^tolerance$|^gap$|^font_size$|^grid$|^length$|font|"
-    r"^track$|^via$|^visible|^component_[xy]$|electrical_grid|shove|auto_pan|"
+    r"^track$|^via$|^visible$|^visible_big$|^component_[xy]$|electrical_grid|shove|auto_pan|"
     r"pour_redraw|ignore|minimum_pads|^fixed$|^restarts$|^wait|^ripple|"
     r"colou?r|mode|style|orientation|type$|kind$|layers$|revision|^sides$|"
     r"increment|spokes|^symbol$|^entries$|^units$|pins|^f_|supplies|"
     r"^region$|^names_region$|^wires$|^pins$|direction|display|naming|"
     r"multiple|_pair$|_move$")
+
+
+#: Numbers that are not lengths in one tool, under a name that is a length
+#: in another.
+NOT_A_LENGTH_THERE = {
+    ("pcb_renumber_pads", "start"),      # the first pad number
+}
 
 
 def _surface():
@@ -262,6 +269,8 @@ def test_every_numeric_argument_is_a_declared_length_or_plainly_not_one():
             if p.name in keys or p.name in lengths.POINT_KEYS                     or p.name in lengths.LENGTH_DOCUMENTS                     or re.search(r"_(mils?|mm)$", p.name):
                 continue
             if NOT_LENGTH_NAMES.search(p.name):
+                continue
+            if (name, p.name) in NOT_A_LENGTH_THERE:
                 continue
             undeclared.append(f"{name}.{p.name}")
     assert not undeclared, undeclared

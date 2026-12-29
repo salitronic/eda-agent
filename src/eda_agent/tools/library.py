@@ -4085,8 +4085,8 @@ def register_library_tools(mcp):
     async def lib_add_footprint_via(
         x: float,
         y: float,
-        size: float = 40,
-        hole_size: float = 20,
+        size: Optional[float] = None,
+        hole_size: Optional[float] = None,
         footprint_name: str = "",
         units: str = "mil",
         library_path: str = "",
@@ -4118,8 +4118,9 @@ def register_library_tools(mcp):
         params: dict[str, Any] = {
             "x": format_length(x),
             "y": format_length(y),
-            "size": format_length(size),
-            "hole_size": format_length(hole_size),
+            "size": format_length(length_in(units, 40) if size is None else size),
+            "hole_size": format_length(
+                length_in(units, 20) if hole_size is None else hole_size),
         }
         if footprint_name:
             params["footprint_name"] = footprint_name
@@ -4132,8 +4133,8 @@ def register_library_tools(mcp):
     @mcp.tool()
     async def lib_add_footprint_vias(
         vias: list[dict[str, Any]],
-        size: float = 40,
-        hole_size: float = 20,
+        size: Optional[float] = None,
+        hole_size: Optional[float] = None,
         footprint_name: str = "",
         units: str = "mil",
         library_path: str = "",
@@ -4173,7 +4174,9 @@ def register_library_tools(mcp):
         refusal = _units_refusal(units)
         if refusal:
             return refusal
-        payload, problems = _vias_payload(vias, size, hole_size)
+        payload, problems = _vias_payload(
+            vias, length_in(units, 40) if size is None else size,
+            length_in(units, 20) if hole_size is None else hole_size)
         if not payload:
             return {"error": "No valid vias", "added": 0,
                     "total": len(vias or []), "refused": problems}
