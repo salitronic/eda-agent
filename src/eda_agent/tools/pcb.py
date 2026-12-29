@@ -7645,7 +7645,10 @@ def register_pcb_tools(mcp):
         Returns:
             Dictionary with "layers" array (each with name, order,
             copper_thickness_mils, dielectric_type, dielectric_height_mils,
-            dielectric_constant), "layer_count", and "board_name"
+            dielectric_constant), "layer_count", and "board_name". The
+            dielectric is everything down to the next copper when
+            ``dielectrics_from`` is given: dielectric_plies says how many
+            layers it sums and dielectric_materials of what, when several.
         """
         from ..bridge.stackup import layer_stackup
         return await layer_stackup(get_bridge())

@@ -90,7 +90,7 @@ def format_stackup_csv(stackup: dict[str, Any]) -> str:
                 dtype or "",
                 _mil(d_height),
                 _mm(d_height),
-                "" if er in (None, "") else f"{float(er):.3f}",
+                "" if er in (None, "", 0) else f"{float(er):.3f}",
             ]))
 
     return "\n".join(lines) + "\n"
