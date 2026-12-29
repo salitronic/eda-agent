@@ -60,6 +60,8 @@ class ValidationReport:
     errors: list[Issue] = field(default_factory=list)
     warnings: list[Issue] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # The reads that gave no answer. A report with any is not a pass.
+    unread: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -68,6 +70,7 @@ class ValidationReport:
             "errors": [e.to_dict() for e in self.errors],
             "warnings": [w.to_dict() for w in self.warnings],
             "notes": list(self.notes),
+            "unread": list(self.unread),
         }
 
 
@@ -128,6 +131,38 @@ def _ingest_messages(report: ValidationReport, raw: Any) -> None:
                 sheet=str(msg.get("source") or "") or None,
             ),
         )
+
+
+def _ingest_erc(report: ValidationReport, raw: Any) -> bool:
+    """Map generic.run_erc's violations into Issue records.
+
+    True when the reply holds the list. Its ``level`` is the only place the
+    severity comes from: project.get_messages reads the same violations and
+    sends none, so an ERC error arrived there as information.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("violations"), list):
+        return False
+    for v in raw["violations"]:
+        if not isinstance(v, dict) or v.get("suppressed"):
+            continue
+        level = str(v.get("level") or "").strip().lower()
+        if level == "no_report":
+            continue
+        related = [o for o in v.get("related_objects") or [] if isinstance(o, dict)]
+        text = ": ".join(dict.fromkeys(
+            t for t in (str(v.get(k) or "").strip() for k in ("description", "detail")) if t))
+        _bucket(report, Issue(
+            category="erc",
+            severity="warning" if level == "warning" else "error",
+            text=text or "ERC violation without a text",
+            sheet=next((str(o["document"]) for o in related if o.get("document")), None),
+        ))
+    return True
+
+
+def _same_path(a: Any, b: Any) -> bool:
+    norm = lambda p: str(p or "").strip().replace("/", "\\").lower()
+    return norm(a) == norm(b)
 
 
 def _check_atomic_parts(plan: Any) -> list[Issue]:
@@ -230,7 +265,7 @@ def validate(
 
     Returns:
         ValidationReport with passed=True iff there are zero error-level
-        issues.
+        issues and every read gave an answer (``unread`` names the others).
     """
     report = ValidationReport(project_path=project_path)
 
@@ -242,22 +277,47 @@ def validate(
     if project_path:
         project_param["project_path"] = project_path
 
+    erc_read = False
     if not skip_erc:
+        # ERC takes no project: Altium runs it on the focused one.
+        focused = project_path
+        if project_path:
+            try:
+                focused = (bridge.send_command("project.get_focused", {}) or {}).get(
+                    "project_path")
+            except Exception as exc:
+                focused = None
+                report.notes.append(f"get_focused failed: {exc}")
+        if not _same_path(focused, project_path):
+            report.unread.append("erc")
+            report.notes.append(
+                f"ERC was not run: it checks the focused project ({focused or 'none'}), "
+                f"not {project_path}. Bring one of its sheets forward and run again")
+        else:
+            try:
+                erc_read = _ingest_erc(
+                    report, bridge.send_command("generic.run_erc", {"limit": "0"}))
+                if not erc_read:
+                    report.notes.append("run_erc sent no violation list")
+            except Exception as exc:
+                report.notes.append(f"run_erc failed: {exc}")
+            if not erc_read:
+                report.unread.append("erc")
+
+    if not erc_read:
+        # The same violations, without their severity.
         try:
-            bridge.send_command("generic.run_erc", {})
+            messages = bridge.send_command("project.get_messages", project_param)
+            _ingest_messages(report, messages)
         except Exception as exc:
-            report.notes.append(f"run_erc failed: {exc}")
+            report.unread.append("messages")
+            report.notes.append(f"get_messages failed: {exc}")
 
     try:
-        messages = bridge.send_command("project.get_messages", project_param)
-        _ingest_messages(report, messages)
-    except Exception as exc:
-        report.notes.append(f"get_messages failed: {exc}")
-
-    try:
-        unconnected = bridge.send_command("generic.get_unconnected_pins", {})
+        unconnected = bridge.send_command("generic.get_unconnected_pins", project_param)
         _ingest_unconnected_pins(report, unconnected)
     except Exception as exc:
+        report.unread.append("unconnected_pins")
         report.notes.append(f"get_unconnected_pins failed: {exc}")
 
     # Atomic-parts contract: pure-Python, no Altium round-trip. Adds
@@ -267,5 +327,5 @@ def validate(
         for issue in _check_atomic_parts(plan):
             _bucket(report, issue)
 
-    report.passed = len(report.errors) == 0
+    report.passed = not report.errors and not report.unread
     return report

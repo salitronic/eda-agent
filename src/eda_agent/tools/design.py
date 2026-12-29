@@ -2378,12 +2378,15 @@ def register_design_tools(mcp) -> None:
 
         Args:
             project_path: Optional absolute path to a .PrjPcb. If omitted,
-                uses the focused project.
+                uses the focused project. ERC runs on the focused project
+                only: naming another leaves it in ``unread``.
 
         Returns:
             ValidationReport dict: ``{passed, project_path, errors,
-            warnings, notes}`` where each error/warning is an Issue with
-            ``{category, severity, text, refdes, pin, net, sheet}``.
+            warnings, notes, unread}`` where each error/warning is an Issue
+            with ``{category, severity, text, refdes, pin, net, sheet}``.
+            ``passed`` needs no error and an answer to every read;
+            ``unread`` names those without one.
         """
         report = run_validate(project_path)
         return report.to_dict()
