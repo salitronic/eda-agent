@@ -12,6 +12,9 @@ import difflib
 import re
 from typing import Any, Iterable
 
+#: Words too far from the key they stand for to be matched by spelling.
+_MEANT = {"rot": "rotation", "width": "x_size", "height": "y_size"}
+
 _UNIT = re.compile(r"_(mils|mil|mm)$")
 
 
@@ -30,9 +33,11 @@ def unread_keys(items: Any, known: Iterable[str], name: str) -> str:
         for key in unread:
             stem = _UNIT.sub("", key)
             if stem != key and stem in known:
-                said.append(f"{key} (give {stem}, in the call's unit)")
+                said.append(f"{key} ({stem} with a unit in its name: give {stem}, "
+                            "in the call's unit)")
                 continue
-            near = difflib.get_close_matches(key, sorted(known), n=1, cutoff=0.5)
+            near = ([_MEANT[key]] if _MEANT.get(key) in known else
+                    difflib.get_close_matches(key, sorted(known), n=1, cutoff=0.6))
             said.append(f"{key} (did you mean {near[0]}?)" if near else key)
         who = str(item.get("designator") or "").strip()
         return (f"{name}[{i}]{f' ({who})' if who else ''} has a key this tool does "

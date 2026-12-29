@@ -55,7 +55,7 @@ def call(monkeypatch):
 PART = {"footprint": "R", "library_path": "a.PcbLib"}
 CASES = [
     ("lib_add_footprint_pads", "pads", {"designator": "1", "x_mm": 1, "y_mm": 2}, "give x,"),
-    ("lib_add_footprint_pads", "pads", {"designator": "1", "width": 24, "height": 30}, "width"),
+    ("lib_add_footprint_pads", "pads", {"designator": "1", "width": 24, "height": 30}, "width (did you mean x_size?)"),
     ("lib_add_footprint_tracks", "tracks",
      {"x1": 0, "y1": 0, "x2": 1, "y2": 0, "width_mm": 0.1}, "give width,"),
     ("pcb_import_placement", "placements", {"designator": "U1", "x_mils": 10}, "give x,"),
@@ -120,3 +120,34 @@ def test_an_entry_left_out_is_named(call, tool, name, good, empty):
 def test_an_item_that_is_no_object_is_refused():
     assert "pads[1] is not an object" in unread_keys([{"x": 1}, 3], {"x"}, "pads")
     assert unread_keys([], {"x"}, "pads") == unread_keys(None, {"x"}, "pads") == ""
+
+
+@pytest.mark.parametrize("tool, name, item", [
+    ("pcb_import_placement", "placements", {
+        "designator": "U1", "footprint": "SOT23", "comment": "LDO", "x": 1, "y": 2,
+        "rotation": 90, "layer": "TopLayer", "side": "top"}),
+    ("lib_add_footprint_tracks", "tracks", {
+        "layer": "TopOverlay", "layer_id": 33, "x1": 0, "y1": 0, "x2": 1, "y2": 0,
+        "width": 5, "selected": False, "keepout": False}),
+])
+def test_what_the_matching_read_gives_goes_back_in(call, tool, name, item):
+    """An export entry and a track as lib_get_footprint_primitives lists it."""
+    out, sent = call(tool, **{name: [item]})
+    assert len(sent) == 1, out
+
+
+@pytest.mark.parametrize("more", [{}, {"shape": "custom", "outline": [[0, 0], [9, 0], [9, 9]]}])
+def test_a_pad_may_be_named_with_name(call, more):
+    out, sent = call("lib_add_footprint_pads", pads=[
+        {"name": "7", "x": 0, "y": 0, "x_size": 5, "y_size": 5, **more}])
+    assert len(sent) == 1 and "designator=7" in sent[0][1]["pads"].replace("==", "="), out
+
+
+@pytest.mark.parametrize("tool, name, empty", [
+    ("pcb_import_placement", "placements", {"x": 1}),
+    ("pcb_move_components", "moves", {"designator": "U2"}),
+    ("pcb_place_components", "placements", {"footprint": "R"}),
+])
+def test_when_every_entry_is_left_out_they_are_named_too(call, tool, name, empty):
+    out, sent = call(tool, **{name: [empty, empty]})
+    assert sent == [] and out["skipped"] == [0, 1]

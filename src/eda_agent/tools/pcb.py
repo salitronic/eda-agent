@@ -52,7 +52,8 @@ _LABEL_FIELDS = ("shown", "layer", "height", "stroke", "angle", "mirror", "x", "
 
 #: What each list of a tool is read for; another key refuses the call.
 _MOVE_KEYS = frozenset({"designator", "x", "y", "rotation"})
-_IMPORT_KEYS = _MOVE_KEYS | {"side", "layer"}
+#: footprint and comment come with pcb_export_coordinates and change nothing.
+_IMPORT_KEYS = _MOVE_KEYS | {"side", "layer", "footprint", "comment"}
 _PLACED_PAD_KEYS = frozenset({"x", "y", "rotation", "name", "layer", "net"})
 _PART_KEYS = frozenset({
     "footprint", "library_path", "lib_reference", "designator", "comment",
@@ -4543,7 +4544,8 @@ def register_pcb_tools(mcp):
             ops.append(f"{desig},{x_str},{y_str},{rot_str}")
 
         if not ops:
-            return {"error": "No valid moves provided", "moves_applied": 0}
+            return {"error": "No valid moves provided", "moves_applied": 0,
+                    "skipped": skipped}
 
         bridge = get_bridge()
         result = await bridge.send_command_async(
@@ -4683,7 +4685,8 @@ def register_pcb_tools(mcp):
             layer_str = str(layer) if layer else ""
             ops.append(f"{desig},{x_str},{y_str},{rot_str},{layer_str}")
         if not ops:
-            return {"error": "No valid placements provided", "applied": 0}
+            return {"error": "No valid placements provided", "applied": 0,
+                    "skipped": skipped}
         bridge = get_bridge()
         result = await bridge.send_command_async(
             "pcb.import_placement", {"placements": "|".join(ops)}
@@ -11502,7 +11505,7 @@ def register_pcb_tools(mcp):
 
         if not recs:
             return {"error": "No valid placements (need footprint + "
-                    "library_path)", "placed": 0}
+                    "library_path)", "placed": 0, "skipped": skipped}
 
         bridge = get_bridge()
         result = await bridge.send_command_async(

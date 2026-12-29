@@ -975,13 +975,16 @@ def _unread_footprint(name: str, reason: str, code: str) -> dict[str, Any]:
 _OPTIONAL_PAD_LENGTHS = ("hole_length", "paste_expansion", "mask_expansion")
 
 #: What a pad and a track of a footprint are read for, custom copper too.
+#: ``name`` stands for a pad's designator. ``layer_id`` and ``selected`` come
+#: with a track from lib_get_footprint_primitives and change nothing.
 _FOOTPRINT_PAD_KEYS = frozenset({
-    "designator", "x", "y", "x_size", "y_size", "hole_size", "shape",
+    "designator", "name", "x", "y", "x_size", "y_size", "hole_size", "shape",
     "corner_radius", "corner_radius_length", "inside_radius", "outline",
     "rotation", "layer", "hole_rotation", "plated", "unnumbered",
     *_OPTIONAL_PAD_LENGTHS})
 _FOOTPRINT_TRACK_KEYS = frozenset({
-    "x1", "y1", "x2", "y2", "width", "layer", "keepout", "keepout_for"})
+    "x1", "y1", "x2", "y2", "width", "layer", "keepout", "keepout_for",
+    "layer_id", "selected"})
 
 
 def _outline_fields(pts: Any) -> tuple[str, str]:
@@ -4697,6 +4700,8 @@ def register_library_tools(mcp):
         if unread:
             return {"ok": False, "error": "UNREAD_KEYS", "reason": unread,
                     "added": 0, "total": len(pads)}
+        pads = [{**p, "designator": p["name"]}
+                if p.get("name") and not p.get("designator") else p for p in pads]
         grouped = _grouped_designators(pads)
         if grouped:
             return {"ok": False, "reason": "one pad per designator; split these: "
