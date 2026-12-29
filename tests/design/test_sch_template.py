@@ -179,3 +179,29 @@ def test_parts_spaced_apart_draw_no_text_warning():
         {"designator": "R2", "lib_reference": "R", "x": 3000, "y": 3000, "value": "10k"}]},
         pins)
     assert not _texts(d), _texts(d)
+
+
+def _two_pieces(**more):
+    """R1-R2 and R3-R4 wired, far apart, both wires called VOUT."""
+    pins = _pins(R1=(PASSIVE, 1000, 1000, 0), R2=(PASSIVE, 2000, 1000, 0),
+                 R3=(PASSIVE, 1000, 3000, 0), R4=(PASSIVE, 2000, 3000, 0))
+    return st.build({
+        "parts": [{"designator": r} for r in ("R1", "R2", "R3", "R4")],
+        "wires": [{"net": "VOUT", "path": ["R1.2", "R2.1"]},
+                  {"net": "VOUT", "path": ["R3.2", "R4.1"]}],
+        "nets": {"VOUT": ["R1.2", "R2.1", "R3.2", "R4.1"]}, **more}, pins)
+
+
+@pytest.mark.parametrize("labels", [[], ["R1.2"]])
+def test_pieces_that_share_only_the_wires_net_are_two_nets(labels):
+    """The wire's net is never drawn, so Altium sees two nets."""
+    d = _two_pieces(labels=[{"net": "VOUT", "at": a} for a in labels])
+    split = next(e for e in d.errors if e["check"] == "split")
+    assert split["where"] == "VOUT"
+    assert split["drawn"] == [["R1.2", "R2.1"], ["R3.2", "R4.1"]]
+
+
+@pytest.mark.parametrize("kind", ["labels", "ports"])
+def test_a_label_or_a_port_on_each_piece_joins_them(kind):
+    d = _two_pieces(**{kind: [{"net": "VOUT", "at": "R1.2"}, {"net": "VOUT", "at": "R3.2"}]})
+    assert d.ok, d.errors

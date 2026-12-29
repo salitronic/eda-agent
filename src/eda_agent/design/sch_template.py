@@ -634,6 +634,22 @@ def _connectivity(d: Drawing, expected: Optional[dict]) -> None:
         if len(ns) > 1:
             d.errors.append({"check": "short", "where": ", ".join(sorted(ns)),
                              "detail": "these nets are joined on the sheet"})
+    # A wire's "net" is the plan's word for it and is not drawn, so two
+    # pieces that share only that are two nets in Altium.
+    pieces: dict[str, set] = {}
+    for root, ns in group_names.items():
+        for n in ns:
+            pieces.setdefault(n, set()).add(root)
+    pins_of: dict[Any, list[str]] = {}
+    for p in all_pins:
+        pins_of.setdefault(u.find(("pin", p.designator, p.number)), []).append(
+            f"{p.designator}.{p.number}")
+    for n, roots in pieces.items():
+        if len(roots) > 1:
+            d.errors.append({"check": "split", "where": n,
+                             "detail": f"{n} is drawn in {len(roots)} pieces that nothing "
+                                       "joins: put a port or a label on each",
+                             "drawn": sorted(sorted(pins_of.get(r, [])) for r in roots)})
 
     # Dangling wire ends.
     port_pts = {(o["x"], o["y"]) for o in d.ports + d.labels}
@@ -815,10 +831,19 @@ def merge_plan(template: dict, plan: Any, sheet: str = "") -> tuple[dict, dict, 
         notes.append({"level": "warning", "check": "plan", "where": ", ".join(missing),
                       "detail": "plan parts this template does not draw"})
     nets = dict(template.get("nets") or {})
+    named = {str(o.get("net", "")) for key in ("ports", "labels")
+             for o in template.get(key) or []}
+    leaving = []
     for net in plan.nets:
         pins = [f"{r.refdes}.{r.pin}" for r in net.pins if r.refdes in drawn]
         if pins:
             nets[net.name] = pins
+            if len(pins) < len(net.pins) and net.name not in named:
+                leaving.append(net.name)
+    if leaving:
+        notes.append({"level": "warning", "check": "plan", "where": ", ".join(sorted(leaving)),
+                      "detail": "these nets have pins this template does not draw, and it puts "
+                                "no port or label on them: they end here until one is placed"})
     merged["nets"] = nets
     bom = _bom_lookup(plan)
     stamps = {ref: _part_parameters(by_ref[ref], bom) for ref in drawn if ref in by_ref}
