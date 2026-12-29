@@ -1500,6 +1500,17 @@ def _pours_without_copper(result: Any) -> Any:
     return result
 
 
+def _same_place(a: dict, b: dict) -> bool:
+    """Whether two pcb.get_components rows share one position, side and rotation."""
+    if any(c.get(k) is None for c in (a, b) for k in ("x", "y")):
+        return False
+    turn = (float(a.get("rotation") or 0) - float(b.get("rotation") or 0)) % 360
+    return (abs(float(a["x"]) - float(b["x"])) < 0.01
+            and abs(float(a["y"]) - float(b["y"])) < 0.01
+            and a.get("layer") == b.get("layer")
+            and min(turn, 360 - turn) < 0.01)
+
+
 def _pour_params(index: Optional[int], name: str) -> dict[str, Any]:
     """The bridge's pour selector: index and / or the trimmed name."""
     ask: dict[str, Any] = {}
@@ -6080,8 +6091,11 @@ def register_pcb_tools(mcp):
         """Clone placement from source components onto destination components.
 
         Copies layer, X, Y and rotation, and optionally the designator
-        and comment text placement. For repeated channels: lay out one,
-        then map it onto the next, e.g. ``{"R1": "R11", "U1": "U2"}``.
+        and comment text placement, e.g. ``{"R1": "R11", "U1": "U2"}``.
+        The position is copied as it is, so each destination lands ON its
+        source: move the group afterwards. For a repeated channel,
+        ``pcb_replicate_layout`` with ``move_components=True`` places the
+        copy beside it.
 
         Args:
             mapping: ``{source_designator: dest_designator}``. Each
@@ -6129,10 +6143,12 @@ def register_pcb_tools(mcp):
         copied (every pad on the net belongs to a mapped part), so shared
         GND or power nets are left alone; ``nets`` overrides that.
 
-        The destination parts must already sit like the source (run
-        ``pcb_copy_component_placement`` first, or pass
-        ``move_components=True``); ``congruence_warnings`` counts those
-        that don't.
+        Put the first pair's destination where the copy goes. The other
+        destination parts must already sit like the source, or pass
+        ``move_components=True`` to place them;
+        ``congruence_warnings`` counts those that don't. Refused
+        (``ZERO_TRANSFORM``) while the first pair's parts share one
+        position and rotation: the copy would land on the source.
 
         Args:
             mapping: ``{source_designator: dest_designator}``; include
@@ -6143,7 +6159,9 @@ def register_pcb_tools(mcp):
 
         Returns:
             ``copied``, ``net_assigned``, ``internal_nets``,
-            ``shared_nets_skipped``, ``congruence_warnings``, ``notes``.
+            ``shared_nets_skipped``, ``congruence_warnings``, ``notes``;
+            ``pairs_not_found`` lists pairs left out because a part is not
+            on the board.
         """
         if not mapping:
             return {"copied": 0, "error": "mapping is empty"}
@@ -6154,7 +6172,24 @@ def register_pcb_tools(mcp):
         if move_components:
             args["move_components"] = "true"
         bridge = get_bridge()
-        return await bridge.send_command_async("pcb.replicate_layout", args)
+        board = await bridge.send_command_async("pcb.get_components", {}, timeout=120.0)
+        parts = {str(c.get("designator") or "").strip().casefold(): c
+                 for c in board.get("components") or []}
+        pairs_found = [(s, d, parts.get(str(s).strip().casefold()),
+                        parts.get(str(d).strip().casefold()))
+                       for s, d in mapping.items()]
+        src, dst, src_part, dst_part = pairs_found[0]
+        if src_part and dst_part and _same_place(src_part, dst_part):
+            return {"copied": 0, "error": "ZERO_TRANSFORM", "reason":
+                    f"{dst} is at the position and rotation of {src}, so the "
+                    "copy would land on the source routing with other nets. "
+                    f"Move {dst} to where the copy goes and pass "
+                    "move_components=True; nothing was changed"}
+        result = await bridge.send_command_async("pcb.replicate_layout", args)
+        missing = [f"{s}={d}" for s, d, a, b in pairs_found if not (a and b)]
+        if missing and isinstance(result, dict):
+            result["pairs_not_found"] = missing
+        return result
 
     @mcp.tool()
     async def pcb_filter_variant_components(
