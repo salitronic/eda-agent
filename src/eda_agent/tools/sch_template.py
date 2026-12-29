@@ -425,7 +425,8 @@ def register_sch_template_tools(mcp):
             grid: grid in mils for the off-grid check.
             plan_json: the DesignPlan, as for sch_preview_template. Its
                 Value, Manufacturer, Manufacturer Part Number and
-                Footprint are stamped on every drawn part.
+                Footprint are stamped on every drawn part; a part that does
+                not take its Footprint fails the draw, unsaved.
             sheet: the plan sheet this template draws.
             template_path: a JSON file holding the template, instead of
                 passing it inline.
@@ -600,6 +601,18 @@ def register_sch_template_tools(mcp):
             out["ok"] = False
             out["errors"] = out["errors"] + [
                 f"{k}: not all placed ({counts[k]})" for k in failed]
+        # The bridge lists these beside failed: 0.
+        bare = sorted(set((counts.get("values") or {}).get("footprints_not_applied")
+                          or []))
+        if bare:
+            failed.append("values")
+            out["ok"] = False
+            out["errors"] = out["errors"] + [
+                f"{', '.join(bare)}: the plan's footprint was not taken (the symbol "
+                "may have no footprint model: lib_link_footprint). The sheet is "
+                "drawn and not saved: set the footprint on the placed part "
+                "(sch_set_components_parameters) and save, or close without "
+                "saving and draw again."]
         if plan_notes:
             out["plan_notes"] = plan_notes
         if not failed:
