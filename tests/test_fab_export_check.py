@@ -94,7 +94,7 @@ def test_nothing_reads_the_outjob_or_project_file_itself():
     assert "open(" not in src and "configparser" not in src and "read_text" not in src
 
 
-def _tools(monkeypatch, stats, checks_off=""):
+def _tools(monkeypatch, stats, checks_off="", boards=(_BOARD,), plots=()):
     from eda_agent import preferences
     from eda_agent.tools import project as proj
 
@@ -115,8 +115,11 @@ def _tools(monkeypatch, stats, checks_off=""):
                                      {"project_path": r"C:\work\Board.PrjPcb"}]}
             if command == "project.get_documents":
                 if params["project_path"].startswith(r"C:\work"):
-                    return [{"file_path": _BOARD}, {"file_path": _JOB}]
+                    return [{"file_path": p} for p in (*boards, _JOB)]
                 return [{"file_path": r"C:\other\Other.PcbDoc"}]
+            if command == "project.outjob_edit":
+                return {"outputers": [{"name": "Gerber Files", "generator": "Gerber",
+                                       "document_path": p} for p in plots]}
             if command in ("pcb.focus_board",):
                 return {"success": True}
             return {"success": True}
@@ -189,6 +192,63 @@ def test_run_all_and_the_fab_package_are_checked_too(monkeypatch, project):
         out = asyncio.run(tools[name](outjob_path=str(project), fab="JLCPCB"))
         assert not out["ok"] and out["check"] == "fab_export", name
         assert not any(c == "project.run_outjob" for c, _ in sent), name
+
+
+_PANEL = r"C:\work\Panel.PcbDoc"
+_OUTJOB_TOOLS = {"proj_run_outjob": {"container_name": "Fabrication"},
+                 "proj_run_outjob_all": {}, "proj_generate_fab_package": {}}
+
+
+@pytest.mark.parametrize("name", _OUTJOB_TOOLS)
+def test_with_two_boards_in_the_project_the_one_plotted_must_be_named(monkeypatch, name):
+    """The first board was checked whichever one the OutJob plotted, so a
+    panel outside the fab's limits passed on the main board's figures."""
+    tools, sent, ran = _tools(monkeypatch, _STATS, boards=(_BOARD, _PANEL))
+    call = {**_OUTJOB_TOOLS[name], "outjob_path": _JOB, "fab": "JLCPCB"}
+    out = asyncio.run(tools[name](**call))
+    assert out["check"] == "fab_export" and "board_path" in out["reason"], out
+    assert _BOARD in out["reason"] and _PANEL in out["reason"]
+    assert not any(c in ("pcb.focus_board", "project.run_outjob") for c, _ in sent)
+
+    out = asyncio.run(tools[name](**call, board_path=_PANEL.upper().replace("\\", "/")))
+    assert out["fab_check"]["board"] == _PANEL
+    assert ("pcb.focus_board", {"board_path": _PANEL}) in sent
+    assert any(c == "project.run_outjob" for c, _ in sent)
+
+
+def _run_two(monkeypatch, plots, **args):
+    tools, sent, ran = _tools(monkeypatch, _STATS, boards=(_BOARD, _PANEL), plots=plots)
+    return asyncio.run(tools["proj_run_outjob"]("Fabrication", outjob_path=_JOB,
+                                                fab="JLCPCB", **args))
+
+
+def test_the_board_the_outjob_names_is_the_one_checked(monkeypatch):
+    assert _run_two(monkeypatch, ["Panel.PcbDoc"])["fab_check"]["board"] == _PANEL
+    out = _run_two(monkeypatch, ["Panel.PcbDoc"], board_path=_BOARD)
+    assert "set to" in out["reason"] and _PANEL in out["reason"]
+
+
+@pytest.mark.parametrize("plots", [[""], ["Panel.PcbDoc", ""], ["Panel.PcbDoc", "Board.PcbDoc"]])
+def test_an_outjob_that_names_none_or_several_boards_asks(monkeypatch, plots):
+    assert "board_path" in _run_two(monkeypatch, plots)["reason"]
+    # A bare file name is enough to answer.
+    out = _run_two(monkeypatch, plots, board_path="Panel.PcbDoc")
+    assert out["fab_check"]["board"] == _PANEL
+
+
+def test_one_board_listed_in_two_cases_is_one_board(monkeypatch):
+    tools, _, _ = _tools(monkeypatch, _STATS, boards=(_BOARD, _BOARD.lower()))
+    out = asyncio.run(tools["proj_run_outjob"]("Fabrication", outjob_path=_JOB, fab="JLCPCB"))
+    assert out["fab_check"]["board"].lower() == _BOARD.lower()
+
+
+def test_a_board_of_another_project_is_not_checked_in_its_place(monkeypatch):
+    tools, sent, ran = _tools(monkeypatch, _STATS)
+    out = asyncio.run(tools["proj_run_outjob"](
+        "Fabrication", outjob_path=_JOB, fab="JLCPCB",
+        board_path=r"C:\other\Other.PcbDoc"))
+    assert not out["success"] and "not a board of" in out["reason"]
+    assert not any(c == "project.run_outjob" for c, _ in sent)
 
 
 def test_a_metric_value_passes_its_imperial_twin_and_a_missing_rule_is_named():

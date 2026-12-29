@@ -2593,6 +2593,7 @@ def register_project_tools(mcp):
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
         overwrite: bool = False,
+        board_path: str = "",
     ) -> dict[str, Any]:
         """Execute a specific output container from an OutJob file.
 
@@ -2633,6 +2634,9 @@ def register_project_tools(mcp):
             overwrite: answer Yes when Altium asks to overwrite an output
                 that is already there (``overwrite_answered``). Off, the
                 question comes back as ``dialog``.
+            board_path: the .PcbDoc the OutJob plots, for the fab check.
+                Needed when its project has more than one; it does not
+                change what the OutJob plots.
 
         Returns:
             ``success``, ``container_name``, ``container_type``,
@@ -2644,7 +2648,8 @@ def register_project_tools(mcp):
 
         bridge = get_bridge()
         refusal, checked = await _fab_gate(bridge, outjob_path, [container_name],
-                                           fab, fab_tier, outer_oz, fab_limits)
+                                           fab, fab_tier, outer_oz, fab_limits,
+                                           board_path)
         if refusal:
             return {"success": False, "container_name": container_name, **refusal}
         params: dict[str, Any] = {"container_name": container_name}
@@ -2695,18 +2700,48 @@ def register_project_tools(mcp):
             return "", f"could not bring {board_path} forward: {e}"
         return board_path, ""
 
-    async def _outjob_board(bridge, outjob_path):
-        """The .PcbDoc of the open project that lists ``outjob_path``, as
-        Altium holds it, or ""."""
+    async def _plotted_boards(bridge, outjob_path, kinds) -> Optional[set[str]]:
+        """The board file names the OutJob's fab outputs are set to, in lower
+        case; None when one names none (the project's default) or it could
+        not be read."""
+        import ntpath
+
         from ..bridge.exceptions import AltiumError
 
+        try:
+            reply = await bridge.send_command_async(
+                "project.outjob_edit", {"outjob_path": outjob_path, "action": "list"})
+        except AltiumError:
+            return None
+        wanted = {str(k).strip().lower() for k in kinds}
+        found = [ntpath.basename(str(o.get("document_path") or "")).lower()
+                 for o in (reply or {}).get("outputers") or [] if isinstance(o, dict)
+                 and wanted & {str(o.get(key) or "").strip().lower()
+                               for key in ("generator", "name")}] \
+            if isinstance(reply, dict) else []
+        if not found or any(not f.endswith(".pcbdoc") for f in found):
+            return None
+        return set(found)
+
+    async def _outjob_board(bridge, outjob_path, board_path="", kinds=()):
+        """``(board, problem)``: the .PcbDoc of the open project that lists
+        ``outjob_path``, as Altium holds it, or ``board_path`` when no such
+        project is found. Of several boards it is the one the OutJob's
+        ``kinds`` outputs are set to; where they name none or several,
+        ``board_path`` must."""
+        import ntpath
+
+        from ..bridge.exceptions import AltiumError
+        from ..bridge.path_spelling import same_file
+
+        named = str(board_path or "").strip()
         want = str(outjob_path or "").lower()
         if not want:
-            return ""
+            return named, ""
         try:
             listing = await bridge.send_command_async("project.get_open_projects", {})
         except AltiumError:
-            return ""
+            return named, ""
         projects = (listing or {}).get("projects") or [] if isinstance(listing, dict) else []
         for proj in projects:
             prj = str((proj or {}).get("project_path") or "")
@@ -2720,9 +2755,32 @@ def register_project_tools(mcp):
             docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
             paths = [str((d or {}).get("file_path") or "") for d in docs if isinstance(d, dict)]
             if any(p.lower() == want for p in paths):
-                boards = [p for p in paths if p.lower().endswith(".pcbdoc")]
-                return boards[0] if boards else ""
-        return ""
+                boards = sorted({ntpath.normcase(p): p for p in paths
+                                 if p.lower().endswith(".pcbdoc")}.values())
+                listed = "; ".join(boards) or "none"
+                plotted = (await _plotted_boards(bridge, outjob_path, kinds)
+                           if len(boards) > 1 else None)
+                if plotted:
+                    own = [b for b in boards if ntpath.basename(b).lower() in plotted]
+                    if named and own and not any(
+                            same_file(b, named) or ntpath.basename(b).lower() == named.lower()
+                            for b in own):
+                        return "", (f"the OutJob's fab outputs are set to "
+                                    f"{'; '.join(own)}, not to {named}")
+                    if not named and len(plotted) == len(own) == 1:
+                        return own[0], ""
+                if named:
+                    mine = [b for b in boards if same_file(b, named)] or [
+                        b for b in boards if ntpath.basename(b).lower() == named.lower()]
+                    if len(mine) != 1:
+                        return "", (f"{named} is not a board of the OutJob's project "
+                                    f"(its boards: {listed})")
+                    return mine[0], ""
+                if len(boards) > 1:
+                    return "", ("the OutJob's project has several boards; name the one "
+                                f"it plots with board_path: {listed}")
+                return (boards[0] if boards else ""), ""
+        return named, ""
 
     async def _board_holes(bridge) -> Optional[list[dict[str, Any]]]:
         """Every drilled via and pad of the focused board, in mm, for the
@@ -2755,7 +2813,7 @@ def register_project_tools(mcp):
         return holes
 
     async def _fab_gate(bridge, outjob_path, containers, fab, fab_tier, outer_oz,
-                        fab_limits=None):
+                        fab_limits=None, board_path=""):
         """``(refusal, note)`` for containers about to write fab files: the
         board checked against ``fab`` first. Nothing to check when no
         container writes a fab output."""
@@ -2787,7 +2845,11 @@ def register_project_tools(mcp):
                         "against its published limits first. Fabs with data: "
                         + ", ".join(v["vendor"] for v in fab_library.list_vendors())
                         + "; or fab 'custom' with fab_limits, your own figures")}, {}
-        board = await _outjob_board(bridge, path)
+        board, problem = await _outjob_board(bridge, path, board_path, kinds)
+        if problem:
+            return {"check": "fab_export", "if_the_user_insists": hint,
+                    "fab_outputs": kinds,
+                    "reason": problem}, {}
         if board:
             try:
                 await bridge.send_command_async("pcb.focus_board", {"board_path": board})
@@ -3041,6 +3103,7 @@ def register_project_tools(mcp):
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
         overwrite: bool = False,
+        board_path: str = "",
     ) -> dict[str, Any]:
         """Run every container in an OutJob and report what each produced.
 
@@ -3057,7 +3120,7 @@ def register_project_tools(mcp):
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing runs
                 when a container writes fab files and the board is
                 outside the fab's limits.
-            overwrite: as proj_run_outjob.
+            overwrite, board_path: as proj_run_outjob.
 
         Returns:
             Dict with ``ok``, ``outjob_path``, ``containers_run``
@@ -3084,7 +3147,7 @@ def register_project_tools(mcp):
         names = [c.get("name") if isinstance(c, dict) else str(c) for c in containers]
         refusal, checked = await _fab_gate(
             bridge, outjob_path or str(listing.get("outjob_path") or ""),
-            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits)
+            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits, board_path)
         if refusal:
             return {"ok": False, "containers_run": [], "results": [], **refusal}
 
@@ -3161,6 +3224,7 @@ def register_project_tools(mcp):
         outer_oz: float = 1.0,
         fab_limits: Optional[dict[str, Any]] = None,
         overwrite: bool = False,
+        board_path: str = "",
     ) -> dict[str, Any]:
         """Generate a fabrication package from an OutJob (Gerbers, NC drill,
         IPC-356, pick-and-place, assembly, BOM) and report every file produced.
@@ -3180,7 +3244,7 @@ def register_project_tools(mcp):
                 container ran still count as newly produced.
             fab, fab_tier, outer_oz: as proj_run_outjob; nothing is
                 generated while the board is outside the fab's limits.
-            overwrite: as proj_run_outjob.
+            overwrite, board_path: as proj_run_outjob.
 
         Returns:
             {"ok", "outjob_path", "containers_run", "results" (per-container
@@ -3209,7 +3273,7 @@ def register_project_tools(mcp):
         names = [c.get("name") if isinstance(c, dict) else str(c) for c in containers]
         refusal, checked = await _fab_gate(
             bridge, outjob_path or str(listing.get("outjob_path") or ""),
-            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits)
+            [n for n in names if n], fab, fab_tier, outer_oz, fab_limits, board_path)
         if refusal:
             return {"ok": False, "containers_run": [], "results": [], **refusal}
         per_container: list[dict[str, Any]] = []
