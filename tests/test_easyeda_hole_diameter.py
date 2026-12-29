@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """EasyEDA HOLE records store a radius, not a diameter.
 
 In EasyEDA's footprint format, ``HOLE~cx~cy~radius~id~locked`` records

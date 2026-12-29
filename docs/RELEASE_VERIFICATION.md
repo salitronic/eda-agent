@@ -1,4 +1,4 @@
-# Release verification: 2026.12.26.3
+# Release verification: 2026.12.29.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -279,6 +279,7 @@ works elsewhere cannot be an undeclared identifier:
 | 106, symbol names are unique | `LibReference` on a library symbol | yes, `Lib_RenameComponent` | low, the name is checked before the write; ran live on AD 26.12 on scratch libraries, saved and reopened |
 | 107, a board filter is split once for the walk | `SplitFilterPCB` and `MatchesSplitPCB`, no Altium property | no | medium, every board query, modify and delete by filter goes through it; ran live on AD 26.12 on scratch boards, each result checked against an unfiltered read |
 | 108, pin maps | `MapAsString` on a footprint model | yes, `Generic.pas` before this change | low, ran live |
+| 109, a text is moved | `MoveByXY` on board and library text, `AdvanceSnapping` on board text | yes, `PCBGeneric.pas` moves a text this way; the property is new | low, ran live on AD 26.12, box and anchor read back |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -453,7 +454,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.26.3`, `version_match` =
+Expect `altium_script_version` = `2026.12.29.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.10.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5089,3 +5090,22 @@ Run live on a scratch copy of an example project and scratch libraries.
    linked with `{"A": "2", "K": "1"}`, and the map reads back.
 4. **One pin, two pads.** Link with `{"A": "2", "K": ["1", "3"]}` on a
    three-pad footprint: it reads back as `(A:2),(K:1, 3)`.
+
+## 109. A text is moved, not only its anchor
+
+Changed: `rows_write` and `rows_create` on board and library texts,
+`pcb_copy_component_placement`, `pcb_scale`, `pcb_place_components` and
+`pcb_update_footprints_from_library` move a text with `MoveByXY`. New
+property `AdvanceSnapping` on board text (on for a justified text).
+`pcb_set_text_visibility` tells the editor which parts changed.
+Run live on a scratch copy of an example board and a scratch library,
+except the footprint update and the text of a newly placed part.
+
+1. **Move.** `rows_write` x and y of every designator, 10 mil each way: left,
+   bottom, right and top move by the same 10 mil.
+2. **Order.** The same with `rotation` before and after x and y: every text
+   lands at the x and y given.
+3. **Justified.** Set `AdvanceSnapping=true|TTFInvertedTextJustify=5` on a few
+   designators and repeat both: nothing goes back, `failed` is 0.
+4. **Hide.** `pcb_set_text_visibility(designators=False)`: the names are gone
+   from the screen at once and the board shows as changed.
