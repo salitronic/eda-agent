@@ -4675,9 +4675,9 @@ def register_easyeda_tools(mcp):
             except ValidationError as exc:
                 return {"ok": False, "reason": "plan did not validate",
                         "errors": [str(e) for e in exc.errors()]}
-            template, _, notes = st.merge_plan(template, plan)
+            template, _, notes = st.merge_plan(template, plan, wire_nets_drawn=True)
         try:
-            drawing = st.build(template, pins, grid=grid)
+            drawing = st.build(template, pins, grid=grid, wire_nets_drawn=True)
         except st.TemplateError as exc:
             return {"ok": False, "reason": str(exc)}
         for n in notes:
