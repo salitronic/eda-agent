@@ -1509,6 +1509,40 @@ def _pour_params(index: Optional[int], name: str) -> dict[str, Any]:
         ask["name"] = name.strip()
     return ask
 
+def _violation_names_net(violation: dict, net: str) -> bool:
+    """Whether a stored violation concerns ``net``: a primitive on it, or the
+    text in the description or name."""
+    on = {str((violation.get(p) or {}).get("net") or "").casefold()
+          for p in ("primitive1", "primitive2")}
+    return (net.casefold() in on
+            or any(net in str(violation.get(k) or "") for k in ("description", "name")))
+
+
+#: Each page walks the board again, so a net's violations are read in few.
+_VIOLATION_PAGE = 2000
+
+
+async def _violations_on_net(bridge, net: str, offset: int, limit: int) -> dict[str, Any]:
+    """The stored violations that concern ``net``, paged. Altium's side
+    filters on the text alone, and a violation's text need not name its net,
+    so all of them are read and matched here."""
+    found: list[dict] = []
+    read = 0
+    while True:
+        page = await bridge.send_command_async(
+            "pcb.get_clearance_violations",
+            {"limit": _VIOLATION_PAGE, **({"offset": read} if read else {})}, timeout=90.0)
+        rows = page.get("violations") or []
+        read += len(rows)
+        found += [v for v in rows if _violation_names_net(v, net)]
+        if not rows or not page.get("has_more"):
+            break
+    shown = found[offset:offset + limit]
+    return {**page, "violation_count": len(found), "violations_stored": read,
+            "offset": offset, "limit": limit, "returned": len(shown),
+            "has_more": offset + len(shown) < len(found), "violations": shown}
+
+
 def register_pcb_tools(mcp):
     """Register PCB tools with the MCP server."""
 
@@ -4325,18 +4359,24 @@ def register_pcb_tools(mcp):
         x_mils, y_mils}``.
 
         Args:
-            net: Substring matched against each violation's description
-                and name. Empty returns all.
+            net: Keeps a violation when either primitive is on this net
+                (whole name, any case) or its description or name
+                contains the text. Empty returns all.
             offset: How many matching violations to skip, for paging.
             limit: How many to return, 200 by default.
 
         Returns:
             ``violation_count`` (all matches), ``offset``, ``limit``,
             ``returned``, ``has_more`` (page on by ``returned``),
-            ``drc_triggered``, ``note``, ``violations``.
+            ``drc_triggered``, ``note``, ``violations``. With ``net``,
+            also ``violations_stored``: how many the board holds in all.
         """
         bridge = get_bridge()
-        params: dict[str, Any] = {"net": net} if net else {}
+        net = net.strip()
+        if net:
+            return await _violations_on_net(bridge, net, max(0, int(offset)),
+                                            max(1, int(limit)))
+        params: dict[str, Any] = {}
         if offset:
             params["offset"] = max(0, int(offset))
         if limit != 200:
