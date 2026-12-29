@@ -2958,9 +2958,19 @@ def register_project_tools(mcp):
             writes = (str(c.get("type") or "").lower() != "printer"
                       and c.get("outputs") != [])
             result = by_name.get(name)
-            if name and writes and not (result and result["ok"]):
+            # A reason beside ok is a run Altium raised an error or a dialog
+            # in: some files came, and the set may not be complete.
+            if name and writes and (
+                    not result or not result["ok"] or result.get("reason")):
                 short.append(f"{name}: {(result or {}).get('reason') or 'not run'}")
         return short
+
+    def _no_outputs(containers):
+        """The containers listed without outputs: nothing is expected of
+        them, and an output Altium could not list looks the same."""
+        return [c.get("name") for c in containers
+                if isinstance(c, dict) and c.get("outputs") == []
+                and str(c.get("type") or "").lower() != "printer"]
 
     def _drill_report_duplicates(paths):
         """Each fresh NC drill report that lists holes at the same point.
@@ -3087,8 +3097,9 @@ def register_project_tools(mcp):
             overwrite: as proj_run_outjob.
 
         Returns:
-            Dict with ``ok`` (every container that writes files did, and
-            its result is ok; ``reason`` names the others),
+            Dict with ``ok`` (every container that writes files did,
+            without an error or a dialog; ``reason`` names the others),
+            ``containers_without_outputs`` (nothing was expected of them),
             ``outjob_path``, ``containers_run``
             (list of container names), ``results`` (per-container
             dicts each with ``container``, ``container_type``,
@@ -3170,6 +3181,7 @@ def register_project_tools(mcp):
             "ok": bool(produced) and not short,
             "not_run": names[len(per_container):],
             "containers_with_output": len(produced),
+            "containers_without_outputs": _no_outputs(containers),
             "reason": ("no container wrote a file under its output_dir; each "
                        "result says what was checked") if not produced
             else "; ".join(short),
@@ -3218,8 +3230,10 @@ def register_project_tools(mcp):
             {"ok", "outjob_path", "containers_run", "results" (per-container
              with output_dir + files), "extras" (step/dxf results),
              "all_files" (flat list of newly-produced file paths)}. ``ok``
-            needs every container that writes files to be ok; ``reason``
-            names those that are not.
+            needs every container that writes files to be ok without an
+            error or a dialog, and the STEP if asked for; ``reason`` names
+            what is not. ``containers_without_outputs``: nothing was
+            expected of these; look if one should have written.
         """
         from pathlib import Path
         import time as _time
@@ -3328,6 +3342,12 @@ def register_project_tools(mcp):
             )
 
         short = _containers_short(containers, per_container)
+        # The DXF is never written, which its own result says.
+        step = extras.get("step")
+        if isinstance(step, dict) and (step.get("ok") is False
+                                       or step.get("success") is False):
+            short.append("STEP: " + str(step.get("reason") or step.get("error")
+                                        or "not written"))
         return {
             "ok": bool(all_files) and not short,
             "reason": ("no container wrote a file under its output_dir, so "
@@ -3339,6 +3359,7 @@ def register_project_tools(mcp):
             "containers_run": [r["container"] for r in per_container],
             "results": per_container,
             "extras": extras,
+            "containers_without_outputs": _no_outputs(containers),
             "all_files": sorted(set(all_files)),
             **checked,
         }

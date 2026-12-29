@@ -20,8 +20,9 @@ TOOLS = ("proj_generate_fab_package", "proj_run_outjob_all")
 
 
 class _Bridge:
-    def __init__(self, folder, writes, containers=None):
+    def __init__(self, folder, writes, containers=None, says=None):
         self.folder, self.writes = folder, writes
+        self.says = says or {}
         self.containers = containers or [{"name": n} for n in writes]
 
     async def send_command_async(self, command, params=None, timeout=None):
@@ -32,7 +33,7 @@ class _Bridge:
         for file, text in self.writes.get(name, {}).items():
             Path(self.folder, file).write_text(text, encoding="utf-8")
         return {"process_issued": True, "container_name": name,
-                "output_dir": str(self.folder)}
+                "output_dir": str(self.folder), **self.says.get(name, {})}
 
 
 @pytest.fixture(params=TOOLS)
@@ -84,3 +85,35 @@ def test_a_print_job_and_an_empty_container_write_no_file_by_design(run, tmp_pat
         {"name": "BOM", "type": "GeneratedFiles", "outputs": ["BOM_PartType"]}]))
     assert _ok(out) == {"Print Job": False, "Spare": False, "BOM": True}
     assert out["ok"] is True and out["reason"] == ""
+    assert out["containers_without_outputs"] == ["Spare"]
+
+
+@pytest.mark.parametrize("says, word", [
+    ({"run_raised": True}, "raised an error"), ({"dialog": "Drill Drawing"}, "dialog")])
+def test_a_run_altium_stopped_in_is_not_a_complete_package(run, tmp_path, says, word):
+    out = run(_Bridge(tmp_path / "out", {"Gerber": {"b.GTL": "g"}, "Drill": {"b.TXT": "d"}},
+                      says={"Drill": says}))
+    assert _ok(out) == {"Gerber": True, "Drill": True}
+    assert out["ok"] is False and "Drill" in out["reason"] and word in out["reason"]
+
+
+def test_a_step_that_was_asked_for_and_not_written_fails_the_package(monkeypatch, tmp_path):
+    bridge = _Bridge(tmp_path / "out", {"Gerber": {"b.GTL": "g"}})
+    send = bridge.send_command_async
+
+    async def no_board(command, params=None, timeout=None):
+        if command == "application.get_active_document":
+            return {}
+        return await send(command, params, timeout)
+
+    bridge.send_command_async = no_board
+    monkeypatch.setattr(project_tools, "get_bridge", lambda: bridge)
+    tools = {}
+
+    class _Mcp:
+        def tool(self, *a, **k):
+            return lambda fn: tools.setdefault(fn.__name__, fn)
+
+    project_tools.register_project_tools(_Mcp())
+    out = asyncio.run(tools["proj_generate_fab_package"](include_step=True))
+    assert out["ok"] is False and "STEP: no board in front" in out["reason"]
