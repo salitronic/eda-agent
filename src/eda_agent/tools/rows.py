@@ -238,6 +238,13 @@ def wire_rows(rows: list[dict[str, Any]], types: dict[str, str] | None = None,
     return out
 
 
+def position_last(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Text rows with x and y after every other field, whatever the caller's
+    order: a turn, a new size or another text moves the anchor x and y set."""
+    return [{**{k: v for k, v in row.items() if k not in ("x", "y")},
+             **{k: row[k] for k in ("x", "y") if k in row}} for row in rows]
+
+
 def join_rows(wired: list[dict[str, str]]) -> str:
     """Wire rows as the text the bridge reads: ``id=..`?guard=..`field=..``
     joined by ``~~``."""
@@ -648,7 +655,8 @@ def register_rows_tools(mcp) -> None:
             return {"success": False, "error": f"BAD_KIND: no rows kind {doc}/{kind}"}
         types = types_of(entry)
         try:
-            wired = wire_rows(rows, types, unit)
+            wired = wire_rows(position_last(rows) if kind == "text" else rows,
+                              types, unit)
             params: dict[str, Any] = {"doc": doc, "kind": kind}
             params.update(_scope_wire(scope, unit))
         except ValueError as exc:
@@ -779,7 +787,8 @@ def register_rows_tools(mcp) -> None:
         labelled = [dict(r, id=str(i + 1), **({guard: holder} if guard else {}))
                     for i, r in enumerate(rows)]
         try:
-            wired = wire_rows(labelled, types, unit)
+            wired = wire_rows(position_last(labelled) if kind == "text" else labelled,
+                              types, unit)
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
         code, problem = check_rows(doc, kind, wired, entry)

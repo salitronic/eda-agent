@@ -321,8 +321,8 @@ Begin
         Case Field Of
             'layer':        Txt.Layer := Layer;
             'text':         Txt.Text := Value;
-            'x':            Txt.XLocation := XOrg + RowsCoord(Value, Units);
-            'y':            Txt.YLocation := YOrg + RowsCoord(Value, Units);
+            'x':            SetTextAnchorX(Txt, XOrg + RowsCoord(Value, Units));
+            'y':            SetTextAnchorY(Txt, YOrg + RowsCoord(Value, Units));
             'height':       Txt.Size := RowsCoord(Value, Units);
             'stroke_width': Txt.Width := RowsCoord(Value, Units);
             'rotation':     Txt.Rotation := RowsAngleDeg(Value);

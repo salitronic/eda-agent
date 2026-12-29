@@ -4379,26 +4379,24 @@ Begin
                     If IncludeDes Then
                     Begin
                         Try Dst.NameOn := Src.NameOn; Except NoteWriteFailed('copy placement NameOn'); End;
-                        Try Dst.Name.XLocation := Src.Name.XLocation
-                            - Src.x + Dst.x; Except NoteWriteFailed('copy placement designator X'); End;
-                        Try Dst.Name.YLocation := Src.Name.YLocation
-                            - Src.y + Dst.y; Except NoteWriteFailed('copy placement designator Y'); End;
                         Try Dst.Name.Rotation := Src.Name.Rotation; Except NoteWriteFailed('copy placement designator Rotation'); End;
                         Try Dst.Name.Size := Src.Name.Size; Except NoteWriteFailed('copy placement designator Size'); End;
                         Try Dst.Name.Width := Src.Name.Width; Except NoteWriteFailed('copy placement designator Width'); End;
                         Try Dst.Name.Layer := Src.Name.Layer; Except NoteWriteFailed('copy placement designator Layer'); End;
+                        { Last: a turn or a new size moves the anchor. }
+                        Try SetTextAnchor(Dst.Name, Src.Name.XLocation - Src.x + Dst.x,
+                            Src.Name.YLocation - Src.y + Dst.y); Except NoteWriteFailed('copy placement designator X/Y'); End;
                     End;
                     If IncludeComment Then
                     Begin
                         Try Dst.CommentOn := Src.CommentOn; Except NoteWriteFailed('copy placement CommentOn'); End;
-                        Try Dst.Comment.XLocation := Src.Comment.XLocation
-                            - Src.x + Dst.x; Except NoteWriteFailed('copy placement comment X'); End;
-                        Try Dst.Comment.YLocation := Src.Comment.YLocation
-                            - Src.y + Dst.y; Except NoteWriteFailed('copy placement comment Y'); End;
                         Try Dst.Comment.Rotation := Src.Comment.Rotation; Except NoteWriteFailed('copy placement comment Rotation'); End;
                         Try Dst.Comment.Size := Src.Comment.Size; Except NoteWriteFailed('copy placement comment Size'); End;
                         Try Dst.Comment.Width := Src.Comment.Width; Except NoteWriteFailed('copy placement comment Width'); End;
                         Try Dst.Comment.Layer := Src.Comment.Layer; Except NoteWriteFailed('copy placement comment Layer'); End;
+                        { Last: a turn or a new size moves the anchor. }
+                        Try SetTextAnchor(Dst.Comment, Src.Comment.XLocation - Src.x + Dst.x,
+                            Src.Comment.YLocation - Src.y + Dst.y); Except NoteWriteFailed('copy placement comment X/Y'); End;
                     End;
                     Dst.EndModify;
                     PCBServer.SendMessageToRobots(Dst.I_ObjectAddress,
@@ -5541,10 +5539,11 @@ Begin
                 Else If Prim.ObjectId = eTextObject Then
                 Begin
                     Txt := Prim;
-                    Txt.XLocation := X + Round(R * (Txt.XLocation - X));
-                    Txt.YLocation := Y + Round(R * (Txt.YLocation - Y));
+                    L := X + Round(R * (Txt.XLocation - X));
+                    B := Y + Round(R * (Txt.YLocation - Y));
                     Txt.Size := Round(Txt.Size * R);
                     Txt.Width := Round(Txt.Width * R);
+                    SetTextAnchor(Txt, L, B);
                     Inc(Scaled);
                 End
                 Else
@@ -18731,8 +18730,7 @@ Begin
     DX := MilsToCoordF(StrToFloatDef(XStr, 0)) - (Box.Left + Box.Right) Div 2;
     DY := MilsToCoordF(StrToFloatDef(YStr, 0)) - (Box.Bottom + Box.Top) Div 2;
     Txt.BeginModify;
-    Txt.XLocation := Txt.XLocation + DX;
-    Txt.YLocation := Txt.YLocation + DY;
+    Txt.MoveByXY(DX, DY);
     Txt.EndModify;
 End;
 
@@ -19367,15 +19365,15 @@ Begin
                             Try NewC.Name.Rotation := OldC.Name.Rotation; Except NoteWriteFailed('update footprint: designator Rotation'); End;
                             Try NewC.Name.Size := OldC.Name.Size; Except NoteWriteFailed('update footprint: designator Size'); End;
                             Try NewC.Name.Width := OldC.Name.Width; Except NoteWriteFailed('update footprint: designator Width'); End;
-                            Try NewC.Name.XLocation := OldC.Name.XLocation; Except NoteWriteFailed('update footprint: designator X'); End;
-                            Try NewC.Name.YLocation := OldC.Name.YLocation; Except NoteWriteFailed('update footprint: designator Y'); End;
+                            Try SetTextAnchor(NewC.Name, OldC.Name.XLocation, OldC.Name.YLocation);
+                            Except NoteWriteFailed('update footprint: designator X/Y'); End;
                             Try NewC.CommentOn := OldC.CommentOn; Except NoteWriteFailed('update footprint: CommentOn'); End;
                             Try NewC.Comment.Layer := OldC.Comment.Layer; Except NoteWriteFailed('update footprint: comment Layer'); End;
                             Try NewC.Comment.Rotation := OldC.Comment.Rotation; Except NoteWriteFailed('update footprint: comment Rotation'); End;
                             Try NewC.Comment.Size := OldC.Comment.Size; Except NoteWriteFailed('update footprint: comment Size'); End;
                             Try NewC.Comment.Width := OldC.Comment.Width; Except NoteWriteFailed('update footprint: comment Width'); End;
-                            Try NewC.Comment.XLocation := OldC.Comment.XLocation; Except NoteWriteFailed('update footprint: comment X'); End;
-                            Try NewC.Comment.YLocation := OldC.Comment.YLocation; Except NoteWriteFailed('update footprint: comment Y'); End;
+                            Try SetTextAnchor(NewC.Comment, OldC.Comment.XLocation, OldC.Comment.YLocation);
+                            Except NoteWriteFailed('update footprint: comment X/Y'); End;
                             Try NewC.Moveable := OldC.Moveable; Except NoteWriteFailed('update footprint: Moveable'); End;
                             { The schematic link, every Source field as it was. }
                             Try NewC.SourceUniqueId := SrcUid; Except NoteWriteFailed('update footprint: SourceUniqueId'); End;

@@ -113,7 +113,8 @@ def test_the_bridge_has_the_board_text_and_part_kinds():
     text_set = src[src.index("Function RowsPcbTextSet"):src.index("Function RowsPcbPartSet")]
     # a designator is never renamed; a turn is followed by the zero move (#305)
     assert "If Txt.IsDesignator Then Result := False" in text_set
-    assert text_set.index("Txt.Rotation := RowsAngleDeg(Value);") < text_set.index("Txt.MoveByXY(0, 0);")
+    turn = text_set.index("Txt.Rotation := RowsAngleDeg(Value);")
+    assert turn < text_set.index("Txt.MoveByXY(0, 0);", turn)
     part_set = src[src.index("Function RowsPcbPartSet"):src.index("{ One field of a board track or arc")]
     # a part is MOVED (assigning x leaves its pads behind); a union goes to all it owns
     assert "Comp.MoveByXY(Delta, 0);" in part_set and "Comp.x :=" not in part_set

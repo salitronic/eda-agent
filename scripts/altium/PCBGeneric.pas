@@ -53,6 +53,8 @@ End;
 { ignores a written size; on a multiline text the box is the frame, so    }
 { the frame (MultilineTextWidth / Height) is what makes a label larger.   }
 { InvertedTTTextBorder is the margin, a minimum the box never goes below. }
+{ AdvanceSnapping is on for a single-line text that is justified: Altium   }
+{ places it by its justification point, not by its lower left corner.      }
 Function ExtraPCBPropertyOwner(PropName : String) : Integer;
 Begin
     Result := 0;
@@ -74,7 +76,7 @@ Begin
             (PropName = 'TTFInvertedTextJustify') Or
             (PropName = 'TTFOffsetFromInvertedRect') Or
             (PropName = 'ConvertedString') Or (PropName = 'UnderlyingString') Or
-            (PropName = 'BorderSpaceType') Or
+            (PropName = 'BorderSpaceType') Or (PropName = 'AdvanceSnapping') Or
             (PropName = 'FontName') Or (PropName = 'TextKind') Or
             (PropName = 'FontID') Or (PropName = 'Bold') Or
             (PropName = 'Italic') Or (PropName = 'InvRectWidth') Or
@@ -366,6 +368,7 @@ Begin
         Else If PropName = 'ConvertedString' Then Result := Txt.ConvertedString
         Else If PropName = 'UnderlyingString' Then Result := Txt.UnderlyingString
         Else If PropName = 'BorderSpaceType' Then Result := IntToStr(Txt.BorderSpaceType)
+        Else If PropName = 'AdvanceSnapping' Then Result := BoolToJsonStr(Txt.AdvanceSnapping)
         Else If PropName = 'FontName' Then Result := Txt.FontName
         Else If PropName = 'TextKind' Then Result := IntToStr(Txt.TextKind)
         Else If PropName = 'FontID' Then Result := IntToStr(Txt.FontID)
@@ -510,7 +513,7 @@ Begin
         (PropName = 'EnablePinSwapping') Or (PropName = 'EnablePartSwapping') Or
         (PropName = 'LockStrings') Or (PropName = 'PrimitiveLock') Or
         (PropName = 'NameOn') Or (PropName = 'CommentOn') Or
-        (PropName = 'Inverted') Or
+        (PropName = 'Inverted') Or (PropName = 'AdvanceSnapping') Or
         (PropName = 'UseInvertedRectangle') Or (PropName = 'DrawRemovedNecks') Or
         (PropName = 'DrawRemovedIslands') Or (PropName = 'DrawDeadCopper') Or
         (PropName = 'ExpandOutline') Or (PropName = 'AutoGenerateName') Or
@@ -640,6 +643,7 @@ Begin
         Else If PropName = 'TTFInvertedTextJustify' Then Txt.TTFInvertedTextJustify := N
         Else If PropName = 'TTFOffsetFromInvertedRect' Then Txt.TTFOffsetFromInvertedRect := MilsToCoordF(F)
         Else If PropName = 'BorderSpaceType' Then Txt.BorderSpaceType := N
+        Else If PropName = 'AdvanceSnapping' Then Txt.AdvanceSnapping := B
         { An empty font name or a kind / stroke font Altium does not have is }
         { refused rather than written. A TrueType kind keeps the legacy       }
         { UseTTFonts flag in step, as Altium's own dialog does.               }
@@ -2015,6 +2019,30 @@ Begin
     If Owner <> Nil Then Owner.EndModify;
 End;
 
+{ Put a text's anchor at X, Y by MOVING the text. Assigning XLocation and  }
+{ YLocation leaves its drawn shape and its justification point behind: the }
+{ bounding box stays where it was, and a justified text goes back there at }
+{ its next geometry operation. The zero move first brings the anchor up to }
+{ date after a turn. Give the text its size and rotation before this.      }
+Procedure SetTextAnchor(Txt : IPCB_Text; X : TCoord; Y : TCoord);
+Begin
+    Txt.MoveByXY(0, 0);
+    Txt.MoveByXY(X - Txt.XLocation, Y - Txt.YLocation);
+End;
+
+{ The same along one axis, for a row that writes x or y alone. }
+Procedure SetTextAnchorX(Txt : IPCB_Text; X : TCoord);
+Begin
+    Txt.MoveByXY(0, 0);
+    Txt.MoveByXY(X - Txt.XLocation, 0);
+End;
+
+Procedure SetTextAnchorY(Txt : IPCB_Text; Y : TCoord);
+Begin
+    Txt.MoveByXY(0, 0);
+    Txt.MoveByXY(0, Y - Txt.YLocation);
+End;
+
 { Mirror or un-mirror a text WHERE IT STANDS. Altium flips a text about its }
 { anchor, so the text would jump by its own width; it is moved back by the  }
 { shift of its bounding box, which holds at any rotation.                   }
@@ -3026,6 +3054,7 @@ Begin
         + 'DefaultPCB3DModel, PackageSpecificHash, JumperID, SwapID_Pad, SwapID_Part, '
         + 'Inverted, UseInvertedRectangle, InvertedTTTextBorder, '
         + 'TTFInvertedTextJustify, TTFOffsetFromInvertedRect, ConvertedString, UnderlyingString, FontName, '
+        + 'AdvanceSnapping, '
         + 'TextKind, FontID, Bold, Italic, InvRectWidth, InvRectHeight, '
         + 'DrawRemovedNecks, DrawRemovedIslands, DrawDeadCopper, ExpandOutline, '
         + 'AutoGenerateName, SourceDescription, JumpersVisible, ChannelOffset, '

@@ -71,7 +71,8 @@ End;
 { The part table: a placed component. x / y = its origin; a write MOVES the }
 { part with everything it owns. left .. top = its box without designator   }
 { and comment. name_auto / comment_auto = Altium's autoposition number (0  }
-{ manual). union = its union number, written to the part and all it owns.  }
+{ manual). union = its union number, written to the part and all it owns;  }
+{ Altium treats the members as a union once the board is reopened.         }
 Function RowsPcbPartSpec(Dummy : Integer) : String;
 Begin
     Result := 'id:s:r|designator:s:r|pattern:s:r|comment:s:r|layer:s:r|layer_name:s:r'
@@ -263,6 +264,18 @@ Begin
         Result := RowsAngleSame(Have, Want)
     Else
         Result := RowsCondHolds(RowsFieldType(Spec, Field), Have, '=', Want);
+End;
+
+{ RowsPcbWroteSame - the read-back of a written field. Altium keeps a       }
+{ justified text by its justification point, so the anchor of a turned one  }
+{ comes back a few ten-thousandths of a mil off: 0.001 mil is the same.     }
+Function RowsPcbWroteSame(Kind : String; Spec : String; Field : String;
+    Have : String; Want : String; Units : String) : Boolean;
+Begin
+    If (Kind = 'text') And ((Field = 'x') Or (Field = 'y')) Then
+        Result := Abs(RowsCoord(Have, Units) - RowsCoord(Want, Units)) <= 10
+    Else
+        Result := RowsPcbFieldSame(Spec, Field, Have, Want);
 End;
 
 {..............................................................................}
@@ -495,8 +508,8 @@ Begin
             If Txt.IsDesignator Then Result := False
             Else Txt.Text := Value;
         End
-        Else If Field = 'x' Then Txt.XLocation := RowsCoord(Value, Units)
-        Else If Field = 'y' Then Txt.YLocation := RowsCoord(Value, Units)
+        Else If Field = 'x' Then SetTextAnchorX(Txt, RowsCoord(Value, Units))
+        Else If Field = 'y' Then SetTextAnchorY(Txt, RowsCoord(Value, Units))
         Else If Field = 'rotation' Then
         Begin
             { A designator turns about its centre and Altium brings its   }
@@ -1513,7 +1526,7 @@ Begin
                                 + ' after writing ' + Value + ';';
                         End;
                     End
-                    Else If Not RowsPcbFieldSame(Spec, Key, Have, Value) Then
+                    Else If Not RowsPcbWroteSame(Kind, Spec, Key, Have, Value, Units) Then
                     Begin
                         Ok := False;
                         Notes := Notes + 'row ' + Addr + ': ' + Key + ' reads ' + Have

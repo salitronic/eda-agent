@@ -1084,7 +1084,8 @@ def register_generic_tools(mcp):
                 DrawRemovedIslands, DrawDeadCopper, ExpandOutline and
                 AutoGenerateName; on board text Inverted,
                 UseInvertedRectangle, InvertedTTTextBorder,
-                TTFInvertedTextJustify, TTFOffsetFromInvertedRect and
+                TTFInvertedTextJustify, AdvanceSnapping (justified),
+                TTFOffsetFromInvertedRect and
                 ConvertedString (reads: the text as shown) and
                 UnderlyingString (reads: the text as typed); on a 3D body OverrideColor (draw its
                 own colour, not the model's), Texture (an image file) and
