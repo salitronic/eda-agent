@@ -3019,7 +3019,7 @@ Var
     Doc : IServerDocument;
 Begin
     Result := '';
-    { Below AD 25 IServerDocument.FileName does not exist: asking it raised
+    { On AD 20 IServerDocument.FileName does not exist: asking it raised
       "Undeclared identifier: FileName" here (measured AD 20.0.13,
       2026-12-16, the line the error box pointed at) and stopped the loop.
       ServerDocHasFileName skips the read; the focused-document line below
@@ -3655,7 +3655,7 @@ Begin
             Fronted := True;
             Front := EdFrontPath(0);
         End;
-        { EdFrontMatches: below AD 25 a free document's front path is its bare
+        { EdFrontMatches: on AD 20 a free document's front path is its bare
           name and the identity of the shown document settles the check. }
         If Not EdFrontMatches(Doc, Front, ServerDoc) Then
         Begin

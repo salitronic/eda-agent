@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.29.2';
+    SCRIPT_VERSION = '2026.12.30.1';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -378,17 +378,17 @@ Begin
         If Pos('.', Rest) > 0 Then Rest := Copy(Rest, 1, Pos('.', Rest) - 1);
         Minor := StrToIntDef(Rest, 0);
     End
-    { A version with no minor part ("25") still names its major. The old
-      Pos('.', Ver) < 2 guard read it as 0 and every gate then treated a
-      readable AD 25 as an old one, skipping answers it could give. }
+    { A version with no minor part ("25") still names its major. }
     Else
         Major := StrToIntDef(Ver, 0);
     If Major > 0 Then Result := Major * 100 + Minor;
 End;
 
-{ IServerDocument.FileName DOES NOT EXIST BEFORE AD 25. MEASURED on AD      }
-{ 20.0.13 (2026-12-16): every read of it raised "Undeclared identifier:     }
-{ FileName" in an error box no Try catches and stopped the polling loop.     }
+{ IServerDocument.FileName DOES NOT EXIST ON AD 20. MEASURED on AD 20.0.13  }
+{ (2026-12-16): every read of it raised "Undeclared identifier: FileName"   }
+{ in an error box no Try catches and stopped the polling loop. The script   }
+{ has run with these reads on AD 23.3.1 and 24.0; AD 21 and 22 are not      }
+{ measured and are let through.                                             }
 { Every site it was read at gates on this function: a new read needs one:  }
 { EdFrontPath (StatusForm.pas), EnsureFrontPath, EdOpenFullPath,             }
 { App_GetActiveDocument, App_CloseDocument and App_SetActiveDocument         }
@@ -396,19 +396,17 @@ End;
 { (Utils.pas), the obj_run_process view read (Generic.pas) and               }
 { Proj_ExportMultiboard (Project.pas).                                      }
 { The version is read first, in an If of its own, the way                   }
-{ PadCustomShapeSupported does; below AD 25 the member is never asked for    }
+{ PadCustomShapeSupported does; below AD 21 the member is never asked for    }
 { and the callers fall back to the workspace model (DM_FullPath and          }
 { friends), which answers on every version. Pascal's And does not            }
 { short-circuit, so the member is never put inside a condition either.       }
 { A version that cannot be read codes as 0, i.e. as an old Altium, and the   }
 { member is then skipped. That is the direction AltiumMajorAtLeast takes too }
 { (Generic.pas): both gates fail toward the old version, so an unreadable    }
-{ version never reaches a member that may not exist. The cost falls on a     }
-{ readable-but-unparseable AD 25+ only as degraded answers, never as a       }
-{ stopped loop.                                                              }
+{ version never reaches a member that may not exist.                          }
 Function ServerDocHasFileName(Dummy : Integer) : Boolean;
 Begin
-    Result := AltiumVersionCode(0) >= 2500;
+    Result := AltiumVersionCode(0) >= 2100;
 End;
 
 {..............................................................................}
@@ -2529,10 +2527,10 @@ Begin
     Try ServerDoc := Doc.DM_ServerDocument; Except ServerDoc := Nil; End;
     If ServerDoc = Nil Then Exit;
     P := '';
-    { Below AD 25 the member does not exist and asking stops the loop
+    { On AD 20 the member does not exist and asking stops the loop
       (ServerDocHasFileName), so the answer is impossible there, not merely
       skipped: a free document whose DM_FullPath is a bare name has no other
-      source of an absolute path on those versions. DocFullPath keeps the
+      source of an absolute path on that version. DocFullPath keeps the
       bare name and DocPathsNamedIn collects nothing, which every caller
       refuses (ResolveLoadedDocPath, #436) rather than act on a name that
       does nothing. }

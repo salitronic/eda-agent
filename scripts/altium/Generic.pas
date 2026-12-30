@@ -1178,8 +1178,9 @@ End;
   25.8.1, but AD 20's ISch_Rectangle lacks the member: a generic query of a
   rectangle asked for LineStyle raised "Undeclared identifier: LineStyle" in
   an error box no Try catches (measured AD 20.0.13, 2026-12-16) and stopped
-  the loop. Rectangle and polyline join the allow-list from AD 25, the
-  version it was measured on; line and blanket carry it on every version. }
+  the loop. Rectangle and polyline join the allow-list from AD 21: AD 21 to
+  24 are not measured and are let through. Line and blanket carry it on
+  every version. }
 Function SchLineStyleReadable(Obj : ISch_GraphicalObject) : Boolean;
 Var
     Id : Integer;
@@ -1187,7 +1188,7 @@ Begin
     Result := False;
     If Obj = Nil Then Exit;
     Result := SchObjectHasLineStyle(Obj);
-    If Result And Not AltiumMajorAtLeast(25) Then
+    If Result And Not AltiumMajorAtLeast(21) Then
     Begin
         Id := Obj.ObjectId;
         Result := (Id = eBlanket) Or (Id = eLine);

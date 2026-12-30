@@ -32,7 +32,7 @@ def _fn(unit: str, func: str) -> str:
     ("Utils.pas", "ViaStructureSet", "If AltiumVersionCode(0) < 2600 Then Exit;",
      "ViaStructureType :="),
     ("Utils.pas", "ViaStructureOf", "(Code < 2500) Then Exit;", "Via.ViaStructure"),
-    # IServerDocument.FileName does not exist before AD 25 (measured AD
+    # IServerDocument.FileName does not exist on AD 20 (measured AD
     # 20.0.13): every read of it gates on ServerDocHasFileName first. The
     # gate must precede the member in the body, and Pascal's And does not
     # short-circuit, so the member must not sit inside a condition.

@@ -94,19 +94,6 @@ Var
 Begin
     Result := Path;
     If (Path = '') Or EdLooksFull(Path) Then Exit;
-    { A bare name resolves to the one loaded file of that name, and to
-      nothing when the name is ambiguous or unknown (ResolveLoadedDocPath,
-      Main.pas). AD 25+ only: the search counts a free document through
-      DocServerPath, which is gated (ServerDocHasFileName), so below AD 25
-      a same-named free copy is invisible and a project member would look
-      like the one loaded file — the guess #436 refuses. There the bare
-      name stays bare and the callers refuse it. }
-    If ServerDocHasFileName(0) Then
-    Begin
-        Result := ResolveLoadedDocPath(Path);
-        If EdLooksFull(Result) Then Exit;
-    End;
-    Result := Path;
     ServerDoc := Nil;
     Try ServerDoc := Client.GetDocumentByPath(Path); Except ServerDoc := Nil; End;
     If (ServerDoc <> Nil) And ServerDocHasFileName(0) Then
@@ -251,7 +238,7 @@ Begin
         If ServerDoc <> Nil Then
         Begin
             FileName := '';
-            { Below AD 25 the member does not exist and asking stops the loop
+            { On AD 20 the member does not exist and asking stops the loop
               (ServerDocHasFileName): the branch is skipped and the SCH and
               PCB server fallbacks below answer instead. }
             If ServerDocHasFileName(0) Then
@@ -368,7 +355,7 @@ Begin
     End;
     { Asked for a copy opened under a forward-slash path, Altium hands back }
     { the original document, and closing it closed the wrong one (AD 25.8). }
-    { Only the document named is closed. Below AD 25 the member does not      }
+    { Only the document named is closed. On AD 20 the member does not         }
     { exist and asking stops the loop (ServerDocHasFileName): the check is    }
     { skipped there and the document named is the one closed. The version is  }
     { read first, in an If of its own, and the FileName read sits in the Then }
@@ -411,7 +398,7 @@ Begin
     If Discard And WasModified And (UpperCase(ExtractFileExt(FilePath)) = '.SCHDOC') Then
         KeptByProject := DocBelongsToOpenProject(FilePath);
     { The wrong-document check above needs IServerDocument.FileName and is
-      skipped below AD 25. A forward-slash path is the one that triggers the
+      skipped on AD 20. A forward-slash path is the one that triggers the
       mix-up (AD 25.8), so say so in the answer rather than let the silence
       read as "the right document was closed", but only when a document was
       really closed: with closed:false the note would contradict the field
@@ -419,7 +406,7 @@ Begin
       knew. }
     Note := '';
     If Closed And (Not ServerDocHasFileName(0)) And (Pos('/', FilePath) > 0) Then
-        Note := 'Wrong-document check unavailable below AD 25: a copy opened under '
+        Note := 'Wrong-document check unavailable on this Altium version: a copy opened under '
             + 'a forward-slash path can resolve to the original, which may be what '
             + 'this closed.';
     GuardJson := '';
@@ -839,7 +826,7 @@ Var
     View : IServerDocumentView;
 Begin
     Result := '';
-    { Below AD 25 IServerDocument.FileName does not exist and asking it      }
+    { On AD 20 IServerDocument.FileName does not exist and asking it         }
     { stops the loop (ServerDocHasFileName): the workspace model's focused    }
     { document names the one in front instead, a bare name included.          }
     If Not ServerDocHasFileName(0) Then
@@ -853,22 +840,24 @@ Begin
     Except Result := ''; End;
 End;
 
-{ Is the document in front the one asked for? Below AD 25 a free document's
+{ Is the document in front the one asked for? On AD 20 a free document's
   front path can only be its bare name: DM_FullPath has no full path there
   and the server document's FileName does not exist (EdFrontPath,
   StatusForm.pas), so the path comparison alone refuses a document that is
   in fact in front. The view's own document, reached by the absolute path
-  the caller already holds, settles it by identity instead. Only another
-  open document of the SAME name could be confused this way, and those are
-  exactly the two no pre-AD 25 API can tell apart. }
+  the caller already holds, settles it by identity instead. Where FileName
+  can be read the paths alone decide: Altium can hand back the original for
+  a copy of the same name, and identity would then accept the wrong file. }
 Function EdFrontMatches(Doc, Front : String; ServerDoc : IServerDocument) : Boolean;
 Var
     View : IServerDocumentView;
 Begin
     Result := EnsureSame(Front, Doc);
     If Result Then Exit;
-    Result := False;
+    If ServerDocHasFileName(0) Then Exit;
     If (ServerDoc = Nil) Or (Front = '') Then Exit;
+    { A full path that differs is another file, whatever its name. }
+    If EdLooksFull(Front) Then Exit;
     If UpperCase(ExtractFileName(Front)) <> UpperCase(ExtractFileName(Doc)) Then Exit;
     View := Nil;
     Try View := Client.CurrentView; Except View := Nil; End;
@@ -1161,7 +1150,7 @@ Begin
             + ' could not be brought to the front (' + Front + ' is).');
         Exit;
     End;
-    { Below AD 25 IServerDocument.FileName does not exist (ServerDocHasFileName);
+    { On AD 20 IServerDocument.FileName does not exist (ServerDocHasFileName);
       the path asked for and opened is the one to report. }
     RepPath := Doc;
     If ServerDocHasFileName(0) Then RepPath := ServerDoc.FileName;

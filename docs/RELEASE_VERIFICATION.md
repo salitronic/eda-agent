@@ -1,4 +1,4 @@
-# Release verification: 2026.12.29.2
+# Release verification: 2026.12.30.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -454,7 +454,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.29.2`, `version_match` =
+Expect `altium_script_version` = `2026.12.30.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.10.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5109,3 +5109,20 @@ except the footprint update and the text of a newly placed part.
    designators and repeat both: nothing goes back, `failed` is 0.
 4. **Hide.** `pcb_set_text_visibility(designators=False)`: the names are gone
    from the screen at once and the board shows as changed.
+
+## 110. Altium 20
+
+Altium 20.0.13 has no `FileName` on a server document and no `LineStyle` on
+a rectangle, and reading either stopped the loop. Both are now read from
+Altium 21 on. The contributor ran the document, ERC and DRC tools on
+20.0.13; the cut-off at 21 and the front check were set afterwards and have
+not run there. Altium 21 and 22 are not measured. The steps below ran on
+AD 26.12 on two scratch sheets.
+
+1. **Two files of one name.** On AD 26, open two sheets of the same name from
+   two folders and call `app_set_active_document` with each full path: the
+   sheet named is in front and `file_path` is its path.
+2. **Line style.** `obj_query` for `LineStyle` on a rectangle: a number on
+   AD 26, listed under `properties.unreadable` on AD 20.
+3. **Close.** `app_close_document` on one of the two sheets: that one closes
+   and the other stays open.

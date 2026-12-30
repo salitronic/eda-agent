@@ -114,14 +114,14 @@ def test_set_active_document_takes_a_full_path_only():
     assert "DM_FocusedProject" not in body          # the old focused-project walk
     assert "Copy(LowerDocPath" not in body           # the old "ends with" match
     assert "EnsureMember(Project, Doc)" in body
-    # EdFrontMatches: below AD 25 a free document's front path is only its
-    # bare name, so the shown document's identity settles the check too.
+    # EdFrontMatches: on AD 20 a free document's front path is only its bare
+    # name, so the shown document's identity settles the check there.
     assert body.index("Client.ShowDocument(ServerDoc)") < body.index("If Not EdFrontMatches(Doc, Front, ServerDoc) Then")
 
 
 def test_close_document_says_when_the_wrong_document_check_could_not_run():
     body = _routine("Application.pas", "App_CloseDocument")
-    # Below AD 25 the OTHER_DOCUMENT check needs IServerDocument.FileName and
+    # On AD 20 the OTHER_DOCUMENT check needs IServerDocument.FileName and
     # is skipped; a forward-slash path is the one that triggers the mix-up, so
     # the answer carries a guard_note, but only when a document was really
     # closed, else it contradicts closed:false beside it, and worded as a
@@ -133,17 +133,14 @@ def test_close_document_says_when_the_wrong_document_check_could_not_run():
     assert "GuardJson))" in body
 
 
-def test_open_full_path_resolves_a_bare_name_only_where_the_search_is_complete():
-    body = _routine("Application.pas", "EdOpenFullPath")
-    # Below AD 25 DocServerPath is gated (ServerDocHasFileName), so
-    # ResolveLoadedDocPath cannot see a free document: a same-named project
-    # member would look like the one loaded file and the answer would name
-    # the wrong file — the guess #436 refuses. The search runs on AD 25+
-    # only; below it the bare name stays bare and the callers refuse it.
-    gate = body.index("If ServerDocHasFileName(0) Then")
-    assert gate < body.index("ResolveLoadedDocPath(Path)")
-    # the AD 25+ server-document read still follows the search
-    assert "Client.GetDocumentByPath" in body
+def test_a_document_is_matched_by_identity_only_where_its_path_cannot_be_read():
+    body = _routine("Application.pas", "EdFrontMatches")
+    # Altium can hand back the original for a copy of the same name, so a
+    # version that names the full path is decided by the paths alone.
+    identity = body.index("View.OwnerDocument = ServerDoc")
+    assert body.index("Result := EnsureSame(Front, Doc);") < identity
+    assert body.index("If ServerDocHasFileName(0) Then Exit;") < identity
+    assert body.index("If EdLooksFull(Front) Then Exit;") < identity
 
 
 def test_the_new_commands_are_dispatched_and_classified():

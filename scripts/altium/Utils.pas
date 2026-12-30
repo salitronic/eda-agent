@@ -684,7 +684,7 @@ Begin
     If Result <> '' Then Exit;
     { No focused document: the editor's current view still names the one }
     { on screen, a free library outside every project included.          }
-    { Below AD 25 IServerDocument.FileName does not exist and asking it  }
+    { On AD 20 IServerDocument.FileName does not exist and asking it     }
     { stops the loop (ServerDocHasFileName, Main.pas): with no focused    }
     { document the answer is simply none there.                           }
     If ServerDocHasFileName(0) Then

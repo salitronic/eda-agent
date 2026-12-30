@@ -10352,7 +10352,7 @@ Begin
     Else AddStringParameter('Action', 'ExportToXT');
     AddStringParameter('FileName', OutputPath);
     RunProcess('MultiBoardAssembly:ExportPart');
-    { Below AD 25 IServerDocument.FileName does not exist
+    { On AD 20 IServerDocument.FileName does not exist
       (ServerDocHasFileName): the assembly path is reported instead. }
     If ServerDocHasFileName(0) Then
         Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)

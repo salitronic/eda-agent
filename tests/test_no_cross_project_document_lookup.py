@@ -77,13 +77,19 @@ type
     Paths : array of String;
     function GetSchDocumentByPath(P : String) : ISch_Document;
   end;
+  TClient = class
+    Version : String;
+    function GetProductVersion : String;
+  end;
 
 var
+  Client : TClient;
   TheWorkspace : IWorkspace;
   SchServer : TSchServer;
   Lib : ISch_Document;
   Loose : IDocument;
 
+function TClient.GetProductVersion : String; begin Result := Version; end;
 function IDocument.DM_FullPath : String; begin Result := FullPath; end;
 function IDocument.DM_FileName : String; begin Result := FileName_; end;
 function IDocument.DM_ServerDocument : IServerDocument; begin Result := Server; end;
@@ -151,7 +157,8 @@ begin
 end;
 """
 
-_RESOLVER = [("Main.pas", "LooksAbsolutePath"), ("Main.pas", "DistinctPathsAdd"),
+_RESOLVER = [("Main.pas", "AltiumVersionCode"), ("Main.pas", "ServerDocHasFileName"),
+             ("Main.pas", "LooksAbsolutePath"), ("Main.pas", "DistinctPathsAdd"),
              ("Main.pas", "OnlyDistinctPath"), ("Main.pas", "DocServerPath"),
              ("Main.pas", "DocPathsNamedIn"), ("Main.pas", "ResolveLoadedDocPath"),
              ("Main.pas", "DocFullPath")]
@@ -172,7 +179,8 @@ def _run(tmp_path: Path, routines: list[tuple[str, str]], body: list[str]) -> li
     program = "\n".join([
         "program lookup;", "{$mode delphi}{$H+}", "uses SysUtils;",
         _STUBS, source,
-        "begin", "  SchServer := TSchServer.Create;", *body, "end.",
+        "begin", "  SchServer := TSchServer.Create;",
+        "  Client := TClient.Create;", "  Client.Version := '26.12.2.8';", *body, "end.",
     ])
     path = tmp_path / "lookup.pas"
     path.write_text(program, encoding="utf-8")
@@ -246,6 +254,18 @@ def test_a_bare_name_with_no_file_of_its_own_stays_bare(tmp_path):
         "  WriteLn('[' + DocFullPath(TheWorkspace.Free.Docs[0]) + ']');",
     ])
     assert out == ["[Power.SchDoc]"]
+
+
+def test_a_free_document_keeps_its_bare_name_only_below_altium_21(tmp_path):
+    """Altium 20 has no FileName on a server document, so it is not asked for."""
+    versions = ("20.0.13.296", "21.4.1.30", "23.3.1", "25", "")
+    out = _run(tmp_path, _RESOLVER, [
+        f"  Workspace(nil, nil, Project(FreeDoc({_pas(B)}), nil));",
+        *(line for v in versions for line in (
+            f"  Client.Version := {_pas(v)};",
+            "  WriteLn(DocFullPath(TheWorkspace.Free.Docs[0]));")),
+    ])
+    assert out == ["Power.SchDoc", B, B, B, "Power.SchDoc"]
 
 
 def test_a_document_with_no_full_path_is_found_by_a_unique_file_name(tmp_path):
