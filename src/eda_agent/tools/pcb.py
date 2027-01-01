@@ -1131,6 +1131,20 @@ def _grid_points(x1: float, y1: float, x2: float, y2: float,
 def _inside_ring(p: tuple[float, float], ring: list[tuple[float, float]],
                  margin: float) -> bool:
     """True when ``p`` lies inside the ring and ``margin`` or more from its edge."""
+    inside, nearest = _ring_place(p, ring)
+    return inside and nearest >= margin
+
+
+def _near_ring(p: tuple[float, float], ring: list[tuple[float, float]],
+               margin: float) -> bool:
+    """True when ``p`` lies inside the ring or nearer than ``margin`` to it."""
+    inside, nearest = _ring_place(p, ring)
+    return inside or nearest < margin
+
+
+def _ring_place(p: tuple[float, float],
+                ring: list[tuple[float, float]]) -> tuple[bool, float]:
+    """Whether ``p`` lies inside the ring, and how far from its edge."""
     import math
 
     x, y = p
@@ -1148,7 +1162,7 @@ def _inside_ring(p: tuple[float, float], ring: list[tuple[float, float]],
         length2 = dx * dx + dy * dy
         t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length2))
         nearest = min(nearest, math.hypot(x - ax - t * dx, y - ay - t * dy))
-    return inside and nearest >= margin
+    return inside, nearest
 
 
 def _layer_names(layer: str, layers: Any) -> list[str]:
@@ -6883,12 +6897,13 @@ def register_pcb_tools(mcp):
         rectangle is given. With ``within_board`` (default) only grid
         points inside the board outline, at least ``edge_clearance_mils``
         from its edge, are tried, so a round or flanged board gets vias
-        only on the board. A point is skipped when any pad or via (any
+        only on the board; the same distance is kept from a cutout in the
+        board. A point is skipped when any pad or via (any
         net: no via in a pad), a part's 3D body (``avoid_parts``), a
-        track, arc, fill or solid region of another net, a keep-out or a
-        cutout in the board lies within ``via_size_mils/2 +
-        clearance_mils``; the rest get a through via on the net. Poured
-        copper does not block: repour after placing. Dry run by default: check ``placed`` and
+        track, arc, fill or solid region of another net, or a keep-out
+        lies within ``via_size_mils/2 + clearance_mils``; the rest get a
+        through via on the net. Solid poured copper does not block: repour
+        after placing. Dry run by default: check ``placed`` and
         ``skipped``, then call again with ``dry_run=False``.
 
         Args:
@@ -6903,14 +6918,17 @@ def register_pcb_tools(mcp):
                 placements without mutating the board.
             within_board: Keep to the board outline (default True).
             edge_clearance_mils: Minimum distance from a via centre to
-                the board edge when ``within_board`` (default 30).
+                the board edge or a cutout when ``within_board``
+                (default 30).
             avoid_parts: Keep out from under every part's 3D body
                 (default True). False stitches under bodies too, as under
                 a QFN's thermal area.
 
         Returns:
             Dict with ``{net, dry_run, placed, skipped, spacing_mils,
-            clearance_mils}``, plus ``outside_board`` (grid points left out).
+            clearance_mils}``, plus ``outside_board`` (grid points left
+            out, those in a cutout too). ``cutouts_unread``: why the
+            cutouts could not be read; look for vias in them.
         """
         bridge = get_bridge()
         params: dict[str, Any] = {
@@ -6928,6 +6946,7 @@ def register_pcb_tools(mcp):
         }
         no_rect = not any((x1_mils, y1_mils, x2_mils, y2_mils))
         outside = 0
+        cutouts_unread = ""
         if within_board or no_rect:
             outline = await bridge.send_command_async("pcb.get_board_outline", {})
             ring = _outline_ring(outline)
@@ -6942,6 +6961,15 @@ def register_pcb_tools(mcp):
             grid = _grid_points(x1_mils, y1_mils, x2_mils, y2_mils, spacing_mils)
             inside = ([p for p in grid if _inside_ring(p, ring, edge_clearance_mils)]
                       if within_board else grid)
+            if within_board:
+                from ..layout.read_altium import read_cutouts
+                try:
+                    cutouts = await read_cutouts(bridge, ring)
+                except Exception as exc:  # noqa: BLE001 - said in the reply
+                    cutouts, cutouts_unread = [], str(exc) or type(exc).__name__
+                # A cutout's edge is an edge of the board too.
+                inside = [p for p in inside
+                          if not any(_near_ring(p, c, edge_clearance_mils) for c in cutouts)]
             outside = len(grid) - len(inside)
             if not inside:
                 return {"net": net, "dry_run": dry_run, "placed": 0, "skipped": 0,
@@ -6952,6 +6980,8 @@ def register_pcb_tools(mcp):
             "pcb.place_stitching_vias", params, timeout=120.0)
         if isinstance(result, dict):
             result["outside_board"] = outside
+            if cutouts_unread:
+                result["cutouts_unread"] = cutouts_unread
         return result
 
     # The calculators live in their own module; registered here so they

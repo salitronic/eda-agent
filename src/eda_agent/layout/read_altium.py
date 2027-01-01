@@ -413,6 +413,29 @@ def clean_cutouts(board: LayoutBoard) -> int:
     return dropped
 
 
+async def read_cutouts(bridge, outline: list[tuple[float, float]]) -> list[list]:
+    """The openings in the focused board, as rings in mils: its regions of
+    the cutout kind less those that are the board itself. ``outline`` is the
+    board's edge in the same absolute mils."""
+    async def page(offset: int) -> dict:
+        return await bridge.send_command_async(COMMAND, {
+            "section": "copper", "kinds": "region", "offset": str(offset),
+            "limit": str(COPPER_PAGE)}, timeout=120.0) or {}
+
+    board = LayoutBoard(name="", source="")
+    board.outline = list(outline)
+    offset = 0
+    while True:
+        reply = await page(offset)
+        items = reply.get("copper") or []
+        _copper([o for o in items if o.get("k") == "region" and o.get("cutout")], board)
+        if not reply.get("more"):
+            break
+        offset += int(reply.get("count") or len(items) or COPPER_PAGE)
+    clean_cutouts(board)
+    return board.cutouts
+
+
 EDGE_TOL = 2.0   # mils: the edge and a region are sampled from arcs apart
 
 

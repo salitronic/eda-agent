@@ -5791,14 +5791,16 @@ End;
 
 
 { StitchShapeNear - True when (X, Y) lies in fill or region Prim, or within   }
-{ Reach of its edge. A hole in a region is taken as part of it, which errs    }
-{ towards a skipped point.                                                    }
+{ Reach of its edge. A region is read from its geometric polygon, whose       }
+{ contours count from 0 (cf. PCB_PourCopper; MainContour's base is not        }
+{ settled). A point in a hole crosses two contours, so it is outside.         }
 Function StitchShapeNear(Prim : IPCB_Primitive; X, Y, Reach : TCoord) : Boolean;
 Var
     Fill : IPCB_Fill;
     Region : IPCB_Region;
+    Shape : IPCB_GeometricPolygon;
     Contour : Pgpc_vertex_list;
-    I, J, N : Integer;
+    I, J, K, N : Integer;
     Ax, Ay, Bx, By, Dx, Dy, L2, T, Px, Py, Ex, Ey, Limit, Turn : Double;
     Inside : Boolean;
 Begin
@@ -5821,37 +5823,43 @@ Begin
         Exit;
     End;
     Region := Prim;
-    Contour := Region.MainContour;
-    N := Contour.Count;
+    Shape := Region.GeometricPolygon;
     Inside := False;
-    J := N - 1;
-    For I := 0 To N - 1 Do
+    For K := 0 To Shape.Count - 1 Do
     Begin
-        Ax := Contour.x(J) * 1.0; Ay := Contour.y(J) * 1.0;
-        Bx := Contour.x(I) * 1.0; By := Contour.y(I) * 1.0;
-        Dx := Bx - Ax; Dy := By - Ay;
-        If (Ay > Py) <> (By > Py) Then
-            If Px < Ax + (Py - Ay) * Dx / Dy Then Inside := Not Inside;
-        L2 := Dx * Dx + Dy * Dy;
-        T := 0.0;
-        If L2 > 0 Then T := ((Px - Ax) * Dx + (Py - Ay) * Dy) / L2;
-        If T < 0 Then T := 0.0;
-        If T > 1 Then T := 1.0;
-        Ex := Px - Ax - T * Dx; Ey := Py - Ay - T * Dy;
-        If Ex * Ex + Ey * Ey < Limit * Limit Then
+        Contour := Shape.Contour(K);
+        N := Contour.Count;
+        J := N - 1;
+        For I := 0 To N - 1 Do
         Begin
-            Result := True;
-            Exit;
+            Ax := Contour.x(J) * 1.0; Ay := Contour.y(J) * 1.0;
+            Bx := Contour.x(I) * 1.0; By := Contour.y(I) * 1.0;
+            Dx := Bx - Ax; Dy := By - Ay;
+            If (Ay > Py) <> (By > Py) Then
+                If Px < Ax + (Py - Ay) * Dx / Dy Then Inside := Not Inside;
+            L2 := Dx * Dx + Dy * Dy;
+            T := 0.0;
+            If L2 > 0 Then T := ((Px - Ax) * Dx + (Py - Ay) * Dy) / L2;
+            If T < 0 Then T := 0.0;
+            If T > 1 Then T := 1.0;
+            Ex := Px - Ax - T * Dx; Ey := Py - Ay - T * Dy;
+            If Ex * Ex + Ey * Ey < Limit * Limit Then
+            Begin
+                Result := True;
+                Exit;
+            End;
+            J := I;
         End;
-        J := I;
     End;
     Result := Inside;
 End;
 
 { StitchShapeBlocks - whether a via on NetName must keep away from fill or    }
-{ region Prim: other-net or no-net copper, a keep-out, and an opening in the  }
-{ board. Poured copper gives way at the repour, a pour cutout holds none, and }
-{ a shape on a drawing layer is not in the way.                               }
+{ region Prim: other-net or no-net copper, and a keep-out. Poured copper      }
+{ gives way at the repour, a pour cutout holds none, and a shape on a drawing }
+{ layer is not in the way. A region of the cutout kind is let through: the    }
+{ board's own shape comes as one, and Python, which can tell the two apart,   }
+{ leaves out the points in a real opening.                                    }
 Function StitchShapeBlocks(Prim : IPCB_Primitive; NetName : String) : Boolean;
 Var
     Region : IPCB_Region;
@@ -5861,11 +5869,7 @@ Begin
     If Prim.ObjectId = eRegionObject Then
     Begin
         Region := Prim;
-        If Region.Kind = eRegionKind_BoardCutout Then
-        Begin
-            Result := True;
-            Exit;
-        End;
+        If Region.Kind = eRegionKind_BoardCutout Then Exit;
     End;
     If Prim.IsKeepout Or (Prim.Layer = eKeepOutLayer) Then
     Begin
@@ -5887,8 +5891,8 @@ End;
 { inductance path between layers.                                              }
 {                                                                                }
 { Core algorithm: walk a grid inside the rectangle; for each gridpoint,      }
-{ check via spatial-iterator if any pad / via / track / fill / region / board }
-{ cutout already occupies a                                                  }
+{ check via spatial-iterator if any pad / via / track / fill / region already }
+{ occupies a                                                                 }
 { circle of clearance_mils around it. If clear, place a via on the target    }
 { net.                                                                       }
 {                                                                                }
