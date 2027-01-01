@@ -11525,7 +11525,8 @@ def register_pcb_tools(mcp):
             name: Design rule name (e.g., "Clearance", "Width", "RoutingVias").
 
         Returns:
-            Dict with name, rule_kind, enabled, priority, descriptor,
+            Dict with name, rule_kind, enabled, drc_enabled (the rule's
+            Enabled box: false, no check uses it), priority, descriptor,
             scope_1, scope_2 and comment; gap_mm for a clearance-family
             rule; ``object_clearances`` (mils by pair of object kinds,
             such as ``"Track-SMDPad"``) for a Clearance rule; and
@@ -11628,7 +11629,9 @@ def register_pcb_tools(mcp):
 
         Args:
             name: Rule name to update.
-            enabled: Whether DRC enforces the rule.
+            enabled: The rule's Enabled box in the Rules editor: off, no
+                check uses it. Read back as ``drc_enabled`` in the reply;
+                ``enabled_not_applied`` when Altium did not take it.
             scope1 / scope2: Rule scope query expressions. A comparison
                 joined by And/Or/Xor/Not must be bracketed
                 (``"IsPad And (HoleSize > 3)"``) or joined with ``&&``;

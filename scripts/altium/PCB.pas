@@ -1955,6 +1955,7 @@ Begin
 
     GapField := ClearanceGapMM(Board, RuleName);
     If GapField <> '' Then GapField := ',"gap_mm":' + GapField;
+    Try GapField := GapField + ',"drc_enabled":' + BoolToJsonStr(Rule.DRCEnabled); Except End;
     If Rule.RuleKind = eRule_Clearance Then
     Begin
         MatchedMissed := '';
@@ -2627,9 +2628,11 @@ Var
     L : TLayer;
     Found, GapVerified, GapKindSupported : Boolean;
     PrioNames, PrioKinds, PrioPlaces, PrioWanted : TStringList;
-    PrioReport, PrioWhy : String;
+    PrioReport, PrioWhy, EnabledReport : String;
+    RuleOn, RuleTook : Boolean;
     MoveTo, PrioAfter : Integer;
 Begin
+    EnabledReport := '';
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
     Begin
@@ -2697,7 +2700,25 @@ Begin
         V := ExtractJsonValue(Params, 'enabled');
         If V <> '' Then
         Begin
-            Try Rule.Enabled := (V = 'true') Or (V = 'True') Or (V = '1'); Inc(UpdatedCount); Except NoteWriteFailed('rule Enabled'); End;
+            { The Enabled box of the Rules editor is DRCEnabled: Altium     }
+            { writes "(Disabled)" in the descriptor and its check leaves    }
+            { the rule out. Rule.Enabled := False is not kept: it read true }
+            { again on the next call, and the check still ran the rule      }
+            { (measured AD 23.3.1, 2027-01-01). It is only ever set to True.}
+            RuleOn := (V = 'true') Or (V = 'True') Or (V = '1');
+            If RuleOn Then
+            Begin
+                Try Rule.Enabled := True; Except NoteWriteFailed('rule Enabled'); End;
+            End;
+            Try Rule.DRCEnabled := RuleOn; Except { read back on the next lines } End;
+            RuleTook := False;
+            Try RuleTook := (Rule.DRCEnabled = RuleOn); Except RuleTook := False; End;
+            If RuleTook Then
+            Begin
+                Inc(UpdatedCount);
+                EnabledReport := ',"drc_enabled":' + BoolToJsonStr(RuleOn);
+            End
+            Else EnabledReport := ',"enabled_not_applied":true';
         End;
 
         V := ExtractJsonValue(Params, 'scope1');
@@ -3512,7 +3533,7 @@ Begin
     Result := BuildSuccessResponse(RequestId,
         '{"name":"' + EscapeJsonString(Rule.Name) + '",'
         + '"rule_kind":' + IntToStr(Kind) + ','
-        + '"properties_updated":' + IntToStr(UpdatedCount)
+        + '"properties_updated":' + IntToStr(UpdatedCount) + EnabledReport
         + GapReport + ViaReport + ConnReport + DiffReport + ImpReport + XReport
         + LimitsReport + PrioReport + '}');
 End;
@@ -30617,6 +30638,7 @@ Var
     BR : TCoordRect;
     Kind : Integer;
     Items, Typed, Rooms, Body : String;
+    RuleOn : Boolean;
 Begin
     Items := '';
     Iter := Board.BoardIterator_Create;
@@ -30629,10 +30651,13 @@ Begin
         Begin
             Kind := -1;
             Try Kind := Rule.RuleKind; Except Kind := -1; End;
+            { A rule switched off in the Rules editor is off here too. }
+            RuleOn := Rule.Enabled;
+            Try RuleOn := RuleOn And Rule.DRCEnabled; Except RuleOn := Rule.Enabled; End;
             If Items <> '' Then Items := Items + ',';
             Items := Items + '{"name":"' + EscapeJsonString(Rule.Name)
                 + '","kind":' + IntToStr(Kind)
-                + ',"enabled":' + BoolToJsonStr(Rule.Enabled)
+                + ',"enabled":' + BoolToJsonStr(RuleOn)
                 + ',"priority":' + IntToStr(Rule.Priority)
                 + ',"scope1":"' + EscapeJsonString(Rule.Scope1Expression)
                 + '","scope2":"' + EscapeJsonString(Rule.Scope2Expression)
