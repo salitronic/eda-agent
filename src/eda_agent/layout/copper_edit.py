@@ -56,6 +56,11 @@ class Obstacles:
     (net, layer) of each pour the new copper lies on or too near to, since
     until that repour the two are joined, and a pour that is a reference or
     a supply is cut by what crosses it.
+
+    An internal plane is not an obstacle to a via: Altium makes the antipad
+    from its plane clearance rule. But where the via's own net has a part of
+    that split layer, another net's part is one: a via there misses its plane.
+    A track there clashes, since a line drawn on a plane layer splits it.
     """
 
     def __init__(self, board: LayoutBoard, rules: Optional[RuleSet] = None,
@@ -68,6 +73,7 @@ class Obstacles:
         self._grid: dict[tuple[str, int, int], list[Item]] = {}
         for it in conductive_items(board):
             self._put(it)
+        self._plane_nets = {(g.layer, g.net) for g in board.regions if g.kind == "plane"}
         self.keepouts: list[tuple[str, geom.Shape]] = []
         copper = set(board.copper_layers())
         for t in board.tracks:
@@ -113,6 +119,9 @@ class Obstacles:
             if (old.kind, old.idx) in skip or old is new:
                 continue
             if old.net and old.net == new.net:
+                continue
+            if (old.kind == "plane" and new.kind == "via"
+                    and (new.layer, new.net) not in self._plane_nets):
                 continue
             need = self.required(new, old)
             gap = geom.clearance(new.shape, old.shape)
@@ -546,6 +555,20 @@ def drag(board: LayoutBoard, *, via: Optional[int] = None, track: Optional[int] 
                     plan.refused.append(
                         f"a {net} track ends partway along the moved track at ({_r(e[0])}, {_r(e[1])}); "
                         "it would be left behind")
+        # What else is joined to the segment between its ends. A via at an
+        # end is in moved_vias, unless it belongs to a footprint.
+        line = geom.capsule(t.x1, t.y1, t.x2, t.y2, 0.0)
+        ends = [geom.circle(x, y, 0.0) for x, y in ((t.x1, t.y1), (t.x2, t.y2))]
+        for j, v in enumerate(board.vias):
+            if (net and v.net == net and j not in moved_vias
+                    and t.layer in board.layers_between(v.low_layer, v.high_layer)
+                    and geom.clearance(geom.circle(v.x, v.y, 0.0), line) <= t.width / 2 + EPS):
+                plan.refused.append(f"a via{f' of {v.comp}' if v.comp else ''} lies on the moved track "
+                                    f"at ({_r(v.x)}, {_r(v.y)}); it would be left behind")
+        for p in board.pads:
+            s = p.shape_on(t.layer) if net and p.net == net else None
+            if s is not None and geom.clearance(line, s) <= EPS < min(geom.clearance(e, s) for e in ends):
+                plan.refused.append(f"the moved track crosses {pad_label(p)}; it would be left behind")
     for a in board.arcs:
         if a.net != net or not net or a.keepout:
             continue
@@ -553,6 +576,11 @@ def drag(board: LayoutBoard, *, via: Optional[int] = None, track: Optional[int] 
         for pt, layers, _ in moving:
             if a.layer in layers and (_same(pts[0], pt) or _same(pts[-1], pt)):
                 plan.refused.append(f"an arc ends at ({_r(pt[0])}, {_r(pt[1])}); arcs do not stretch")
+        for i in moved_tracks:
+            for e in (pts[0], pts[-1]):
+                if a.layer == board.tracks[i].layer and _on_inside(e, board.tracks[i]):
+                    plan.refused.append(f"an arc ends partway along the moved track at ({_r(e[0])}, "
+                                        f"{_r(e[1])}); it would be left behind")
     for p in board.pads:
         for pt, layers, _ in moving:
             for c in p.copper:

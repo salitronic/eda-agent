@@ -1510,9 +1510,10 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "when": (("same", "package"), ("repeated", "channel")),
         "document_kind": "board",
         "backends": ("altium",),
-        "use": ["pcb_find_same_package", "pcb_replicate_layout",
-                "pcb_copy_component_placement"],
-        "avoid": [],
+        "use": ["pcb_find_same_package", "pcb_replicate_layout"],
+        "avoid": [("pcb_copy_component_placement",
+                   "Puts each part on top of its source, so the routing cannot "
+                   "be replicated from there.")],
         "note": "With a designator it lists the parts sharing that part's package.",
     },
     {

@@ -182,7 +182,9 @@ def register_copper_edit_tools(mcp) -> None:
         board edge. Nothing is written when any piece clashes: the
         ``clashes`` say which piece, with what, and by how much, so move a
         waypoint and call again. A pour gives way at the next repour, so
-        crossing one is no clash: ``crosses_pours`` names it.
+        crossing one is no clash: ``crosses_pours`` names it. A via passes
+        another net's internal plane, unless its own net has a part of that
+        split plane; a track on a plane layer clashes.
 
         Args:
             expect_file: full path of the focused board; refused otherwise.
@@ -265,11 +267,13 @@ def register_copper_edit_tools(mcp) -> None:
 
         Refused, with the reason, when the move would leave copper behind:
         a track of the net passing through a moved point without ending
-        there, a track ending partway along a moved track, an arc ending on
+        there, a track or an arc ending partway along a moved track, a via or
+        a pad of its net on it between its ends, an arc ending on
         a moved point (arcs do not stretch), a pad under a moved point
         (move the part instead), copper that belongs to a footprint, or a
         follower shrinking to nothing. Not written when the moved copper
-        would clash with another net, a keep-out or the board edge.
+        would clash with another net, a keep-out or the board edge. What
+        lies partway along a track that stretches is not looked at.
 
         Args:
             expect_file: full path of the focused board; refused otherwise.

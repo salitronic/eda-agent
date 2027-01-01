@@ -5790,6 +5790,100 @@ Begin
 End;
 
 
+{ StitchShapeNear - True when (X, Y) lies in fill or region Prim, or within   }
+{ Reach of its edge. A region is read from its geometric polygon, whose       }
+{ contours count from 0 (cf. PCB_PourCopper; MainContour's base is not        }
+{ settled). A point in a hole crosses two contours, so it is outside.         }
+Function StitchShapeNear(Prim : IPCB_Primitive; X, Y, Reach : TCoord) : Boolean;
+Var
+    Fill : IPCB_Fill;
+    Region : IPCB_Region;
+    Shape : IPCB_GeometricPolygon;
+    Contour : Pgpc_vertex_list;
+    I, J, K, N : Integer;
+    Ax, Ay, Bx, By, Dx, Dy, L2, T, Px, Py, Ex, Ey, Limit, Turn : Double;
+    Inside : Boolean;
+Begin
+    Result := False;
+    Px := X * 1.0; Py := Y * 1.0;
+    Limit := Reach * 1.0;
+    If Prim.ObjectId = eFillObject Then
+    Begin
+        Fill := Prim;
+        { A fill is a box turned about its middle: turn the point back.     }
+        Ax := (Fill.X1Location * 1.0 + Fill.X2Location) / 2.0;
+        Ay := (Fill.Y1Location * 1.0 + Fill.Y2Location) / 2.0;
+        Turn := Fill.Rotation * 3.14159265358979 / 180.0;
+        Dx := Px - Ax; Dy := Py - Ay;
+        Ex := Abs(Dx * Cos(Turn) + Dy * Sin(Turn)) - Abs(Fill.X2Location * 1.0 - Fill.X1Location) / 2.0;
+        Ey := Abs(Dy * Cos(Turn) - Dx * Sin(Turn)) - Abs(Fill.Y2Location * 1.0 - Fill.Y1Location) / 2.0;
+        If Ex < 0 Then Ex := 0.0;
+        If Ey < 0 Then Ey := 0.0;
+        Result := Ex * Ex + Ey * Ey < Limit * Limit;
+        Exit;
+    End;
+    Region := Prim;
+    Shape := Region.GeometricPolygon;
+    Inside := False;
+    For K := 0 To Shape.Count - 1 Do
+    Begin
+        Contour := Shape.Contour(K);
+        N := Contour.Count;
+        J := N - 1;
+        For I := 0 To N - 1 Do
+        Begin
+            Ax := Contour.x(J) * 1.0; Ay := Contour.y(J) * 1.0;
+            Bx := Contour.x(I) * 1.0; By := Contour.y(I) * 1.0;
+            Dx := Bx - Ax; Dy := By - Ay;
+            If (Ay > Py) <> (By > Py) Then
+                If Px < Ax + (Py - Ay) * Dx / Dy Then Inside := Not Inside;
+            L2 := Dx * Dx + Dy * Dy;
+            T := 0.0;
+            If L2 > 0 Then T := ((Px - Ax) * Dx + (Py - Ay) * Dy) / L2;
+            If T < 0 Then T := 0.0;
+            If T > 1 Then T := 1.0;
+            Ex := Px - Ax - T * Dx; Ey := Py - Ay - T * Dy;
+            If Ex * Ex + Ey * Ey < Limit * Limit Then
+            Begin
+                Result := True;
+                Exit;
+            End;
+            J := I;
+        End;
+    End;
+    Result := Inside;
+End;
+
+{ StitchShapeBlocks - whether a via on NetName must keep away from fill or    }
+{ region Prim: other-net or no-net copper, and a keep-out. Poured copper      }
+{ gives way at the repour, a pour cutout holds none, and a shape on a drawing }
+{ layer is not in the way. A region of the cutout kind is let through: the    }
+{ board's own shape comes as one, and Python, which can tell the two apart,   }
+{ leaves out the points in a real opening.                                    }
+Function StitchShapeBlocks(Prim : IPCB_Primitive; NetName : String) : Boolean;
+Var
+    Region : IPCB_Region;
+Begin
+    Result := False;
+    If Prim.InPolygon Then Exit;
+    If Prim.ObjectId = eRegionObject Then
+    Begin
+        Region := Prim;
+        If Region.Kind = eRegionKind_BoardCutout Then Exit;
+    End;
+    If Prim.IsKeepout Or (Prim.Layer = eKeepOutLayer) Then
+    Begin
+        Result := True;
+        Exit;
+    End;
+    If Not PcbCheckIsCopper(Prim) Then Exit;
+    If Prim.ObjectId = eRegionObject Then
+        If Region.Kind <> eRegionKind_Copper Then Exit;
+    Result := True;
+    If Prim.InNet Then Result := Prim.Net.Name <> NetName;
+End;
+
+
 {..............................................................................}
 { PCB_PlaceStitchingVias - Place a grid of stitching vias on a named net      }
 { within a rectangle. RF / EMC tool: GND-stitch vias around high-speed        }
@@ -5797,7 +5891,8 @@ End;
 { inductance path between layers.                                              }
 {                                                                                }
 { Core algorithm: walk a grid inside the rectangle; for each gridpoint,      }
-{ check via spatial-iterator if any pad / via / track already occupies a     }
+{ check via spatial-iterator if any pad / via / track / fill / region already }
+{ occupies a                                                                 }
 { circle of clearance_mils around it. If clear, place a via on the target    }
 { net.                                                                       }
 {                                                                                }
@@ -5960,10 +6055,11 @@ Begin
                 { under the USB-C and SWD connectors (retake 07b).         }
                 If AvoidParts Then
                     SIter.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject,
-                        ePadObject, eViaObject, eComponentBodyObject))
+                        ePadObject, eViaObject, eFillObject, eRegionObject,
+                        eComponentBodyObject))
                 Else
                     SIter.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject,
-                        ePadObject, eViaObject));
+                        ePadObject, eViaObject, eFillObject, eRegionObject));
                 SIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
                 SIter.AddFilter_Area(PX - ViaSize Div 2 - Clearance,
                                      PY - ViaSize Div 2 - Clearance,
@@ -5981,6 +6077,11 @@ Begin
                         If (Hit.ObjectId = ePadObject) Or (Hit.ObjectId = eViaObject)
                             Or (Hit.ObjectId = eComponentBodyObject) Then
                             HasHit := True
+                        Else If (Hit.ObjectId = eFillObject) Or (Hit.ObjectId = eRegionObject) Then
+                        Begin
+                            If StitchShapeBlocks(Hit, NetName) Then
+                                HasHit := StitchShapeNear(Hit, PX, PY, ViaSize Div 2 + Clearance);
+                        End
                         Else If (Not Hit.InNet) Or (Hit.Net.Name <> NetName) Then
                             { A track or arc is matched by its bounding box, }
                             { and the arc of a round board's edge boxes the  }

@@ -1146,6 +1146,20 @@ def _grid_points(x1: float, y1: float, x2: float, y2: float,
 def _inside_ring(p: tuple[float, float], ring: list[tuple[float, float]],
                  margin: float) -> bool:
     """True when ``p`` lies inside the ring and ``margin`` or more from its edge."""
+    inside, nearest = _ring_place(p, ring)
+    return inside and nearest >= margin
+
+
+def _near_ring(p: tuple[float, float], ring: list[tuple[float, float]],
+               margin: float) -> bool:
+    """True when ``p`` lies inside the ring or nearer than ``margin`` to it."""
+    inside, nearest = _ring_place(p, ring)
+    return inside or nearest < margin
+
+
+def _ring_place(p: tuple[float, float],
+                ring: list[tuple[float, float]]) -> tuple[bool, float]:
+    """Whether ``p`` lies inside the ring, and how far from its edge."""
     import math
 
     x, y = p
@@ -1163,7 +1177,7 @@ def _inside_ring(p: tuple[float, float], ring: list[tuple[float, float]],
         length2 = dx * dx + dy * dy
         t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length2))
         nearest = min(nearest, math.hypot(x - ax - t * dx, y - ay - t * dy))
-    return inside and nearest >= margin
+    return inside, nearest
 
 
 def _layer_names(layer: str, layers: Any) -> list[str]:
@@ -1513,6 +1527,17 @@ def _pours_without_copper(result: Any) -> Any:
             "can have filled their area first: pcb_repour_polygons with "
             "clean_first=true, then read again")
     return result
+
+
+def _same_place(a: dict, b: dict) -> bool:
+    """Whether two pcb.get_components rows share one position, side and rotation."""
+    if any(c.get(k) is None for c in (a, b) for k in ("x", "y")):
+        return False
+    turn = (float(a.get("rotation") or 0) - float(b.get("rotation") or 0)) % 360
+    return (abs(float(a["x"]) - float(b["x"])) < 0.01
+            and abs(float(a["y"]) - float(b["y"])) < 0.01
+            and a.get("layer") == b.get("layer")
+            and min(turn, 360 - turn) < 0.01)
 
 
 def _pour_params(index: Optional[int], name: str) -> dict[str, Any]:
@@ -6126,8 +6151,11 @@ def register_pcb_tools(mcp):
         """Clone placement from source components onto destination components.
 
         Copies layer, X, Y and rotation, and optionally the designator
-        and comment text placement. For repeated channels: lay out one,
-        then map it onto the next, e.g. ``{"R1": "R11", "U1": "U2"}``.
+        and comment text placement, e.g. ``{"R1": "R11", "U1": "U2"}``.
+        The position is copied as it is, so each destination lands ON its
+        source: move the group afterwards. For a repeated channel,
+        ``pcb_replicate_layout`` with ``move_components=True`` places the
+        copy beside it.
 
         Args:
             mapping: ``{source_designator: dest_designator}``. Each
@@ -6175,10 +6203,12 @@ def register_pcb_tools(mcp):
         copied (every pad on the net belongs to a mapped part), so shared
         GND or power nets are left alone; ``nets`` overrides that.
 
-        The destination parts must already sit like the source (run
-        ``pcb_copy_component_placement`` first, or pass
-        ``move_components=True``); ``congruence_warnings`` counts those
-        that don't.
+        Put the first pair's destination where the copy goes. The other
+        destination parts must already sit like the source, or pass
+        ``move_components=True`` to place them;
+        ``congruence_warnings`` counts those that don't. Refused
+        (``ZERO_TRANSFORM``) while the first pair's parts share one
+        position and rotation: the copy would land on the source.
 
         Args:
             mapping: ``{source_designator: dest_designator}``; include
@@ -6189,7 +6219,9 @@ def register_pcb_tools(mcp):
 
         Returns:
             ``copied``, ``net_assigned``, ``internal_nets``,
-            ``shared_nets_skipped``, ``congruence_warnings``, ``notes``.
+            ``shared_nets_skipped``, ``congruence_warnings``, ``notes``;
+            ``pairs_not_found`` lists pairs left out because a part is not
+            on the board.
         """
         if not mapping:
             return {"copied": 0, "error": "mapping is empty"}
@@ -6200,7 +6232,24 @@ def register_pcb_tools(mcp):
         if move_components:
             args["move_components"] = "true"
         bridge = get_bridge()
-        return await bridge.send_command_async("pcb.replicate_layout", args)
+        board = await bridge.send_command_async("pcb.get_components", {}, timeout=120.0)
+        parts = {str(c.get("designator") or "").strip().casefold(): c
+                 for c in board.get("components") or []}
+        pairs_found = [(s, d, parts.get(str(s).strip().casefold()),
+                        parts.get(str(d).strip().casefold()))
+                       for s, d in mapping.items()]
+        src, dst, src_part, dst_part = pairs_found[0]
+        if src_part and dst_part and _same_place(src_part, dst_part):
+            return {"copied": 0, "error": "ZERO_TRANSFORM", "reason":
+                    f"{dst} is at the position and rotation of {src}, so the "
+                    "copy would land on the source routing with other nets. "
+                    f"Move {dst} to where the copy goes and pass "
+                    "move_components=True; nothing was changed"}
+        result = await bridge.send_command_async("pcb.replicate_layout", args)
+        missing = [f"{s}={d}" for s, d, a, b in pairs_found if not (a and b)]
+        if missing and isinstance(result, dict):
+            result["pairs_not_found"] = missing
+        return result
 
     @mcp.tool()
     async def pcb_filter_variant_components(
@@ -6929,11 +6978,13 @@ def register_pcb_tools(mcp):
         rectangle is given. With ``within_board`` (default) only grid
         points inside the board outline, at least ``edge_clearance_mils``
         from its edge, are tried, so a round or flanged board gets vias
-        only on the board. A point is skipped when any pad or via (any
-        net: no via in a pad), a part's 3D body (``avoid_parts``), or a
-        track, arc or keep-out of another net lies within
-        ``via_size_mils/2 + clearance_mils``; the rest get a through via
-        on the net. Dry run by default: check ``placed`` and
+        only on the board; the same distance is kept from a cutout in the
+        board. A point is skipped when any pad or via (any
+        net: no via in a pad), a part's 3D body (``avoid_parts``), a
+        track, arc, fill or solid region of another net, or a keep-out
+        lies within ``via_size_mils/2 + clearance_mils``; the rest get a
+        through via on the net. Solid poured copper does not block: repour
+        after placing. Dry run by default: check ``placed`` and
         ``skipped``, then call again with ``dry_run=False``.
 
         Args:
@@ -6948,14 +6999,17 @@ def register_pcb_tools(mcp):
                 placements without mutating the board.
             within_board: Keep to the board outline (default True).
             edge_clearance_mils: Minimum distance from a via centre to
-                the board edge when ``within_board`` (default 30).
+                the board edge or a cutout when ``within_board``
+                (default 30).
             avoid_parts: Keep out from under every part's 3D body
                 (default True). False stitches under bodies too, as under
                 a QFN's thermal area.
 
         Returns:
             Dict with ``{net, dry_run, placed, skipped, spacing_mils,
-            clearance_mils}``, plus ``outside_board`` (grid points left out).
+            clearance_mils}``, plus ``outside_board`` (grid points left
+            out, those in a cutout too). ``cutouts_unread``: why the
+            cutouts could not be read; look for vias in them.
         """
         bridge = get_bridge()
         params: dict[str, Any] = {
@@ -6973,6 +7027,7 @@ def register_pcb_tools(mcp):
         }
         no_rect = not any((x1_mils, y1_mils, x2_mils, y2_mils))
         outside = 0
+        cutouts_unread = ""
         if within_board or no_rect:
             outline = await bridge.send_command_async("pcb.get_board_outline", {})
             ring = _outline_ring(outline)
@@ -6987,6 +7042,15 @@ def register_pcb_tools(mcp):
             grid = _grid_points(x1_mils, y1_mils, x2_mils, y2_mils, spacing_mils)
             inside = ([p for p in grid if _inside_ring(p, ring, edge_clearance_mils)]
                       if within_board else grid)
+            if within_board:
+                from ..layout.read_altium import read_cutouts
+                try:
+                    cutouts = await read_cutouts(bridge, ring)
+                except Exception as exc:  # noqa: BLE001 - said in the reply
+                    cutouts, cutouts_unread = [], str(exc) or type(exc).__name__
+                # A cutout's edge is an edge of the board too.
+                inside = [p for p in inside
+                          if not any(_near_ring(p, c, edge_clearance_mils) for c in cutouts)]
             outside = len(grid) - len(inside)
             if not inside:
                 return {"net": net, "dry_run": dry_run, "placed": 0, "skipped": 0,
@@ -6997,6 +7061,8 @@ def register_pcb_tools(mcp):
             "pcb.place_stitching_vias", params, timeout=120.0)
         if isinstance(result, dict):
             result["outside_board"] = outside
+            if cutouts_unread:
+                result["cutouts_unread"] = cutouts_unread
         return result
 
     # The calculators live in their own module; registered here so they
