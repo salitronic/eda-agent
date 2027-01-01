@@ -1910,9 +1910,12 @@ def register_pcb_tools(mcp):
             netlist), ``nets_created``, ``nets_existing``, ``pads_bound``,
             ``failed``, plus the ``missing_components`` /
             ``missing_pads`` / ``missing_nets`` lists from the bind step.
+            ``pins_on_several_nets``: pins the project has on more than one
+            net (two parts sharing a designator); the pad gets the first.
         """
         from pathlib import Path
 
+        shared: list[Any] = []
         if netlist_csv_path:
             p = Path(netlist_csv_path)
             if not p.is_file():
@@ -1927,6 +1930,7 @@ def register_pcb_tools(mcp):
             data = await bridge.send_command_async(
                 "project.get_nets", {"limit": "100000"}
             )
+            shared = (data.get("conflicts") or []) if isinstance(data, dict) else []
             pins = data.get("pins", []) if isinstance(data, dict) else []
             nodes = []
             for pin_rec in pins:
@@ -1960,6 +1964,8 @@ def register_pcb_tools(mcp):
             "missing_components": bind_result.get("missing_components", []),
             "missing_pads": bind_result.get("missing_pads", []),
             "missing_nets": bind_result.get("missing_nets", []),
+            # A pad takes one net: these pins are on more than one.
+            **({"pins_on_several_nets": shared} if shared else {}),
         }
 
     @mcp.tool()

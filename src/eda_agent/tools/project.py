@@ -508,6 +508,19 @@ def _netlist_nodes(pins: list) -> tuple[list[tuple[str, str, str, str]], int]:
     return nodes, dropped
 
 
+def _shared_designators(reply: Any) -> dict[str, Any]:
+    """``conflicts`` and a ``note`` when project.get_nets found a pin on two
+    nets; nothing when it found none."""
+    found = (reply.get("conflicts") or []) if isinstance(reply, dict) else []
+    if not found:
+        return {}
+    parts = sorted({str(c.get("component") or "") for c in found if isinstance(c, dict)})
+    return {"conflicts": found, "note": (
+        f"{', '.join(parts)}: a pin is on more than one net. Two parts share the "
+        "designator, or one symbol has a pin number twice; the netlist holds "
+        "them as one part.")}
+
+
 def register_project_tools(mcp):
     """Register project tools with the MCP server."""
 
@@ -1147,8 +1160,11 @@ def register_project_tools(mcp):
 
         Returns:
             Dict with "pins", "count", "limit", "limit_hit" (true when
-            the list stopped at ``limit`` with pins left over) and
-            "skipped_nil" (entries Altium returned empty).
+            the list stopped at ``limit`` with pins left over),
+            "skipped_nil" (entries Altium returned empty) and "conflicts":
+            each pin on more than one net, with its "nets", whatever
+            net_name and limit ask for. Two parts share the designator
+            then, or one symbol has the pin number twice.
         """
         bridge = get_bridge()
         params: dict[str, Any] = {"limit": str(limit)}
@@ -1202,7 +1218,8 @@ def register_project_tools(mcp):
             project_path: Optional project path; uses active if omitted.
 
         Returns:
-            Dictionary with output_path, net_format, net_count, node_count.
+            Dictionary with output_path, net_format, net_count, node_count,
+            and ``conflicts`` with a ``note`` when a pin is on two nets.
         """
         from pathlib import Path
         from ..config import get_config
@@ -1255,6 +1272,7 @@ def register_project_tools(mcp):
             "net_count": len(by_net),
             "node_count": len(nodes),
             "no_net_rows_dropped": dropped,
+            **_shared_designators(data),
         }
 
     @mcp.tool()
@@ -4610,6 +4628,9 @@ def register_project_tools(mcp):
         Returns:
             Dict with designator, comment, sheet, sheets, pin_count,
             pins[], plus `_datasheet_guidance` + `_datasheet_parts`.
+            `conflicts`, when a pin reads different nets in two parts of
+            this designator: they may be two parts sharing it, and pins[]
+            is the first one's.
         """
         bridge = get_bridge()
         params: dict[str, Any] = {"designator": designator}
