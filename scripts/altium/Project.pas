@@ -1673,7 +1673,8 @@ End;
 { pin one time, from a copy that names its net when one does (#296).         }
 { A pin that reads DIFFERENT nets (two parts under one designator, or one   }
 { symbol with a pin number twice) is listed once per net, and "conflicts"   }
-{ names it and its nets, whatever net_name and limit ask for.               }
+{ names it and its nets, whatever net_name and limit ask for. A net of the  }
+{ pin alone is no second net: see DropLoneAutoNets.                         }
 {..............................................................................}
 
 { A net name that says the pin has a net: not empty and not the '?' a copy }
@@ -1681,6 +1682,105 @@ End;
 Function IsNamedNet(NetName : String) : Boolean;
 Begin
     Result := (NetName <> '') And (NetName <> '?');
+End;
+
+{ The next four read a sorted list of 'designator|pin|net', each net a copy }
+{ of a pin reads; Key is 'designator|pin'.                                  }
+Function SeenNetCount(Seen : TStringList; Key : String) : Integer;
+Var
+    I : Integer;
+Begin
+    Result := 0;
+    For I := 0 To Seen.Count - 1 Do
+        If Copy(Seen[I], 1, Length(Key) + 1) = Key + '|' Then Inc(Result);
+End;
+
+Function SeenFirstNet(Seen : TStringList; Key : String) : String;
+Var
+    I : Integer;
+Begin
+    Result := '';
+    For I := 0 To Seen.Count - 1 Do
+        If Copy(Seen[I], 1, Length(Key) + 1) = Key + '|' Then
+        Begin
+            Result := Copy(Seen[I], Length(Key) + 2, Length(Seen[I]));
+            Exit;
+        End;
+End;
+
+{ The nets as the inside of a JSON list. }
+Function SeenNetsJson(Seen : TStringList; Key : String) : String;
+Var
+    I : Integer;
+Begin
+    Result := '';
+    For I := 0 To Seen.Count - 1 Do
+        If Copy(Seen[I], 1, Length(Key) + 1) = Key + '|' Then
+        Begin
+            If Result <> '' Then Result := Result + ',';
+            Result := Result + '"' + EscapeJsonString(Copy(Seen[I], Length(Key) + 2, Length(Seen[I]))) + '"';
+        End;
+End;
+
+{ A dual op-amp has its supply pins on both parts, and a sheet often wires  }
+{ them on one only. The open copy reads a net Altium names after the pin,   }
+{ NetU1_4 (measured AD 23.3.1, 2027-01-01), beside GND from the wired one.  }
+{ A net so named that no other pin is on is moved from Seen to Lone, and a  }
+{ pin left with one net is taken off Torn, the pins with several. The walk  }
+{ over every pin is made only when there is such a net.                     }
+Procedure DropLoneAutoNets(Project : IProject; Seen : TStringList; Torn : TStringList;
+    Lone : TStringList);
+Var
+    Doc : IDocument;
+    Comp : IComponent;
+    Pin : IPin;
+    I, J, K, L, DocCount : Integer;
+    UsePhysical : Boolean;
+    Key, PinNum, Net, Entry : String;
+Begin
+    For I := 0 To Torn.Count - 1 Do
+    Begin
+        Key := Torn[I];
+        PinNum := Copy(Key, Pos('|', Key) + 1, Length(Key));
+        For J := 0 To Seen.Count - 1 Do
+        Begin
+            If Copy(Seen[J], 1, Length(Key) + 1) <> Key + '|' Then Continue;
+            Net := Copy(Seen[J], Length(Key) + 2, Length(Seen[J]));
+            If (Copy(Net, 1, 3) = 'Net') And (Length(Net) > Length(PinNum) + 3)
+                And (Copy(Net, Length(Net) - Length(PinNum), Length(PinNum) + 1) = '_' + PinNum) Then
+                Lone.Add(Seen[J]);
+        End;
+    End;
+    If Lone.Count = 0 Then Exit;
+
+    GetCompiledDocs(Project, DocCount, UsePhysical);
+    For I := 0 To DocCount - 1 Do
+    Begin
+        If Lone.Count = 0 Then Break;
+        Doc := GetCompiledDoc(Project, I, UsePhysical);
+        If Doc = Nil Then Continue;
+        For J := 0 To Doc.DM_ComponentCount - 1 Do
+        Begin
+            Comp := Doc.DM_Components(J);
+            If Comp = Nil Then Continue;
+            For K := 0 To Comp.DM_PinCount - 1 Do
+            Begin
+                Pin := Comp.DM_Pins(K);
+                If Pin = Nil Then Continue;
+                Net := Pin.DM_FlattenedNetName;
+                If Copy(Net, 1, 3) <> 'Net' Then Continue;
+                Entry := Comp.DM_PhysicalDesignator + '|' + Pin.DM_PinNumber + '|' + Net;
+                For L := Lone.Count - 1 DownTo 0 Do
+                    If (Copy(Lone[L], Length(Lone[L]) - Length(Net), Length(Net) + 1) = '|' + Net)
+                        And (Lone[L] <> Entry) Then Lone.Delete(L);
+            End;
+        End;
+    End;
+
+    For I := Seen.Count - 1 DownTo 0 Do
+        If Lone.IndexOf(Seen[I]) >= 0 Then Seen.Delete(I);
+    For I := Torn.Count - 1 DownTo 0 Do
+        If SeenNetCount(Seen, Torn[I]) < 2 Then Torn.Delete(I);
 End;
 
 Function Proj_GetNets(Params : String; RequestId : String) : String;
@@ -1695,7 +1795,7 @@ Var
     UsePhysical, LimitHit : Boolean;
     Data, CompDesig, NetName, Key : String;
     First : Boolean;
-    Named, Listed, NetsSeen, Torn : TStringList;
+    Named, Listed, NetsSeen, Torn, Lone : TStringList;
     Conflicts : String;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
@@ -1743,11 +1843,13 @@ Begin
     NetsSeen.Sorted := True;
     NetsSeen.Duplicates := dupIgnore;
     Torn := TStringList.Create;
+    Lone := TStringList.Create;
     Conflicts := '';
     Try
         GetCompiledDocs(Project, DocCount, UsePhysical);
         For Pass := 1 To 2 Do
         Begin
+            If Pass = 2 Then DropLoneAutoNets(Project, NetsSeen, Torn, Lone);
             For I := 0 To DocCount - 1 Do
             Begin
                 If LimitHit Then Break;
@@ -1795,6 +1897,7 @@ Begin
                             End;
                             Continue;
                         End;
+                        If Lone.IndexOf(Key + '|' + NetName) >= 0 Then NetName := '?';
                         { A pin with two nets is listed under each of them. }
                         If Torn.IndexOf(Key) >= 0 Then
                             If IsNamedNet(NetName) Then Key := Key + '|' + NetName;
@@ -1829,25 +1932,19 @@ Begin
         End;
         For I := 0 To Torn.Count - 1 Do
         Begin
-            Key := Torn[I] + '|';
-            NetName := '';
-            For J := 0 To NetsSeen.Count - 1 Do
-                If Copy(NetsSeen[J], 1, Length(Key)) = Key Then
-                Begin
-                    If NetName <> '' Then NetName := NetName + ',';
-                    NetName := NetName + '"' + EscapeJsonString(Copy(NetsSeen[J], Length(Key) + 1, Length(NetsSeen[J]))) + '"';
-                End;
+            Key := Torn[I];
             K := Pos('|', Key);
             If Conflicts <> '' Then Conflicts := Conflicts + ',';
             Conflicts := Conflicts + '{"component":"' + EscapeJsonString(Copy(Key, 1, K - 1))
-                + '","pin":"' + EscapeJsonString(Copy(Key, K + 1, Length(Key) - K - 1))
-                + '","nets":[' + NetName + ']}';
+                + '","pin":"' + EscapeJsonString(Copy(Key, K + 1, Length(Key)))
+                + '","nets":[' + SeenNetsJson(NetsSeen, Key) + ']}';
         End;
     Finally
         Named.Free;
         Listed.Free;
         NetsSeen.Free;
         Torn.Free;
+        Lone.Free;
     End;
 
     Data := Data + ']';
@@ -8244,7 +8341,7 @@ End;
 { a net only for the pins of its own part ("?" for the rest). So a pin's net  }
 { is taken from whichever sheet resolved it, and "sheets" lists them all.     }
 { "conflicts" lists each pin that reads different nets in two components of   }
-{ one designator.                                                             }
+{ one designator; a net of the pin alone is no second one (DropLoneAutoNets).  }
 { Three passes: the sheets of each designator; the nets of those on more     }
 { than one; then each written from its first sheet.                          }
 {..............................................................................}
@@ -8256,14 +8353,17 @@ Var
     Pin : IPin;
     I, J, K, DocCount, Seen : Integer;
     UsePhysical, FirstPin, Multi : Boolean;
-    Counts, SheetsBy, Nets, Torn : TStringList;
-    Desig, Sheet, PinNum, Net, Other, PinList, Entry, PinMap : String;
+    Counts, SheetsBy, Nets, Torn, Lone : TStringList;
+    Desig, Sheet, PinNum, Net, Key, PinList, Entry, PinMap : String;
 Begin
     Result := '';
     Counts := TStringList.Create;
     SheetsBy := TStringList.Create;
     Nets := TStringList.Create;
+    Nets.Sorted := True;
+    Nets.Duplicates := dupIgnore;
     Torn := TStringList.Create;
+    Lone := TStringList.Create;
     Try
         GetCompiledDocs(Project, DocCount, UsePhysical);
         For I := 0 To DocCount - 1 Do
@@ -8303,23 +8403,15 @@ Begin
                     If Pin = Nil Then Continue;
                     PinNum := Pin.DM_PinNumber;
                     Net := Pin.DM_FlattenedNetName;
-                    If (Net = '') Or (Net = '?') Or (Pos('=', PinNum) > 0) Then Continue;
-                    Other := Nets.Values[Desig + '|' + PinNum];
-                    If Other = '' Then
-                        Nets.Values[Desig + '|' + PinNum] := Net
-                    Else If Other <> Net Then
-                    Begin
-                        Entry := '{"pin_number":"' + EscapeJsonString(PinNum)
-                            + '","nets":["' + EscapeJsonString(Other) + '","'
-                            + EscapeJsonString(Net) + '"]}';
-                        If Torn.Values[Desig] = '' Then
-                            Torn.Values[Desig] := Entry
-                        Else If Pos(Entry, Torn.Values[Desig]) = 0 Then
-                            Torn.Values[Desig] := Torn.Values[Desig] + ',' + Entry;
-                    End;
+                    If Not IsNamedNet(Net) Then Continue;
+                    Key := Desig + '|' + PinNum;
+                    If (Nets.IndexOf(Key + '|' + Net) < 0) And (SeenNetCount(Nets, Key) > 0)
+                        And (Torn.IndexOf(Key) < 0) And (PinNum <> '') Then Torn.Add(Key);
+                    Nets.Add(Key + '|' + Net);
                 End;
             End;
         End;
+        DropLoneAutoNets(Project, Nets, Torn, Lone);
 
         For I := 0 To DocCount - 1 Do
         Begin
@@ -8343,11 +8435,9 @@ Begin
                     If Pin = Nil Then Continue;
                     PinNum := Pin.DM_PinNumber;
                     Net := Pin.DM_FlattenedNetName;
-                    If Multi And ((Net = '') Or (Net = '?')) And (Pos('=', PinNum) = 0) Then
-                    Begin
-                        Other := Nets.Values[Desig + '|' + PinNum];
-                        If Other <> '' Then Net := Other;
-                    End;
+                    Key := Desig + '|' + PinNum;
+                    If Multi And ((Not IsNamedNet(Net)) Or (Lone.IndexOf(Key + '|' + Net) >= 0)) Then
+                        If SeenNetCount(Nets, Key) > 0 Then Net := SeenFirstNet(Nets, Key);
                     If Not FirstPin Then PinList := PinList + ',';
                     FirstPin := False;
                     { DM_ElectricalType is not a DM_ identifier (undeclared);   }
@@ -8359,8 +8449,16 @@ Begin
 
                 PinMap := CompiledPinMap(Comp);
                 If PinMap <> '' Then PinMap := ',"pin_map":"' + EscapeJsonString(PinMap) + '"';
-                If Torn.Values[Desig] <> '' Then
-                    PinMap := PinMap + ',"conflicts":[' + Torn.Values[Desig] + ']';
+                Entry := '';
+                For K := 0 To Torn.Count - 1 Do
+                    If Copy(Torn[K], 1, Length(Desig) + 1) = Desig + '|' Then
+                    Begin
+                        If Entry <> '' Then Entry := Entry + ',';
+                        Entry := Entry + '{"pin_number":"'
+                            + EscapeJsonString(Copy(Torn[K], Length(Desig) + 2, Length(Torn[K])))
+                            + '","nets":[' + SeenNetsJson(Nets, Torn[K]) + ']}';
+                    End;
+                If Entry <> '' Then PinMap := PinMap + ',"conflicts":[' + Entry + ']';
                 Entry := '{"designator":"' + EscapeJsonString(Desig) + '"'
                     + ',"comment":"' + EscapeJsonString(Comp.DM_Comment) + '"'
                     + ',"sheet":"' + EscapeJsonString(Doc.DM_FileName) + '"'
@@ -8376,6 +8474,7 @@ Begin
         SheetsBy.Free;
         Nets.Free;
         Torn.Free;
+        Lone.Free;
     End;
 End;
 

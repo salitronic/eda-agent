@@ -36,10 +36,10 @@ def test_an_unresolved_pin_takes_the_net_another_sheet_resolved():
     collect = body.index("If StrToIntDef(Counts.Values[Desig], 0) < 2 Then Continue;")
     write = body.index("Matched.Add(Desig);")
     assert collect < write
-    assert "If (Net = '') Or (Net = '?') Or (Pos('=', PinNum) > 0) Then Continue;" in body
+    assert "If Not IsNamedNet(Net) Then Continue;" in body
     fill = body[write:]
-    assert "If Multi And ((Net = '') Or (Net = '?'))" in fill
-    assert "Other := Nets.Values[Desig + '|' + PinNum];" in fill
+    assert "If Multi And ((Not IsNamedNet(Net))" in fill
+    assert "Net := SeenFirstNet(Nets, Key);" in fill
 
 
 def test_the_reply_lists_every_sheet():

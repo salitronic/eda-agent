@@ -42,9 +42,32 @@ def test_get_nets_lists_a_pin_once_per_net_it_is_on(units):
 
 def test_connectivity_names_both_nets_of_such_a_pin(units):
     body = units["ConnectivityEntries"]
-    assert "Else If Other <> Net Then" in body
-    assert "',\"conflicts\":[' + Torn.Values[Desig] + ']'" in body
-    assert "Torn.Free;" in body
+    # Compared before this copy's own net is noted.
+    assert (body.index("(Nets.IndexOf(Key + '|' + Net) < 0) And (SeenNetCount(Nets, Key) > 0)")
+            < body.index("Nets.Add(Key + '|' + Net);"))
+    assert '\'","nets":[\' + SeenNetsJson(Nets, Torn[K])' in body
+    assert "',\"conflicts\":[' + Entry + ']'" in body
+    assert "Torn.Free;" in body and "Lone.Free;" in body
+
+
+def test_a_net_of_the_pin_alone_is_no_second_net(units):
+    """A dual op-amp with its supply wired on one part read GND and NetU1_4."""
+    drop = units["DropLoneAutoNets"]
+    # Only a net named after the pin itself, and only when no other pin is on it.
+    assert "(Copy(Net, 1, 3) = 'Net')" in drop and "= '_' + PinNum)" in drop
+    assert drop.index("If Lone.Count = 0 Then Exit;") < drop.index("GetCompiledDocs(")
+    assert "And (Lone[L] <> Entry) Then Lone.Delete(L);" in drop
+    assert "If SeenNetCount(Seen, Torn[I]) < 2 Then Torn.Delete(I);" in drop
+
+    nets = units["Proj_GetNets"]
+    dropped = nets.index("If Pass = 2 Then DropLoneAutoNets(Project, NetsSeen, Torn, Lone);")
+    unnamed = nets.index("If Lone.IndexOf(Key + '|' + NetName) >= 0 Then NetName := '?';")
+    assert dropped < unnamed < nets.index("If (Listed.IndexOf(Key) >= 0)")
+
+    body = units["ConnectivityEntries"]
+    dropped = body.index("DropLoneAutoNets(Project, Nets, Torn, Lone);")
+    assert body.index("Nets.Add(Key + '|' + Net);") < dropped < body.index("Matched.Add(Desig);")
+    assert "Or (Lone.IndexOf(Key + '|' + Net) >= 0))" in body[dropped:]
 
 
 class _Mcp:
