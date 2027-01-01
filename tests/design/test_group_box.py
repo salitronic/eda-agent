@@ -257,3 +257,38 @@ def test_sch_place_group_box_mcp_tool_auto_sizes_and_matches_sheet(monkeypatch: 
     assert len(batch_cmds) == 1
     assert "Text=PULLUPS" in batch_cmds[0]["operations"]
     assert "FontId=25" in batch_cmds[0]["operations"]
+
+
+def test_a_box_whose_line_style_is_not_read_is_not_taken_as_solid() -> None:
+    row = {**_rect(1000, 1000, 4000, 3000, line_width=2), "LineStyle": ""}
+    boxes = extract_group_boxes([row])
+    assert [b.line_style for b in boxes] == [None]
+    assert extract_group_boxes([row], require_non_solid_style=True) == []
+    style = infer_sheet_box_style(boxes)
+    assert style["line_style"] == 1 and style["line_width"] == 2
+
+
+def test_the_reply_says_when_the_line_style_was_not_applied(monkeypatch) -> None:
+    import eda_agent.tools.generic as generic_mod
+    from mcp.server.fastmcp import FastMCP
+    from eda_agent.tools import register_backend
+
+    class _Old(_FakeAsyncBridge):
+        async def send_command_async(self, command, params=None, timeout=None):
+            out = await super().send_command_async(command, params, timeout)
+            if command == "generic.batch_create":
+                out["property_problems"] = [{"index": 0, "object_type": "eRectangle",
+                                             "properties": {"unknown": ["LineStyle"]}}]
+            return out
+
+    fake = _Old({"eRectangle": [{**_rect(1000, 5000, 6000, 7000), "LineStyle": ""}]})
+    monkeypatch.setattr(generic_mod, "get_bridge", lambda: fake)
+    mcp = FastMCP("test")
+    register_backend(mcp, "altium")
+    res = asyncio.run(mcp.call_tool("sch_place_group_box", {
+        "title": "A", "x1": 0, "y1": 0, "x2": 2000, "y2": 2000}))
+    if isinstance(res, tuple):
+        res = res[0]
+    payload = json.loads(res[0].text)
+    assert payload["success"] is True and payload["style"]["line_style"] is None
+    assert "not drawn dashed" in payload["note"] and "not matched" in payload["note"]

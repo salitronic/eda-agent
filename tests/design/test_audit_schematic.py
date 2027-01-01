@@ -801,3 +801,14 @@ def test_audit_detects_overlapping_dashed_group_boxes() -> None:
     v = report.group_box_violations[0]
     assert v.kind == "overlapping_boxes"
     assert {v.subject, v.box_title} == {"POWER INPUT", "TEST POINTS"}
+
+
+def test_a_rectangle_without_a_line_style_leaves_the_group_box_check_open() -> None:
+    """Altium 23.3 has no LineStyle on a rectangle: not a passed check."""
+    row = _rect_row(800, 2362, 6000, 5118)
+    row["LineStyle"] = ""
+    small = _rect_row(100, 100, 200, 200)
+    small["LineStyle"] = ""
+    report = audit_schematic(bridge=_FakeBridge(rects_by_sheet={SHEET: [row, small]}))
+    assert report.ok is False and not report.group_box_violations
+    assert len(report.unread) == 1 and "1 outline(s) gave no LineStyle" in report.unread[0]

@@ -2828,8 +2828,20 @@ def register_generic_tools(mcp):
             and create_result.get("failed", 0) == 0
             and create_result.get("created", 0) == len(ops)
         )
+        notes: list[str] = []
+        problems = (create_result.get("property_problems") or []
+                    if isinstance(create_result, dict) else [])
+        style_name: Optional[str] = LINE_STYLE_NAMES.get(final_style, str(final_style))
+        if any("LineStyle" in str(p) for p in problems):
+            notes.append(f"the box is placed, but not drawn {style_name}: a rectangle's "
+                         "LineStyle is set from Altium 25 only")
+            style_name = None
+        if match_sheet and any(b.line_style is None for b in existing_boxes):
+            notes.append("the line style of the boxes on the sheet could not be read, "
+                         "so it was not matched")
         return {
             "success": ok,
+            **({"note": "; ".join(notes)} if notes else {}),
             "bbox": {
                 "x1": bx1,
                 "y1": by1,
@@ -2840,7 +2852,7 @@ def register_generic_tools(mcp):
             },
             "title": title.strip(),
             "style": {
-                "line_style": LINE_STYLE_NAMES.get(final_style, str(final_style)),
+                "line_style": style_name,
                 "line_width": final_width,
                 "color": final_color,
                 "title_font_id": final_font,
