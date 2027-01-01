@@ -61,6 +61,7 @@ def test_both_files_come_from_the_board(tmp_path, monkeypatch):
     assert refused["without_lcsc"] == ["U1"] and not list(tmp_path.glob("*.csv"))
     out = asyncio.run(tools["proj_export_jlc_assembly"](str(tmp_path), not_placed=["u1"]))
     assert out["without_lcsc"] == ["U1"] and out["bom_rows"] == 1
+    assert "note" not in out   # nothing is left for JLC to skip
     assert out["not_placed"] == ["U1"]
     bom = list(csv.reader(open(out["bom_path"], encoding="utf-8")))
     assert bom[0] == ["Comment", "Designator", "Footprint", "LCSC Part #"]

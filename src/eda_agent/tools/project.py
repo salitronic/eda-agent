@@ -1465,8 +1465,8 @@ def register_project_tools(mcp):
             out["unchecked"] = check_skipped("fab_export")
         if left_off:
             out["not_placed"] = sorted(left_off)
-        if missing:
-            out["note"] = (f"{len(missing)} parts have no LCSC number in "
+        if unexplained:
+            out["note"] = (f"{len(unexplained)} parts have no LCSC number in "
                            f"{' / '.join(keys)}; JLC leaves them unplaced")
         return out
 
