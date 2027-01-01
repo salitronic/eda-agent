@@ -274,3 +274,18 @@ def test_a_redraw_keeps_each_parts_unique_id(tools):
                                                png_path=str(tmp / "p.png")))
     assert out["unique_ids"] == {"set": 1, "failed": 1, "failed_refdes": ["R2"]}
     assert out["ok"] is False, "a part left unlinked is a failed redraw"
+
+
+def test_a_net_that_goes_on_to_another_sheet_without_a_name_is_said(tools):
+    """R3 is on another sheet; nothing on this one says MID goes there."""
+    import json
+    fns, mod, mp, tmp = tools
+    plan = json.loads(_plan())
+    mp.setattr(mod, "get_bridge", _Bridge)
+    plan["nets"][0]["pins"].append({"refdes": "R3", "pin": "1"})
+    preview = lambda t: asyncio.run(fns["sch_preview_template"](
+        t, png_path=str(tmp / "p.png"), plan_json=json.dumps(plan)))
+    said = [n["where"] for n in preview(POSITIONS)["plan_notes"] if "no port or label" in n["detail"]]
+    assert said == ["MID"], "VCC goes there too, and has its port"
+    labelled = dict(POSITIONS, labels=[{"net": "MID", "at": [800, 600]}])
+    assert not any("no port or label" in n["detail"] for n in preview(labelled)["plan_notes"])

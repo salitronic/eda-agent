@@ -338,7 +338,7 @@ def body_name(ref: str, number: int) -> str:
 
 
 def build(template: dict, pins: dict[str, list[PinEnd]], *,
-          grid: int = 100) -> Drawing:
+          grid: int = 100, wire_nets_drawn: bool = False) -> Drawing:
     """Turn a template into segments, ports and labels, and check them.
 
     ``pins`` is every part's pins on the sheet, from place_symbol_pins (a
@@ -346,6 +346,9 @@ def build(template: dict, pins: dict[str, list[PinEnd]], *,
     listed there with no pins at all is a symbol that has none (a
     fiducial, a logo, a mounting mark): it is placed and nothing is wired
     to it. A designator that is not listed is unknown, and an error.
+
+    ``wire_nets_drawn``: the editor writes a wire's net on the wire (EasyEDA),
+    so pieces that share it are one net. Altium's wires carry no net.
     """
     if not isinstance(template, dict):
         raise TemplateError("the template must be an object with parts and wires")
@@ -434,7 +437,7 @@ def build(template: dict, pins: dict[str, list[PinEnd]], *,
     _check_crossings(d)
     _check_bodies(d)
     _check_text(d)
-    _connectivity(d, template.get("nets"))
+    _connectivity(d, template.get("nets"), wire_nets_drawn)
     return d
 
 
@@ -579,7 +582,8 @@ def _check_text(d: Drawing) -> None:
                                    "detail": f"{what} lies on {ref}'s body (approximate)"})
 
 
-def _connectivity(d: Drawing, expected: Optional[dict]) -> None:
+def _connectivity(d: Drawing, expected: Optional[dict],
+                  wire_nets_drawn: bool = False) -> None:
     u = _Union()
     all_pins = [p for plist in d.pins.values() for p in plist]
     pin_at: dict[tuple[int, int], list[PinEnd]] = {}
@@ -612,6 +616,8 @@ def _connectivity(d: Drawing, expected: Optional[dict]) -> None:
     for s in d.segments:
         if s.net:
             names.setdefault(("pt", s.ends()[0]), set()).add(s.net)
+            if wire_nets_drawn:
+                by_name.setdefault(s.net, []).append(("pt", s.ends()[0]))
     for o in d.ports + d.labels:
         pt = (o["x"], o["y"])
         node = ("pt", pt) if ("pt", pt) in u.parent else None
@@ -634,6 +640,22 @@ def _connectivity(d: Drawing, expected: Optional[dict]) -> None:
         if len(ns) > 1:
             d.errors.append({"check": "short", "where": ", ".join(sorted(ns)),
                              "detail": "these nets are joined on the sheet"})
+    # Unless the editor writes it, a wire's "net" is the plan's word for it
+    # and is not drawn: two pieces that share only that are two nets.
+    pieces: dict[str, set] = {}
+    for root, ns in group_names.items():
+        for n in ns:
+            pieces.setdefault(n, set()).add(root)
+    pins_of: dict[Any, list[str]] = {}
+    for p in all_pins:
+        pins_of.setdefault(u.find(("pin", p.designator, p.number)), []).append(
+            f"{p.designator}.{p.number}")
+    for n, roots in pieces.items():
+        if len(roots) > 1:
+            d.errors.append({"check": "split", "where": n,
+                             "detail": f"{n} is drawn in {len(roots)} pieces that nothing "
+                                       "joins: put a port or a label on each",
+                             "drawn": sorted(sorted(pins_of.get(r, [])) for r in roots)})
 
     # Dangling wire ends.
     port_pts = {(o["x"], o["y"]) for o in d.ports + d.labels}
@@ -775,7 +797,8 @@ def render_png(d: Drawing, path: str, *, title: str = "") -> str:
 # --- the design plan --------------------------------------------------------
 
 
-def merge_plan(template: dict, plan: Any, sheet: str = "") -> tuple[dict, dict, list[dict]]:
+def merge_plan(template: dict, plan: Any, sheet: str = "", *,
+               wire_nets_drawn: bool = False) -> tuple[dict, dict, list[dict]]:
     """Take what the plan already knows into the template.
 
     The plan stays the netlist truth: each template part is looked up by
@@ -785,7 +808,8 @@ def merge_plan(template: dict, plan: Any, sheet: str = "") -> tuple[dict, dict, 
     Returns the merged template, the parameters to stamp per designator
     (Value, Manufacturer, Manufacturer Part Number, Footprint) and notes:
     a template part the plan lacks is an error, a plan part on this sheet
-    that the template does not draw is a warning.
+    that the template does not draw is a warning. ``wire_nets_drawn`` as in
+    ``build``.
     """
     from ._wiring import _bom_lookup, _part_parameters
 
@@ -815,10 +839,20 @@ def merge_plan(template: dict, plan: Any, sheet: str = "") -> tuple[dict, dict, 
         notes.append({"level": "warning", "check": "plan", "where": ", ".join(missing),
                       "detail": "plan parts this template does not draw"})
     nets = dict(template.get("nets") or {})
+    named = {str(o.get("net") or "").strip()
+             for key in ("ports", "labels") + (("wires",) if wire_nets_drawn else ())
+             for o in template.get(key) or [] if isinstance(o, dict)}
+    leaving = []
     for net in plan.nets:
         pins = [f"{r.refdes}.{r.pin}" for r in net.pins if r.refdes in drawn]
         if pins:
             nets[net.name] = pins
+            if len(pins) < len(net.pins) and net.name not in named:
+                leaving.append(net.name)
+    if leaving:
+        notes.append({"level": "warning", "check": "plan", "where": ", ".join(sorted(leaving)),
+                      "detail": "these nets have pins this template does not draw, and it puts "
+                                "no port or label on them: they end here until one is placed"})
     merged["nets"] = nets
     bom = _bom_lookup(plan)
     stamps = {ref: _part_parameters(by_ref[ref], bom) for ref in drawn if ref in by_ref}

@@ -53,7 +53,7 @@ class GroupBox:
     y1: int
     x2: int
     y2: int
-    line_style: int = 1
+    line_style: Optional[int] = 1   # None: the rectangle gave none
     line_width: int = 1
     color: int = 0
     title: str = ""
@@ -141,8 +141,10 @@ def extract_group_boxes(
         rx1, ry1, rx2, ry2 = bounds
         if (rx2 - rx1) < GROUP_BOX_MIN_WIDTH_MILS or (ry2 - ry1) < GROUP_BOX_MIN_HEIGHT_MILS:
             continue
-        line_style = _to_int(row.get("LineStyle"), 0)
-        if require_non_solid_style and line_style == 0:
+        # Not read on a rectangle before Altium 25: unknown, not solid.
+        style = row.get("LineStyle")
+        line_style = None if style in (None, "") else _to_int(style, 0)
+        if require_non_solid_style and not line_style:
             continue
         line_width = _to_int(row.get("LineWidth"), 1)
         color = _to_int(row.get("Color"), 0)
@@ -188,9 +190,12 @@ def infer_sheet_box_style(boxes: Iterable[GroupBox]) -> dict[str, Any]:
             "title_color": 0,
             "matched_sheet": False,
         }
-    preferred = [b for b in box_list if b.line_style != 0] or box_list
+    preferred = ([b for b in box_list if b.line_style]
+                 or [b for b in box_list if b.line_style is None] or box_list)
     style_counts = Counter((b.line_style, b.line_width, b.color) for b in preferred)
     line_style, line_width, color = style_counts.most_common(1)[0][0]
+    if line_style is None:
+        line_style = 1
 
     titled = [b for b in preferred if b.title_font_id > 0]
     if titled:

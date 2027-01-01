@@ -452,6 +452,10 @@ def _list_sheets(bridge: Any, project_path: Optional[str],
                     or entry.get("Kind")
                     or ""
                 )
+                # A symbol library says SCHLIB: its symbols all sit on the
+                # origin and would read as parts on top of each other.
+                if str(path).lower().endswith(".schlib") or "LIB" in str(kind).upper():
+                    continue
                 if path and (not kind or "SCH" in str(kind).upper()
                              or str(path).lower().endswith(".schdoc")):
                     sheets.append(str(path))
@@ -992,6 +996,12 @@ def audit_schematic(
                 rect_rows, label_rows, sheet, require_non_solid_style=True,
             )
         )
+        unstyled = sum(b.line_style is None for b in extract_group_boxes(rect_rows))
+        if unstyled:
+            report.unread.append(
+                f"eRectangle in {scope}: {unstyled} outline(s) gave no "
+                "LineStyle (read on a rectangle from Altium 25 only), so "
+                "whether they are group boxes, and the check of them, is open")
 
     report.overlaps = _detect_overlaps(all_boxes)
     report.wire_crossings = _detect_wire_crossings(all_wires, all_boxes)

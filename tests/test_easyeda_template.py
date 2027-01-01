@@ -75,3 +75,30 @@ def test_a_plan_mismatch_emits_nothing(tools):
     out = asyncio.run(tools["easyeda_emit_template_connections"](
         wrong, PINS, json.dumps(PLAN)))
     assert not out["ok"] and out["calls"] == [] and out["blockers"]
+
+
+def test_pieces_that_share_a_wire_net_are_one_net_here(tools):
+    """EasyEDA writes the net on the wire, so nothing else has to join them."""
+    pieces = dict(TEMPLATE, wires=[{"net": "MID", "path": ["R1.1", [1200, 900]]},
+                                   {"net": "MID", "path": ["R2.2", [1200, 700]]}])
+    out = asyncio.run(tools["easyeda_emit_template_connections"](
+        pieces, PINS, json.dumps(PLAN)))
+    assert out["ok"], out
+    assert [c["arguments"]["net"] for c in out["calls"]
+            if c["tool"] == "easyeda_add_wire"] == ["MID", "MID"]
+
+
+def test_a_net_named_on_its_wire_does_not_end_here(tools):
+    plan = json.loads(json.dumps(PLAN))
+    plan["parts"].append({"refdes": "R3", "lib_ref": "RES", "value": "1k"})
+    plan["nets"][0]["pins"].append({"refdes": "R3", "pin": "1"})
+    out = asyncio.run(tools["easyeda_emit_template_connections"](
+        TEMPLATE, PINS, json.dumps(plan)))
+    assert not [w for w in out["warnings"] if "end here" in w["detail"]]
+
+
+@pytest.mark.parametrize("labels", [["MID"], [None]])
+def test_a_label_that_is_no_object_gets_an_answer_not_a_crash(tools, labels):
+    out = asyncio.run(tools["easyeda_emit_template_connections"](
+        dict(TEMPLATE, labels=labels), PINS, json.dumps(PLAN)))
+    assert not out["ok"]

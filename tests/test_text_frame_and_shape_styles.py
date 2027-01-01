@@ -93,12 +93,13 @@ def test_transparent_and_line_style_are_asked_only_of_the_allowed_types():
         "eBlanket", "ePolygon", "eRectangle", "eEllipse"}
     assert _types(_routine(code, "SchObjectHasLineStyle")) == {
         "eBlanket", "eLine", "eRectangle", "ePolyline"}
-    # LineStyle is asked through SchLineStyleReadable, the AD 20 narrowing of
-    # the same allow-list: it calls SchObjectHasLineStyle first and refuses
-    # rectangle and polyline below AD 21.
+    # LineStyle is asked through SchLineStyleReadable, the same allow-list
+    # narrowed by version: a rectangle from AD 25 (20.0.13 and 23.3.1 lack
+    # the member and stop the loop), a polyline from AD 21.
     readable = _routine(code, "SchLineStyleReadable")
-    assert "Not AltiumMajorAtLeast(21)" in readable
-    assert "SchObjectHasLineStyle(Obj)" in readable
+    assert "If Id = eRectangle Then Result := AltiumMajorAtLeast(25)" in readable
+    assert "If Id = ePolyline Then Result := AltiumMajorAtLeast(21)" in readable
+    assert readable.index("SchObjectHasLineStyle(Obj)") < readable.index("AltiumMajorAtLeast")
     for routine in ("GetSchPropertyGated", "SetSchProperty"):
         body = _routine(code, routine)
         for prop, guard in (("Transparent", "SchObjectHasTransparent(Obj)"),
