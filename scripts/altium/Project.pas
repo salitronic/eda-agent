@@ -2811,6 +2811,14 @@ Var
     PartKeys, PartIds, OldDes, Groups, OldMap : TStringList;
     GroupIdx, PartN : Integer;
     PartKey, PartId, OldText, Hit : String;
+    { Designators not to give out: those of locked parts and of parts on
+      sheets that are not loaded. Of these, each device with sub-parts is a
+      line of FixDes (its designator), FixLib ("library reference/", and for
+      a locked one the design item) and FixIds (",ids," of its sub-parts).
+      Claimed holds, per component, the designator it keeps, or ''. }
+    Taken, FixDes, FixLib, FixIds, Claimed : TStringList;
+    DmComp : IComponent;
+    DmPart : IPart;
 
     { Set of modified docs, PreProcess/PostProcess/Invalidate are scoped to these only }
     TouchedDocs : TStringList;
@@ -2828,6 +2836,14 @@ Begin
     Order := ExtractJsonValue(Params, 'order');
     If Order = '' Then Order := 'down_then_across';
     ProjectPath := ExtractJsonValue(Params, 'project_path');
+
+    If (Order <> 'none') And (Order <> 'down_then_across') And (Order <> 'up_then_across')
+        And (Order <> 'across_then_down') And (Order <> 'across_then_up') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+            'order is down_then_across, up_then_across, across_then_down, across_then_up or none');
+        Exit;
+    End;
 
     If SchServer = Nil Then
     Begin
@@ -2856,6 +2872,11 @@ Begin
     OldMap         := TStringList.Create;
     TouchedDocs    := TStringList.Create;
     PrefixCounters := TStringList.Create;
+    Taken          := TStringList.Create;
+    FixDes         := TStringList.Create;
+    FixLib         := TStringList.Create;
+    FixIds         := TStringList.Create;
+    Claimed        := TStringList.Create;
 
     RenameCount := 0;
     ResetCount  := 0;
@@ -2877,9 +2898,29 @@ Begin
             { Don't force-open, RunProcess Client:OpenDocument strips
               project association and creates a free document in the UI.
               Skip sheets that aren't currently loaded; ProjectSheet counts
-              them, so the reply says how many were left out. }
+              them, so the reply says how many were left out. The numbers
+              on such a sheet are in use: the compiled model names them. }
             SchDoc := ProjectSheet(FilePath);
-            If SchDoc = Nil Then Continue;
+            If SchDoc = Nil Then
+            Begin
+                For J := 0 To Doc.DM_ComponentCount - 1 Do
+                Begin
+                    DmComp := Doc.DM_Components(J);
+                    If DmComp = Nil Then Continue;
+                    Taken.Add(DmComp.DM_LogicalDesignator);
+                    If DmComp.DM_SubPartCount < 1 Then Continue;
+                    PartId := ',';
+                    For N := 0 To DmComp.DM_SubPartCount - 1 Do
+                    Begin
+                        DmPart := DmComp.DM_SubParts(N);
+                        If DmPart <> Nil Then PartId := PartId + IntToStr(DmPart.DM_PartID) + ',';
+                    End;
+                    FixDes.Add(DmComp.DM_LogicalDesignator);
+                    FixLib.Add(DmComp.DM_LibraryReference + '/');
+                    FixIds.Add(PartId);
+                End;
+                Continue;
+            End;
 
             Inc(ProcessedDocs);
             TouchedDocs.Add(FilePath);
@@ -2931,6 +2972,18 @@ Begin
                         If Comp.DesignatorLocked Then
                         Begin
                             Inc(SkipCount);
+                            OldText := Comp.Designator.Text;
+                            Taken.Add(OldText);
+                            PartN := 0;
+                            Try PartN := Comp.PartCount; Except PartN := 0; End;
+                            If PartN > 1 Then
+                            Begin
+                                PartId := '';
+                                Try PartId := IntToStr(Comp.CurrentPartID); Except PartId := ''; End;
+                                FixDes.Add(OldText);
+                                FixLib.Add(Comp.LibReference + '/' + Comp.DesignItemId);
+                                FixIds.Add(',' + PartId + ',');
+                            End;
                         End
                         Else
                         Begin
@@ -3004,6 +3057,30 @@ Begin
             End;
         End;
 
+        { A sub-part that shares its designator with a locked part of its
+          kind, or with one on a sheet that is not loaded, belongs to that
+          device and keeps the designator, unless that device has the same
+          sub-part already: then it is another device and gets a number. }
+        For I := 0 To Total - 1 Do
+        Begin
+            Hit := '';
+            Claimed.Add(Hit);
+            OldText := OldDes[I];
+            If (PartKeys[I] = '') Or (Copy(OldText, Length(OldText), 1) = '?') Then Continue;
+            GroupIdx := -1;
+            For J := 0 To FixDes.Count - 1 Do
+                If (FixDes[J] = OldText) And (Copy(PartKeys[I], 1, Length(FixLib[J])) = FixLib[J]) Then
+                Begin
+                    GroupIdx := J;
+                    Hit := Hit + FixIds[J];
+                End;
+            If (GroupIdx >= 0) And (Pos(',' + PartIds[I] + ',', Hit) = 0) Then
+            Begin
+                Claimed[I] := OldText;
+                FixIds[GroupIdx] := FixIds[GroupIdx] + PartIds[I] + ',';
+            End;
+        End;
+
         { ---------- Pass 3: PreProcess every touched doc, assign designators ---------- }
         For I := 0 To TouchedDocs.Count - 1 Do
         Begin
@@ -3021,8 +3098,8 @@ Begin
             { A sub-part joins the device it belongs to: one that shared its
               old designator, or, for one still at "<prefix>?", the first
               device of its kind numbered so far that lacks its sub-part. }
-            Hit := '';
-            If PartKey <> '' Then
+            Hit := Claimed[I];
+            If (Hit = '') And (PartKey <> '') Then
             Begin
                 If Copy(OldText, Length(OldText), 1) <> '?' Then
                 Begin
@@ -3092,18 +3169,19 @@ Begin
                 End;
             End;
 
-            If PrefixIdx < 0 Then
-            Begin
-                CounterVal := 1;
-                PrefixCounters.Add(TmpPrefix + '=1');
-            End
-            Else
+            CounterVal := 1;
+            If PrefixIdx >= 0 Then
             Begin
                 TmpStr := PrefixCounters[PrefixIdx];
                 N := Pos('=', TmpStr);
                 CounterVal := StrToIntDef(Copy(TmpStr, N+1, Length(TmpStr)), 0) + 1;
-                PrefixCounters[PrefixIdx] := TmpPrefix + '=' + IntToStr(CounterVal);
             End;
+            While Taken.IndexOf(TmpPrefix + IntToStr(CounterVal)) >= 0 Do
+                Inc(CounterVal);
+            If PrefixIdx < 0 Then
+                PrefixCounters.Add(TmpPrefix + '=' + IntToStr(CounterVal))
+            Else
+                PrefixCounters[PrefixIdx] := TmpPrefix + '=' + IntToStr(CounterVal);
 
             NewDesText := TmpPrefix + IntToStr(CounterVal);
             If PartKey <> '' Then
@@ -3157,6 +3235,11 @@ Begin
         OldDes.Free;
         Groups.Free;
         OldMap.Free;
+        Taken.Free;
+        FixDes.Free;
+        FixLib.Free;
+        FixIds.Free;
+        Claimed.Free;
     End;
 
     Result := BuildSuccessResponse(RequestId,

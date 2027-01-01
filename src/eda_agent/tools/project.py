@@ -1767,10 +1767,13 @@ def register_project_tools(mcp):
 
         Numbers every unlocked component on every sheet in the chosen
         order, per prefix (R1, R2, ... C1, ...), keeping each prefix ("R?"
-        and "R13" both stay R). Locked designators are skipped. Undoable.
+        and "R13" both stay R). Locked designators are skipped, and their
+        numbers are not given to another part; nor are those on a sheet that
+        is not loaded. A sub-part sharing its designator with such a
+        device of its kind keeps it. Undoable.
 
         Args:
-            order: Annotation traversal order:
+            order: Annotation traversal order; any other word is refused:
                    "down_then_across" (default: row-major top-to-bottom, left-to-right)
                    "up_then_across"   (row-major bottom-to-top, left-to-right)
                    "across_then_down" (column-major left-to-right, top-to-bottom)
