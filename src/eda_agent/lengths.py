@@ -64,6 +64,10 @@ LENGTH_KEYS = frozenset({
     "offset_x", "offset_y", "offset_z",
     "xmin", "xmax", "ymin", "ymax", "min_x", "max_x", "min_y", "max_y",
     "left_x", "right_x", "top_y", "bottom_y",
+    "old_x", "old_y", "new_x", "new_y", "anchor_x", "anchor_y",
+    # Where a part's designator and comment stand, and their text.
+    "name_x", "name_y", "name_height", "name_stroke",
+    "comment_x", "comment_y", "comment_height", "comment_stroke",
     # Sizes.
     "width", "height", "w", "h", "radius", "min_radius", "max_radius", "diameter",
     "x_size", "y_size", "bottom_x_size", "bottom_y_size", "mid_x_size",
@@ -79,7 +83,7 @@ LENGTH_KEYS = frozenset({
     "frame_width", "frame_height", "text_height", "stroke",
     "standoff", "standoff_height", "overall_height", "distance_from_top",
     "expansion", "mask_expansion", "paste_expansion", "mask_bottom_expansion",
-    "grid", "grid_size", "snap_grid", "hotspot_grid", "snap_x", "snap_y",
+    "grid", "grid_size", "snap_grid", "visible_grid", "hotspot_grid", "snap_x", "snap_y",
     "step_x", "step_y", "radial_step", "symbol_size", "cutter_fixed_length",
     "pin_name_margin", "pin_number_margin", "ignore_below",
     # A package, as a datasheet draws it (design/landpattern/spec.py).
@@ -94,6 +98,7 @@ LENGTH_KEYS = frozenset({
 POINT_KEYS = frozenset({
     "points", "vertices", "path", "outline", "polygon", "corners",
     "bounds", "bbox", "box", "rect", "extent", "board_bounds",
+    "bounds_before", "bounds_after", "closing_vertex",
     "location", "position", "center", "centre", "origin", "at", "pos", "xy",
 })
 
@@ -114,6 +119,10 @@ _NOT_IN_LENGTHS = re.compile(
     r"angle|rotat|deg|sweep|bulge|count|index|^n$|_n$|^id$|_id$|kind|type|"
     r"layer|net|ratio|coverage|^pins|^rows$|^cols$|page|number|density|"
     r"percent|pct|factor|scale|weight|segments|sides")
+
+#: An arc's two ends in an outline, in degrees: beside its radius only, since
+#: ``a1`` is a net too where lengths are keyed by net.
+_ARC_ENDS = frozenset({"a1", "a2"})
 
 #: A key that is a unit and nothing more ({"from": "1", "to": "2", "mm": 1.27}):
 #: the number is in that unit, whatever the session's.
@@ -173,6 +182,10 @@ ADDED: dict[str, frozenset[str]] = {
     "pcb_fanout_pads": frozenset({"via_size", "size", "max_distance", "required"}),
     "pcb_route_path": frozenset({"via_size", "size", "required"}),
     "pcb_drag_copper": frozenset({"required"}),
+    # The first and the last position of a row of parts.
+    "pcb_distribute_components": frozenset({"start", "end"}),
+    "pcb_pad_relief": frozenset({"size_x", "size_y"}),
+    "pcb_pad_relief_spokes": frozenset({"size_x", "size_y"}),
     "pcb_place_text": frozenset({"margin"}),
     "sch_place_text_frame": frozenset({"text_margin"}),
     "pcb_set_grids": frozenset({"track", "via", "visible", "visible_big",
@@ -198,11 +211,15 @@ ADDED: dict[str, frozenset[str]] = {
     "kicad_set_design_rules": frozenset({"constraints"}),
 }
 
-#: Lists of vertices ``[x, y]`` or ``[x, y, sweep]``, by tool and name (a
-#: name with a unit by its stem): x and y are lengths, the sweep is
-#: degrees. A vertex given as a dict says which is which by its keys.
+#: Lists of vertices ``[x, y]`` or ``[x, y, sweep]``, or of such lists, by
+#: tool and name (a name with a unit by its stem): x and y are lengths, the
+#: sweep is degrees. A vertex given as a dict says which is which by its keys.
 ARC_VERTICES: dict[str, frozenset[str]] = {
     "pcb_place_region": frozenset({"points", "shape"}),
+    # Rings of points. By tool: elsewhere ``holes`` is a count, or a list
+    # of drills.
+    "pcb_get_pour_copper": frozenset({"outlines", "holes"}),
+    "pcb_object_outline": frozenset({"outlines", "holes"}),
     "lib_get_footprint_primitives": frozenset({"shape"}),
 }
 
@@ -508,6 +525,8 @@ def _walk(obj: Any, keys: frozenset[str], k: float, name_for: Callable[[str, "re
         elif key in here and isinstance(value, (list, dict)):
             # A range ({min, nom, max}), a pair, or lengths keyed by name.
             out[key] = _walk(value, keys, k, name_for, True, arcs)
+        elif in_points and key in _ARC_ENDS and "r" in obj:
+            out[key] = value
         elif in_points and not (isinstance(key, str) and _NOT_IN_LENGTHS.search(key)):
             out[key] = _scale(value, k) if _numbers(value) \
                 else _walk(value, keys, k, name_for, True, arcs)
@@ -567,9 +586,11 @@ def _taken(params: set, native: str) -> Callable[[str, "re.Match"], str]:
 
 
 def args_in(tool: str, args: dict, unit: str, params: Iterable[str],
-            _item: bool = False, whole: Iterable[str] = ()) -> dict:
+            _item: bool = False, whole: Iterable[str] = (),
+            _beside: Optional[dict] = None) -> dict:
     """A call's arguments, given in ``unit``, as ``tool`` takes them.
-    ``items`` are each converted as a call of their own. ``whole`` names
+    ``items`` are each converted as a call of their own, with the
+    arguments ``_beside`` them saying what kind of call it is. ``whole`` names
     the arguments the tool takes as whole numbers."""
     if not converts(tool) or not isinstance(args, dict):
         return args
@@ -579,9 +600,17 @@ def args_in(tool: str, args: dict, unit: str, params: Iterable[str],
     taken = _taken(names | NESTED_NAMES.get(tool, frozenset()), native)
     given = {key: args[key] for key in AS_GIVEN.get(tool, frozenset()) if key in args}
     out = {}
+    beside = {key: value for key, value in args.items() if key != "items"}
+    if tool in CONDITIONAL and isinstance(args.get("items"), list) and not _item:
+        # What a shared value is depends on the item it applies to.
+        shared = {key: beside[key] for key in _RULE_VALUES if key in beside}
+        args = {**{key: v for key, v in args.items() if key not in shared},
+                "items": [{**shared, **v} if isinstance(v, dict) else v
+                          for v in args["items"]]}
     for key, value in args.items():
         if key == "items" and isinstance(value, list) and not _item:
-            out[key] = [args_in(tool, v, unit, names, _item=True, whole=whole)
+            out[key] = [args_in(tool, v, unit, names, _item=True, whole=whole,
+                                _beside=beside)
                         if isinstance(v, dict) else v for v in value]
         elif key not in given:
             out[key] = value
@@ -594,7 +623,7 @@ def args_in(tool: str, args: dict, unit: str, params: Iterable[str],
     documents = {key: _document(out.pop(key), unit, LENGTH_DOCUMENTS[key])
                  for key in list(out) if key in LENGTH_DOCUMENTS}
     k = _factor(unit, native)
-    converted = _walk(out, plain_lengths(tool, out), k, taken,
+    converted = _walk(out, plain_lengths(tool, {**(_beside or {}), **out}), k, taken,
                       arcs=ARC_VERTICES.get(tool, frozenset()))
     for key in LENGTH_STRINGS.get(tool, frozenset()):
         if isinstance(out.get(key), str):
@@ -740,6 +769,8 @@ def _places(obj: Any, path: str, unit: str, own_units: bool, in_place: bool,
                 found.append((f"{at}[{i}]" if isinstance(value, list) else at, v, here))
         elif name in PLACE_KEYS and isinstance(value, (list, dict)):
             _places(value, at, here, own_units, True, found)
+        elif in_place and key in _ARC_ENDS and "r" in obj:
+            continue
         elif in_place and _numbers(value) and not _NOT_IN_LENGTHS.search(key):
             for v in (value if isinstance(value, list) else [value]):
                 found.append((at, v, here))

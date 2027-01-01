@@ -39,6 +39,7 @@ from ..placement import (
 from .bulk_hints import BulkHintTracker
 from .datasheet_hints import tag_response
 from .editor_options import run_options
+from .list_keys import unread_keys
 from ..layout import pad_relief
 from ..layout import dimensions
 from .library import _angle_text, _custom_pads_payload, _edge_arc, _mils
@@ -48,6 +49,16 @@ from ..units import MILS_PER_MM, format_length, length_in, normalise_units
 #: What pcb_place_components passes on for a part's designator ("name_")
 #: and comment ("comment_") text.
 _LABEL_FIELDS = ("shown", "layer", "height", "stroke", "angle", "mirror", "x", "y")
+
+#: What each list of a tool is read for; another key refuses the call.
+_MOVE_KEYS = frozenset({"designator", "x", "y", "rotation"})
+#: footprint and comment come with pcb_export_coordinates and change nothing.
+_IMPORT_KEYS = _MOVE_KEYS | {"side", "layer", "footprint", "comment"}
+_PLACED_PAD_KEYS = frozenset({"x", "y", "rotation", "name", "layer", "net"})
+_PART_KEYS = frozenset({
+    "footprint", "library_path", "lib_reference", "designator", "comment",
+    "layer", "unique_id", "x", "y", "rotation", "pad_nets",
+    *(f"{text}_{part}" for text in ("name", "comment") for part in _LABEL_FIELDS)})
 
 #: The dump and the apply pass of pcb_apply_geometry_map each walk every
 #: free primitive of a board, tens of thousands on a large one.
@@ -116,6 +127,10 @@ def _map_summary(reply: Any) -> Any:
         out["apply"] = {k: v for k, v in reply["apply"].items() if k != "by_kind"}
     return out
 
+
+#: What ``side`` of a placement may say, without "layer" or "side" after it.
+_PLACEMENT_SIDES = {"top": "TopLayer", "t": "TopLayer", "bottom": "BottomLayer",
+                    "bot": "BottomLayer", "b": "BottomLayer"}
 
 #: pcb_physical_stack's dielectric_type numbers as the Layer Stack Manager
 #: names them.
@@ -4488,15 +4503,22 @@ def register_pcb_tools(mcp):
                 ]
 
         Returns:
-            Dictionary with per-designator results and a count.
+            ``moves_applied`` and ``failed`` counts, and ``skipped``: the
+            moves without a designator or anything to change, by their
+            place in the list.
         """
         # Pack each move as comma-separated fields: designator,x,y,rotation
         # (empty field = leave that property unchanged). Moves joined by '|'.
         # This format is unambiguous and matches PCB_PlaceTracks.
+        unread = unread_keys(moves, _MOVE_KEYS, "moves")
+        if unread:
+            return {"error": "UNREAD_KEYS", "reason": unread, "moves_applied": 0}
         ops: list[str] = []
-        for m in moves:
+        skipped: list[int] = []
+        for i, m in enumerate(moves):
             desig = str(m.get("designator", "")).strip()
             if not desig:
+                skipped.append(i)
                 continue
             # Moves are comma-packed then pipe-joined, and this MOVES
             # components: a designator carrying either delimiter would
@@ -4521,17 +4543,21 @@ def register_pcb_tools(mcp):
                 else ""
             )
             if x_str == "" and y_str == "" and rot_str == "":
+                skipped.append(i)
                 continue
             ops.append(f"{desig},{x_str},{y_str},{rot_str}")
 
         if not ops:
-            return {"error": "No valid moves provided", "moves_applied": 0}
+            return {"error": "No valid moves provided", "moves_applied": 0,
+                    "skipped": skipped}
 
         bridge = get_bridge()
         result = await bridge.send_command_async(
             "pcb.batch_move_components",
             {"moves": "|".join(ops)},
         )
+        if skipped and isinstance(result, dict):
+            result["skipped"] = skipped
         return result
 
     @mcp.tool()
@@ -4634,34 +4660,48 @@ def register_pcb_tools(mcp):
                 x        (optional) , X in mils
                 y        (optional) , Y in mils
                 rotation (optional) , degrees
-                side     (optional) , "top" or "bottom"
+                side     (optional) , "top" or "bottom" (or the layer's name);
+                         any other word is refused
                 layer    (optional) , "TopLayer" / "BottomLayer" (overrides side)
 
         Returns:
             ``applied``, ``failed``, ``unknown_layers``, and ``mismatched``
             with ``mismatches`` (the first 20: designator, what is wrong,
-            and the read-back x, y, rotation and layer).
+            and the read-back x, y, rotation and layer). ``skipped``:
+            the entries with no designator, by their place in the list.
         """
+        unread = unread_keys(placements, _IMPORT_KEYS, "placements")
+        if unread:
+            return {"error": "UNREAD_KEYS", "reason": unread, "applied": 0}
         ops: list[str] = []
-        for p in placements:
+        skipped: list[int] = []
+        for i, p in enumerate(placements):
             desig = str(p.get("designator", "")).strip()
             if not desig:
+                skipped.append(i)
                 continue
             x_str = _mils(p["x"]) if p.get("x") is not None else ""
             y_str = _mils(p["y"]) if p.get("y") is not None else ""
             rot_str = str(p["rotation"]) if p.get("rotation") is not None else ""
             layer = p.get("layer")
-            if not layer and p.get("side") is not None:
+            if not layer and str(p.get("side") or "").strip():
                 side = str(p["side"]).strip().lower()
-                layer = "BottomLayer" if side in ("bottom", "bot", "b") else "TopLayer"
+                layer = _PLACEMENT_SIDES.get(re.sub(r"[\s_-]|(layer|side)$", "", side))
+                if layer is None:
+                    return {"error": f"side {p['side']!r} of {desig} is neither top nor "
+                            "bottom; nothing was placed", "applied": 0}
             layer_str = str(layer) if layer else ""
             ops.append(f"{desig},{x_str},{y_str},{rot_str},{layer_str}")
         if not ops:
-            return {"error": "No valid placements provided", "applied": 0}
+            return {"error": "No valid placements provided", "applied": 0,
+                    "skipped": skipped}
         bridge = get_bridge()
-        return await bridge.send_command_async(
+        result = await bridge.send_command_async(
             "pcb.import_placement", {"placements": "|".join(ops)}
         )
+        if skipped and isinstance(result, dict):
+            result["skipped"] = skipped
+        return result
 
     @mcp.tool()
     async def pcb_add_teardrops(
@@ -9222,6 +9262,11 @@ def register_pcb_tools(mcp):
         """
         if normalise_units(units) is None:
             return {"error": f"units must be 'mil' or 'mm', not {units!r}"}
+        unread = unread_keys(pads, _PLACED_PAD_KEYS, "pads")
+        if unread:
+            return {"error": "UNREAD_KEYS", "reason": unread
+                    + ": the size, shape and hole are the call's own arguments",
+                    "placed": 0}
         rows = []
         for p in pads:
             rows.append(",".join([
@@ -11435,13 +11480,19 @@ def register_pcb_tools(mcp):
             Dict with ``placed`` (count), ``failed`` (count), ``total``,
             ``missing_footprints`` (footprints the library did not give;
             those parts are not placed), ``label_layers_unknown`` (texts
-            whose layer was not found).
+            whose layer was not found), ``skipped`` (the entries without a
+            footprint or a library_path, by their place in the list).
         """
+        unread = unread_keys(placements, _PART_KEYS, "placements")
+        if unread:
+            return {"error": "UNREAD_KEYS", "reason": unread, "placed": 0}
         recs: list[str] = []
-        for p in placements:
+        skipped: list[int] = []
+        for i, p in enumerate(placements):
             fp = str(p.get("footprint", "")).strip()
             lib = str(p.get("library_path", "")).strip()
             if not fp or not lib:
+                skipped.append(i)
                 continue
             fields = [f"footprint=={fp}", f"library_path=={lib}"]
             for key in ("lib_reference", "designator", "comment",
@@ -11478,13 +11529,16 @@ def register_pcb_tools(mcp):
 
         if not recs:
             return {"error": "No valid placements (need footprint + "
-                    "library_path)", "placed": 0}
+                    "library_path)", "placed": 0, "skipped": skipped}
 
         bridge = get_bridge()
-        return await bridge.send_command_async(
+        result = await bridge.send_command_async(
             "pcb.place_components",
             {"placements": "~~".join(recs), "board_path": board_path},
         )
+        if skipped and isinstance(result, dict):
+            result["skipped"] = skipped
+        return result
 
     @mcp.tool()
     async def pcb_distribute_components(
@@ -11504,8 +11558,8 @@ def register_pcb_tools(mcp):
         Args:
             designators: Comma-separated list of component designators
             axis: "x" or "y" (default "x")
-            start: First position in mils
-            end: Last position in mils
+            start: First position, in the session's unit
+            end: Last position, in the session's unit
 
         Returns:
             Dictionary with distribution result
