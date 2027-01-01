@@ -34,6 +34,21 @@ def test_batch_drc_checks_for_shelved_polygons_before_running():
     assert guard < refuse < batch
 
 
+def test_batch_drc_checks_for_changed_pours_before_running():
+    """Poured stays True on a pour that only needs a repour (AD 23.3.1)."""
+    fns = load(_PCB)
+    helper = strip_comments(fns["DrcModifiedPolygons"])
+    assert "MkSet(ePolyObject)" in helper
+    assert "If Poly.Poured And Poly.GetState_CopperPourInvalid Then" in helper
+    assert "Board.BoardIterator_Destroy(Iter);" in helper
+
+    drc = strip_comments(fns["PCB_RunDRC"])
+    guard = drc.index("ModifiedPolys := DrcModifiedPolygons(Board);")
+    refuse = drc.index("'MODIFIED_POLYGONS'")
+    batch = drc.index("Board.RunBatchDesignRuleCheck(ReportPath, 0, False, False)")
+    assert guard < refuse < batch
+
+
 def test_repour_polygons_restores_shelved_when_requested(monkeypatch):
     fns = load(_PCB)
     helper = strip_comments(fns["RestoreShelvedPolygons"])

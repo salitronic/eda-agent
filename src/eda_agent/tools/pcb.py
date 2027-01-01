@@ -4353,6 +4353,9 @@ def register_pcb_tools(mcp):
         the violations it leaves on the board. Nothing opens, the focus
         does not move, and the report goes to the bridge workspace.
         ``drc_confirmed`` is true only if this run wrote its report.
+        Refused with ``SHELVED_POLYGONS`` or ``MODIFIED_POLYGONS`` while a
+        pour is shelved or changed since its last pour: Altium would stop
+        on a dialog. Run pcb_repour_polygons first.
 
         Args:
             allow_modal: True runs the check through Altium's Design Rule

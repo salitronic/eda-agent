@@ -3728,10 +3728,44 @@ Begin
     End;
 End;
 
+{ Poured polygons that something changed under, or that were edited, since   }
+{ their last pour, comma-separated, or ''. They raise the same dialog, and   }
+{ Poured stays True on them: on AD 23.3.1 (2027-01-01) deleting the vias in  }
+{ a pour was enough.                                                         }
+Function DrcModifiedPolygons(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Poly : IPCB_Polygon;
+    PolyName : String;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Poly.Poured And Poly.GetState_CopperPourInvalid Then
+            Begin
+                PolyName := '';
+                Try PolyName := Poly.Name; Except PolyName := ''; End;
+                If PolyName = '' Then PolyName := '(unnamed)';
+                If Result <> '' Then Result := Result + ', ';
+                Result := Result + PolyName;
+            End;
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
 Function PCB_RunDRC(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys : String;
+    JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys, ModifiedPolys : String;
     ReportPresent, AllowModal, ReportFresh, BatchOk : Boolean;
     ReportBefore, ReportAfter, OutputsBefore, OutputsAfter : Integer;
     BoardDoc : IServerDocument;
@@ -3769,6 +3803,8 @@ Begin
     If Not AllowModal Then
     Begin
         ShelvedPolys := DrcShelvedPolygons(Board);
+        ModifiedPolys := '';
+        If ShelvedPolys = '' Then ModifiedPolys := DrcModifiedPolygons(Board);
         If ShelvedPolys <> '' Then
         Begin
             Result := BuildErrorResponse(RequestId, 'SHELVED_POLYGONS',
@@ -3776,6 +3812,14 @@ Begin
                 + 'modal dialog in Altium: ' + ShelvedPolys
                 + '. Call pcb_repour_polygons(restore_shelved=True) first, '
                 + 'or pass allow_modal=true.');
+        End
+        Else If ModifiedPolys <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MODIFIED_POLYGONS',
+                'Batch DRC refused because pour(s) changed and not repoured '
+                + 'trigger a blocking modal dialog in Altium, and their copper '
+                + 'is not what will be made: ' + ModifiedPolys
+                + '. Call pcb_repour_polygons first.');
         End
         Else
         Begin
