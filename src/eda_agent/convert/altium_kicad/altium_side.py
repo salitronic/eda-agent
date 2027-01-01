@@ -100,7 +100,9 @@ def stackup_block(layers: list[dict[str, Any]]) -> tuple[str, float]:
         cu = round(float(layer.get("copper_thickness_mils") or 0) * MIL, 4)
         total += cu
         rows.append(f'(layer "{name}" (type "copper") (thickness {cu}))')
-        kind = _DIELECTRIC.get(str(layer.get("dielectric_type") or "").strip().lower())
+        # The kind where the read gives one: a material named FR-4 is neither.
+        kind = _DIELECTRIC.get(str(layer.get("dielectric_kind")
+                                   or layer.get("dielectric_type") or "").strip().lower())
         height = round(float(layer.get("dielectric_height_mils") or 0) * MIL, 4)
         if kind and height > 0 and name != "B.Cu":
             dielectric += 1

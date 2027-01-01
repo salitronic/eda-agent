@@ -126,7 +126,7 @@ class RouteRules:
         other = self.names.get(owner, "") if owner != NETLESS else ""
         best = 0.0
         for kind in OBSTACLE_KINDS:
-            rr = self.rules.binary("clearance", ft, self.facts(other, kind))
+            rr = self.rules.binary("clearance", ft, self.facts(other, kind), same_net=False)
             gap = rr.values.get("gap", 0.0) if rr else self.default_clearance
             best = max(best, gap)
         mine = self.names.get(routed, "")
@@ -186,7 +186,7 @@ class RouteRules:
             name = self.names.get(rid, "")
             for poly in (False, True):
                 ft = self.facts(name, "region" if poly else "track", poly, layer)
-                rr = self.rules.binary("clearance", ft, fo)
+                rr = self.rules.binary("clearance", ft, fo, same_net=False)
                 gap = rr.values.get("gap", 0.0) if rr else self.default_clearance
                 out = max(out, gap - self.pair_clearance(rid, owner, poly))
         self._grow[key] = out

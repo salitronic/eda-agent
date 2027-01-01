@@ -24,9 +24,9 @@ async def layer_stackup(bridge, timeout: Optional[float] = None) -> Any:
 
 
 async def fill_dielectrics(bridge, result: Any) -> Any:
-    """Each copper layer's dielectric (the one beneath it) from
-    ``pcb.physical_stack``, when no layer of ``result`` has one; marked with
-    ``dielectrics_from``. The reply as it was when that fails or the copper
+    """Each copper layer's dielectric (all the plies beneath it, down to the
+    next copper) from ``pcb.physical_stack``, when no layer of ``result`` has
+    one; marked with ``dielectrics_from``. The reply as it was when that fails or the copper
     layers do not match."""
     layers = (result or {}).get("layers") if isinstance(result, dict) else None
     if not layers or any(float(l.get("dielectric_height_mils") or 0) > 0 for l in layers):
@@ -40,14 +40,43 @@ async def fill_dielectrics(bridge, result: Any) -> Any:
     copper = [i for i, l in enumerate(stack) if l["kind"] == "copper"]
     if len(copper) != len(layers):
         return result
-    for layer, i in zip(sorted(layers, key=lambda l: l.get("order", 0)), copper):
-        below = stack[i + 1] if i + 1 < len(stack) and stack[i + 1]["kind"] == "dielectric" else None
-        if below:
-            layer["dielectric_type"] = below.get("material") or "dielectric"
-            layer["dielectric_height_mils"] = below.get("thickness_mils", 0)
-            layer["dielectric_constant"] = below.get("constant", 0)
+    # Under the last copper there is no gap: a coverlay or a stiffener, of
+    # which the first is given, as read before.
+    for layer, i, end in zip(sorted(layers, key=lambda l: l.get("order", 0)),
+                             copper, copper[1:] + [copper[-1] + 2]):
+        layer.update(_as_one(stack[i + 1:end]))
     result["dielectrics_from"] = "pcb_physical_stack"
     return result
+
+
+def _as_one(plies: list[dict]) -> dict[str, Any]:
+    """The plies of one copper gap as the one dielectric a layer entry holds:
+    their total height, their constant weighted by thickness (0, unknown,
+    when a ply has none), the thickest ply's material and kind, and how many
+    there were, of what, when more than one."""
+    plies = [p for p in plies if p.get("kind") == "dielectric"]
+    if not plies:
+        return {}
+    main = max(plies, key=lambda p: float(p.get("thickness_mils") or 0))
+    out = {"dielectric_type": main.get("material") or "dielectric",
+           "dielectric_height_mils": main.get("thickness_mils", 0),
+           "dielectric_constant": main.get("constant", 0)}
+    kind = {1: "core", 2: "prepreg"}.get(main.get("dielectric_type"))
+    if kind:
+        out["dielectric_kind"] = kind
+    if len(plies) == 1:
+        return out
+    heights = [float(p.get("thickness_mils") or 0) for p in plies]
+    constants = [float(p.get("constant") or 0) for p in plies]
+    total = sum(heights)
+    known = total > 0 and all(c > 0 for c in constants)
+    materials = dict.fromkeys(p["material"] for p in plies if p.get("material"))
+    out["dielectric_materials"] = list(materials)
+    out["dielectric_height_mils"] = round(total, 4)
+    out["dielectric_constant"] = round(
+        sum(h * c for h, c in zip(heights, constants)) / total, 4) if known else 0
+    out["dielectric_plies"] = len(plies)
+    return out
 
 
 __all__ = ["layer_stackup", "fill_dielectrics"]

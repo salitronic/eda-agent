@@ -1026,6 +1026,16 @@ Begin
     End;
 End;
 
+{ The net scope of a clearance rule in pcb_create_design_rule's words, ''   }
+{ for one this does not know.                                              }
+Function NetScopeWord(NetScopeVal : Integer) : String;
+Begin
+    Result := '';
+    If NetScopeVal = eNetScope_DifferentNetsOnly Then Result := 'different_nets'
+    Else If NetScopeVal = eNetScope_SameNetOnly Then Result := 'same_net'
+    Else If NetScopeVal = eNetScope_AnyNet Then Result := 'any_net';
+End;
+
 Function PCB_GetDesignRules(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -1034,7 +1044,8 @@ Var
     JsonItems, RuleTypeStr, GapStr : String;
     First, FromSch, RuleChecked : Boolean;
     Count, GapIdx : Integer;
-    GapNames, GapValues : TStringList;
+    GapNames, GapValues, ScopeNames, ScopeValues : TStringList;
+    ScopeWord : String;
     GapIter : IPCB_BoardIterator;
     ClearRule : IPCB_ClearanceConstraint;
     Kind : Integer;
@@ -1051,6 +1062,8 @@ Begin
     { ClearanceGapMM).                                                      }
     GapNames := TStringList.Create;
     GapValues := TStringList.Create;
+    ScopeNames := TStringList.Create;
+    ScopeValues := TStringList.Create;
     GapIter := Board.BoardIterator_Create;
     Try
         GapIter.AddFilter_ObjectSet(MkSet(eRuleObject));
@@ -1069,6 +1082,16 @@ Begin
                 Begin
                     GapNames.Add(ClearRule.Name);
                     GapValues.Add(GapStr);
+                End;
+                If Kind = eRule_Clearance Then
+                Begin
+                    ScopeWord := '';
+                    Try ScopeWord := NetScopeWord(ClearRule.NetScope); Except ScopeWord := ''; End;
+                    If ScopeWord <> '' Then
+                    Begin
+                        ScopeNames.Add(ClearRule.Name);
+                        ScopeValues.Add(ScopeWord);
+                    End;
                 End;
             End;
             ClearRule := GapIter.NextPCBObject;
@@ -1120,6 +1143,9 @@ Begin
         GapIdx := GapNames.IndexOf(Rule.Name);
         If GapIdx >= 0 Then
             JsonItems := JsonItems + ',"gap_mm":' + GapValues[GapIdx];
+        GapIdx := ScopeNames.IndexOf(Rule.Name);
+        If GapIdx >= 0 Then
+            JsonItems := JsonItems + ',"net_scope":"' + ScopeValues[GapIdx] + '"';
         JsonItems := JsonItems + '}';
         Inc(Count);
         Rule := Iterator.NextPCBObject;
@@ -1127,6 +1153,8 @@ Begin
     Board.BoardIterator_Destroy(Iterator);
     GapNames.Free;
     GapValues.Free;
+    ScopeNames.Free;
+    ScopeValues.Free;
 
     Result := BuildSuccessResponse(RequestId,
         '{"rules":[' + JsonItems + '],"count":' + IntToStr(Count)
@@ -1955,6 +1983,7 @@ Begin
 
     GapField := ClearanceGapMM(Board, RuleName);
     If GapField <> '' Then GapField := ',"gap_mm":' + GapField;
+    Try GapField := GapField + ',"drc_enabled":' + BoolToJsonStr(Rule.DRCEnabled); Except End;
     If Rule.RuleKind = eRule_Clearance Then
     Begin
         MatchedMissed := '';
@@ -2627,9 +2656,11 @@ Var
     L : TLayer;
     Found, GapVerified, GapKindSupported : Boolean;
     PrioNames, PrioKinds, PrioPlaces, PrioWanted : TStringList;
-    PrioReport, PrioWhy : String;
+    PrioReport, PrioWhy, EnabledReport : String;
+    RuleOn, RuleTook : Boolean;
     MoveTo, PrioAfter : Integer;
 Begin
+    EnabledReport := '';
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
     Begin
@@ -2697,7 +2728,25 @@ Begin
         V := ExtractJsonValue(Params, 'enabled');
         If V <> '' Then
         Begin
-            Try Rule.Enabled := (V = 'true') Or (V = 'True') Or (V = '1'); Inc(UpdatedCount); Except NoteWriteFailed('rule Enabled'); End;
+            { The Enabled box of the Rules editor is DRCEnabled: Altium     }
+            { writes "(Disabled)" in the descriptor and its check leaves    }
+            { the rule out. Rule.Enabled := False is not kept: it read true }
+            { again on the next call, and the check still ran the rule      }
+            { (measured AD 23.3.1, 2027-01-01). It is only ever set to True.}
+            RuleOn := (V = 'true') Or (V = 'True') Or (V = '1');
+            If RuleOn Then
+            Begin
+                Try Rule.Enabled := True; Except NoteWriteFailed('rule Enabled'); End;
+            End;
+            Try Rule.DRCEnabled := RuleOn; Except { read back on the next lines } End;
+            RuleTook := False;
+            Try RuleTook := (Rule.DRCEnabled = RuleOn); Except RuleTook := False; End;
+            If RuleTook Then
+            Begin
+                Inc(UpdatedCount);
+                EnabledReport := ',"drc_enabled":' + BoolToJsonStr(RuleOn);
+            End
+            Else EnabledReport := ',"enabled_not_applied":true';
         End;
 
         V := ExtractJsonValue(Params, 'scope1');
@@ -3512,7 +3561,7 @@ Begin
     Result := BuildSuccessResponse(RequestId,
         '{"name":"' + EscapeJsonString(Rule.Name) + '",'
         + '"rule_kind":' + IntToStr(Kind) + ','
-        + '"properties_updated":' + IntToStr(UpdatedCount)
+        + '"properties_updated":' + IntToStr(UpdatedCount) + EnabledReport
         + GapReport + ViaReport + ConnReport + DiffReport + ImpReport + XReport
         + LimitsReport + PrioReport + '}');
 End;
@@ -3728,10 +3777,44 @@ Begin
     End;
 End;
 
+{ Poured polygons that something changed under, or that were edited, since   }
+{ their last pour, comma-separated, or ''. They raise the same dialog, and   }
+{ Poured stays True on them: on AD 23.3.1 (2027-01-01) deleting the vias in  }
+{ a pour was enough.                                                         }
+Function DrcModifiedPolygons(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Poly : IPCB_Polygon;
+    PolyName : String;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Poly.Poured And Poly.GetState_CopperPourInvalid Then
+            Begin
+                PolyName := '';
+                Try PolyName := Poly.Name; Except PolyName := ''; End;
+                If PolyName = '' Then PolyName := '(unnamed)';
+                If Result <> '' Then Result := Result + ', ';
+                Result := Result + PolyName;
+            End;
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
 Function PCB_RunDRC(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys : String;
+    JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys, ModifiedPolys : String;
     ReportPresent, AllowModal, ReportFresh, BatchOk : Boolean;
     ReportBefore, ReportAfter, OutputsBefore, OutputsAfter : Integer;
     BoardDoc : IServerDocument;
@@ -3769,6 +3852,8 @@ Begin
     If Not AllowModal Then
     Begin
         ShelvedPolys := DrcShelvedPolygons(Board);
+        ModifiedPolys := '';
+        If ShelvedPolys = '' Then ModifiedPolys := DrcModifiedPolygons(Board);
         If ShelvedPolys <> '' Then
         Begin
             Result := BuildErrorResponse(RequestId, 'SHELVED_POLYGONS',
@@ -3776,6 +3861,14 @@ Begin
                 + 'modal dialog in Altium: ' + ShelvedPolys
                 + '. Call pcb_repour_polygons(restore_shelved=True) first, '
                 + 'or pass allow_modal=true.');
+        End
+        Else If ModifiedPolys <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MODIFIED_POLYGONS',
+                'Batch DRC refused because pour(s) changed and not repoured '
+                + 'trigger a blocking modal dialog in Altium, and their copper '
+                + 'is not what will be made: ' + ModifiedPolys
+                + '. Call pcb_repour_polygons first.');
         End
         Else
         Begin
@@ -20323,6 +20416,17 @@ End;
 
 
 
+{..............................................................................}
+{ PcbArcSweep - degrees counter-clockwise from the start angle to the end, in }
+{ (0, 360]: 315 to 45 is 90, not 270, and equal angles are a full circle.     }
+{..............................................................................}
+Function PcbArcSweep(StartAngle : Double; EndAngle : Double) : Double;
+Begin
+    Result := EndAngle - StartAngle;
+    While Result <= 0 Do Result := Result + 360;
+    While Result > 360 Do Result := Result - 360;
+End;
+
 { PCB_GetDifferentialPairs                                                     }
 {                                                                              }
 { Enumerate every IPCB_DifferentialPair on the active PCB and report per-pair }
@@ -20372,8 +20476,7 @@ Function PCB_GetDifferentialPairs(Params : String; RequestId : String) : String;
                     Else If Prim.ObjectId = eArcObject Then
                     Begin
                         Arc := Prim;
-                        SweepDeg := Abs(Arc.EndAngle - Arc.StartAngle);
-                        If SweepDeg > 360 Then SweepDeg := SweepDeg - 360;
+                        SweepDeg := PcbArcSweep(Arc.StartAngle, Arc.EndAngle);
                         Total := Total + (SweepDeg / 360.0) * 2.0 * 3.14159265358979 *
                                           CoordToMilsF(Arc.Radius);
                     End;
@@ -29215,7 +29318,8 @@ Begin
                     Else
                     Begin
                         Arc := Prim;
-                        LenMils := LenMils + CoordToMilsF(Arc.Radius) * Abs(Arc.EndAngle - Arc.StartAngle) * 3.14159265358979 / 180;
+                        LenMils := LenMils + CoordToMilsF(Arc.Radius)
+                            * PcbArcSweep(Arc.StartAngle, Arc.EndAngle) * 3.14159265358979 / 180;
                     End;
                 End;
             End;
@@ -30717,7 +30821,8 @@ Var
     Room : IPCB_ConfinementConstraint;
     BR : TCoordRect;
     Kind : Integer;
-    Items, Typed, Rooms, Body : String;
+    Items, Typed, Rooms, Body, ScopeWord : String;
+    RuleOn : Boolean;
 Begin
     Items := '';
     Iter := Board.BoardIterator_Create;
@@ -30730,10 +30835,13 @@ Begin
         Begin
             Kind := -1;
             Try Kind := Rule.RuleKind; Except Kind := -1; End;
+            { A rule switched off in the Rules editor is off here too. }
+            RuleOn := Rule.Enabled;
+            Try RuleOn := RuleOn And Rule.DRCEnabled; Except RuleOn := Rule.Enabled; End;
             If Items <> '' Then Items := Items + ',';
             Items := Items + '{"name":"' + EscapeJsonString(Rule.Name)
                 + '","kind":' + IntToStr(Kind)
-                + ',"enabled":' + BoolToJsonStr(Rule.Enabled)
+                + ',"enabled":' + BoolToJsonStr(RuleOn)
                 + ',"priority":' + IntToStr(Rule.Priority)
                 + ',"scope1":"' + EscapeJsonString(Rule.Scope1Expression)
                 + '","scope2":"' + EscapeJsonString(Rule.Scope2Expression)
@@ -30761,7 +30869,12 @@ Begin
             Begin
                 If Typed <> '' Then Typed := Typed + ',';
                 Typed := Typed + '{"name":"' + EscapeJsonString(ClearRule.Name)
-                    + '","gap":' + IntToStr(ClearRule.Gap) + '}';
+                    + '","gap":' + IntToStr(ClearRule.Gap);
+                ScopeWord := '';
+                If Kind = eRule_Clearance Then
+                    Try ScopeWord := NetScopeWord(ClearRule.NetScope); Except ScopeWord := ''; End;
+                If ScopeWord <> '' Then Typed := Typed + ',"net_scope":"' + ScopeWord + '"';
+                Typed := Typed + '}';
             End;
             ClearRule := Iter.NextPCBObject;
         End;
