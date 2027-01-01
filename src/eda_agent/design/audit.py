@@ -452,6 +452,10 @@ def _list_sheets(bridge: Any, project_path: Optional[str],
                     or entry.get("Kind")
                     or ""
                 )
+                # A symbol library says SCHLIB: its symbols all sit on the
+                # origin and would read as parts on top of each other.
+                if str(path).lower().endswith(".schlib") or "LIB" in str(kind).upper():
+                    continue
                 if path and (not kind or "SCH" in str(kind).upper()
                              or str(path).lower().endswith(".schdoc")):
                     sheets.append(str(path))
