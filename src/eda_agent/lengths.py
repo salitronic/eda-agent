@@ -118,9 +118,11 @@ _PER_UNIT = re.compile(r"(^|_)per$")
 _NOT_IN_LENGTHS = re.compile(
     r"angle|rotat|deg|sweep|bulge|count|index|^n$|_n$|^id$|_id$|kind|type|"
     r"layer|net|ratio|coverage|^pins|^rows$|^cols$|page|number|density|"
-    r"percent|pct|factor|scale|weight|segments|sides|"
-    # An arc's two ends in an outline, in degrees.
-    r"^a[12]$")
+    r"percent|pct|factor|scale|weight|segments|sides")
+
+#: An arc's two ends in an outline, in degrees: beside its radius only, since
+#: ``a1`` is a net too where lengths are keyed by net.
+_ARC_ENDS = frozenset({"a1", "a2"})
 
 #: A key that is a unit and nothing more ({"from": "1", "to": "2", "mm": 1.27}):
 #: the number is in that unit, whatever the session's.
@@ -183,6 +185,7 @@ ADDED: dict[str, frozenset[str]] = {
     # The first and the last position of a row of parts.
     "pcb_distribute_components": frozenset({"start", "end"}),
     "pcb_pad_relief": frozenset({"size_x", "size_y"}),
+    "pcb_pad_relief_spokes": frozenset({"size_x", "size_y"}),
     "pcb_place_text": frozenset({"margin"}),
     "sch_place_text_frame": frozenset({"text_margin"}),
     "pcb_set_grids": frozenset({"track", "via", "visible", "visible_big",
@@ -522,6 +525,8 @@ def _walk(obj: Any, keys: frozenset[str], k: float, name_for: Callable[[str, "re
         elif key in here and isinstance(value, (list, dict)):
             # A range ({min, nom, max}), a pair, or lengths keyed by name.
             out[key] = _walk(value, keys, k, name_for, True, arcs)
+        elif in_points and key in _ARC_ENDS and "r" in obj:
+            out[key] = value
         elif in_points and not (isinstance(key, str) and _NOT_IN_LENGTHS.search(key)):
             out[key] = _scale(value, k) if _numbers(value) \
                 else _walk(value, keys, k, name_for, True, arcs)
@@ -596,6 +601,12 @@ def args_in(tool: str, args: dict, unit: str, params: Iterable[str],
     given = {key: args[key] for key in AS_GIVEN.get(tool, frozenset()) if key in args}
     out = {}
     beside = {key: value for key, value in args.items() if key != "items"}
+    if tool in CONDITIONAL and isinstance(args.get("items"), list) and not _item:
+        # What a shared value is depends on the item it applies to.
+        shared = {key: beside[key] for key in _RULE_VALUES if key in beside}
+        args = {**{key: v for key, v in args.items() if key not in shared},
+                "items": [{**shared, **v} if isinstance(v, dict) else v
+                          for v in args["items"]]}
     for key, value in args.items():
         if key == "items" and isinstance(value, list) and not _item:
             out[key] = [args_in(tool, v, unit, names, _item=True, whole=whole,
@@ -758,6 +769,8 @@ def _places(obj: Any, path: str, unit: str, own_units: bool, in_place: bool,
                 found.append((f"{at}[{i}]" if isinstance(value, list) else at, v, here))
         elif name in PLACE_KEYS and isinstance(value, (list, dict)):
             _places(value, at, here, own_units, True, found)
+        elif in_place and key in _ARC_ENDS and "r" in obj:
+            continue
         elif in_place and _numbers(value) and not _NOT_IN_LENGTHS.search(key):
             for v in (value if isinstance(value, list) else [value]):
                 found.append((at, v, here))

@@ -142,3 +142,23 @@ def test_the_relief_of_a_pad_keeps_its_angles():
 def test_positions_in_a_reply(tool, keys):
     back = _out(tool, {"parts": [{key: 100 for key in keys}]})
     assert back["parts"][0] == {key: 2.54 for key in keys}
+
+
+def test_a_net_named_a1_is_matched_by_its_length_too():
+    sent = _in("pcb_calc_length_match", {"lengths": {"a1": 25.4, "a2": 50.8, "b1": 25.4}})
+    assert sent["lengths"] == {"a1": 1000, "a2": 2000, "b1": 1000}
+
+
+def test_the_pad_read_before_its_spokes():
+    back = _out("pcb_pad_relief_spokes", {"pad": {"x": 100, "size_x": 100, "size_y": 50}})
+    assert (back["pad"]["size_x"], back["pad"]["size_y"]) == (2.54, 1.27)
+
+
+def test_a_shared_limit_is_what_each_item_says_it_is():
+    out = _in("pcb_create_design_rule",
+              {"value": 50, "items": [{"name": "a", "rule_type": "signal_impedance"},
+                                      {"name": "b", "rule_type": "clearance"},
+                                      {"name": "c", "rule_type": "clearance", "value": 0.254}]},
+              {"name", "value", "rule_type"})
+    assert "value" not in out
+    assert [i["value"] for i in out["items"]] == [50, pytest.approx(1968.503937), 10]
