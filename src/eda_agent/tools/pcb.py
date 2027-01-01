@@ -117,6 +117,10 @@ def _map_summary(reply: Any) -> Any:
     return out
 
 
+#: What ``side`` of a placement may say, without "layer" or "side" after it.
+_PLACEMENT_SIDES = {"top": "TopLayer", "t": "TopLayer", "bottom": "BottomLayer",
+                    "bot": "BottomLayer", "b": "BottomLayer"}
+
 #: pcb_physical_stack's dielectric_type numbers as the Layer Stack Manager
 #: names them.
 _DIELECTRIC_KIND = {1: "core", 2: "prepreg", 3: "solder_mask"}
@@ -4634,7 +4638,8 @@ def register_pcb_tools(mcp):
                 x        (optional) , X in mils
                 y        (optional) , Y in mils
                 rotation (optional) , degrees
-                side     (optional) , "top" or "bottom"
+                side     (optional) , "top" or "bottom" (or the layer's name);
+                         any other word is refused
                 layer    (optional) , "TopLayer" / "BottomLayer" (overrides side)
 
         Returns:
@@ -4651,9 +4656,12 @@ def register_pcb_tools(mcp):
             y_str = _mils(p["y"]) if p.get("y") is not None else ""
             rot_str = str(p["rotation"]) if p.get("rotation") is not None else ""
             layer = p.get("layer")
-            if not layer and p.get("side") is not None:
+            if not layer and str(p.get("side") or "").strip():
                 side = str(p["side"]).strip().lower()
-                layer = "BottomLayer" if side in ("bottom", "bot", "b") else "TopLayer"
+                layer = _PLACEMENT_SIDES.get(re.sub(r"[\s_-]|(layer|side)$", "", side))
+                if layer is None:
+                    return {"error": f"side {p['side']!r} of {desig} is neither top nor "
+                            "bottom; nothing was placed", "applied": 0}
             layer_str = str(layer) if layer else ""
             ops.append(f"{desig},{x_str},{y_str},{rot_str},{layer_str}")
         if not ops:
