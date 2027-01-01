@@ -4,9 +4,9 @@
 
 Slice C.1 scope: schematic-only checks. Bundles three reads:
 
-    project.get_messages      , compile + ERC violations
+    generic.run_erc             , the ERC violations with their level
     generic.get_unconnected_pins, floating pins
-    generic.run_erc           , ensure compile/ERC are fresh first
+    project.get_messages        , the violations when run_erc gave none to read
 
 Returns a structured ValidationReport that the planner (Claude Code) reads,
 classifies, and uses to revise the DesignPlan. Each Issue is small and
