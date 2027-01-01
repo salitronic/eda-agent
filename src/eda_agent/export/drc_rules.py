@@ -25,7 +25,12 @@ from ..units import MILS_PER_MM
 #: Fields that decide what a rule checks. The comment is left out: it
 #: changes nothing about the check.
 _FIELDS = ("descriptor", "scope_1", "scope_2", "priority", "enabled",
-           "drc_enabled", "gap_mm", "from_schematic")
+           "drc_enabled", "gap_mm", "net_scope", "from_schematic")
+
+#: Fields older reads did not give. A sheet approved without one is not
+#: changed by its appearing: ``not_recorded`` names it instead. The
+#: fingerprint does move, so it differs from the approved one then.
+_LATER_FIELDS = ("net_scope",)
 
 BASELINE_SUFFIX = ".DrcRules.json"
 LOG_SUFFIX = ".DrcRules.log.jsonl"
@@ -152,11 +157,16 @@ def diff(approved: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[
             continue
         for f in _FIELDS:
             bv, av = before.get(f), after.get(f)
-            if bv == av:
+            if bv == av or (f in _LATER_FIELDS and (f not in before or f not in after)):
                 continue
             entry = {"rule": name, "change": f, "before": bv, "after": av}
             if f in ("enabled", "drc_enabled"):
                 entry["loosened"] = bool(bv) and not bool(av)
+            elif f == "net_scope":
+                # From every pair of nets to some of them, or from different
+                # nets to one net: pairs that were checked no longer are.
+                entry["loosened"] = (True if bv == "any_net" or av == "same_net"
+                                     else False if av == "any_net" else None)
             elif f == "gap_mm" and isinstance(bv, (int, float)) and isinstance(av, (int, float)):
                 entry["loosened"] = av < bv
             elif f == "descriptor":
@@ -175,6 +185,16 @@ def diff(approved: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[
                 entry["loosened"] = None
             out.append(entry)
     return out
+
+
+def not_recorded(approved: list[dict[str, Any]],
+                 current: list[dict[str, Any]]) -> list[str]:
+    """Fields a rule has in one of the two sheets only, so that a change in
+    them is not seen: approved before they were read, or not readable now."""
+    old = {r["name"]: r for r in sheet(approved)}
+    return [f for f in _LATER_FIELDS
+            if any(r["name"] in old and (f in r) != (f in old[r["name"]])
+                   for r in sheet(current))]
 
 
 #: Rule kinds Altium's batch check reports on, as their descriptors begin.
@@ -425,6 +445,9 @@ async def _enrich(bridge, result: dict[str, Any]) -> None:
         section["approved_at"] = baseline.get("approved_at")
         section["approved_fingerprint"] = baseline.get("fingerprint")
         section["changes_since_approval"] = changes
+        unsaid = not_recorded(baseline["rules"], rules)
+        if unsaid:
+            section["not_recorded_at_approval"] = unsaid
         section["logged_changes_since_approval"] = read_log(
             board, since=str(baseline.get("approved_at") or ""))
     else:
@@ -438,6 +461,10 @@ async def _enrich(bridge, result: dict[str, Any]) -> None:
         section["pours_ignoring_violations"] = None
     result["rules"] = section
     word, why = verdict(result, baseline, changes)
+    unsaid = section.get("not_recorded_at_approval")
+    if word.startswith("pass") and unsaid:
+        why += (f"; not compared with the approved rules: {', '.join(unsaid)} "
+                "(approve the rules again to record it)")
     if word.startswith("pass") and section["pours_ignoring_violations"]:
         why += (f"; {len(section['pours_ignoring_violations'])} pour(s) are set "
                 "to ignore violations")

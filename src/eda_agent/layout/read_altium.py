@@ -585,7 +585,7 @@ def _rules(reply: dict) -> tuple[list[Rule], list[Room]]:
     typed: dict[str, dict] = {}
     for t in reply.get("typed") or []:
         typed.setdefault(t["name"], {}).update(
-            {k: _m(v) for k, v in t.items() if k != "name"})
+            {k: v if k == "net_scope" else _m(v) for k, v in t.items() if k != "name"})
     rules = []
     for r in reply.get("rules") or []:
         rules.append(Rule(

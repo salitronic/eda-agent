@@ -301,6 +301,11 @@ class ResolvedRule:
     scope2: Any = None
     unknown: str = ""          # why a scope could not be evaluated
 
+    @property
+    def same_net_only(self) -> bool:
+        """Whether the rule leaves copper of two different nets out."""
+        return self.values.get("net_scope") == "same_net"
+
 
 @dataclass
 class RuleSet:
@@ -402,10 +407,18 @@ class RuleSet:
         self._memo[key] = v
         return v
 
-    def binary(self, kind: str, fa: ObjectFacts, fb: ObjectFacts) -> Optional[ResolvedRule]:
-        """The rule of ``kind`` that governs the pair, highest priority first."""
+    def binary(self, kind: str, fa: ObjectFacts, fb: ObjectFacts,
+               same_net: Optional[bool] = None) -> Optional[ResolvedRule]:
+        """The rule of ``kind`` that governs the pair, highest priority first.
+
+        A rule for copper of one net only is passed over for two nets.
+        ``same_net`` says which the pair is; None reads it from the facts."""
+        if same_net is None:
+            same_net = bool(fa.net) and fa.net == fb.net
         for rr in self.rules:
             if rr.type != kind or rr.unknown:
+                continue
+            if rr.same_net_only and not same_net:
                 continue
             s1a, s2b = self._matches(rr.scope1, fa), self._matches(rr.scope2, fb)
             if s1a and s2b:
@@ -431,6 +444,8 @@ class RuleSet:
 
     def default_clearance(self) -> float:
         for rr in self.of_type("clearance"):
+            if rr.same_net_only:
+                continue
             if rr.rule.scope1.strip().lower() == "all" and rr.rule.scope2.strip().lower() == "all":
                 return rr.values.get("gap", 0.0)
         return 0.0

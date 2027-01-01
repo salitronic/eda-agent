@@ -4189,7 +4189,8 @@ def register_pcb_tools(mcp):
             enabled, priority, scope_1, scope_2, comment, descriptor,
             from_schematic, and
             gap_mm for clearance, component, hole-to-hole and board
-            outline clearance rules) and "count".
+            outline clearance rules, and net_scope for clearance rules:
+            different_nets, same_net or any_net) and "count".
         """
         bridge = get_bridge()
         result = await bridge.send_command_async("pcb.get_design_rules", {})
@@ -4220,6 +4221,8 @@ def register_pcb_tools(mcp):
             ``approved_at``, ``changes_since_approval`` (each with
             ``loosened``: true lets more through, null needs review),
             ``logged_changes``, and for show the ``sheet``.
+            ``not_recorded_at_approval``: fields only one of the two sheets
+            has, so a change in them is not seen; approve it again.
         """
         from ..export import drc_rules
 
@@ -4245,6 +4248,9 @@ def register_pcb_tools(mcp):
             out["approved_at"] = baseline.get("approved_at")
             out["approved_note"] = baseline.get("note", "")
             out["changes_since_approval"] = drc_rules.diff(baseline["rules"], rules)
+            unsaid = drc_rules.not_recorded(baseline["rules"], rules)
+            if unsaid:
+                out["not_recorded_at_approval"] = unsaid
             out["logged_changes"] = drc_rules.read_log(
                 board, since=str(baseline.get("approved_at") or ""))
         else:

@@ -1026,6 +1026,16 @@ Begin
     End;
 End;
 
+{ The net scope of a clearance rule in pcb_create_design_rule's words, ''   }
+{ for one this does not know.                                              }
+Function NetScopeWord(NetScopeVal : Integer) : String;
+Begin
+    Result := '';
+    If NetScopeVal = eNetScope_DifferentNetsOnly Then Result := 'different_nets'
+    Else If NetScopeVal = eNetScope_SameNetOnly Then Result := 'same_net'
+    Else If NetScopeVal = eNetScope_AnyNet Then Result := 'any_net';
+End;
+
 Function PCB_GetDesignRules(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -1034,7 +1044,8 @@ Var
     JsonItems, RuleTypeStr, GapStr : String;
     First, FromSch, RuleChecked : Boolean;
     Count, GapIdx : Integer;
-    GapNames, GapValues : TStringList;
+    GapNames, GapValues, ScopeNames, ScopeValues : TStringList;
+    ScopeWord : String;
     GapIter : IPCB_BoardIterator;
     ClearRule : IPCB_ClearanceConstraint;
     Kind : Integer;
@@ -1051,6 +1062,8 @@ Begin
     { ClearanceGapMM).                                                      }
     GapNames := TStringList.Create;
     GapValues := TStringList.Create;
+    ScopeNames := TStringList.Create;
+    ScopeValues := TStringList.Create;
     GapIter := Board.BoardIterator_Create;
     Try
         GapIter.AddFilter_ObjectSet(MkSet(eRuleObject));
@@ -1069,6 +1082,16 @@ Begin
                 Begin
                     GapNames.Add(ClearRule.Name);
                     GapValues.Add(GapStr);
+                End;
+                If Kind = eRule_Clearance Then
+                Begin
+                    ScopeWord := '';
+                    Try ScopeWord := NetScopeWord(ClearRule.NetScope); Except ScopeWord := ''; End;
+                    If ScopeWord <> '' Then
+                    Begin
+                        ScopeNames.Add(ClearRule.Name);
+                        ScopeValues.Add(ScopeWord);
+                    End;
                 End;
             End;
             ClearRule := GapIter.NextPCBObject;
@@ -1120,6 +1143,9 @@ Begin
         GapIdx := GapNames.IndexOf(Rule.Name);
         If GapIdx >= 0 Then
             JsonItems := JsonItems + ',"gap_mm":' + GapValues[GapIdx];
+        GapIdx := ScopeNames.IndexOf(Rule.Name);
+        If GapIdx >= 0 Then
+            JsonItems := JsonItems + ',"net_scope":"' + ScopeValues[GapIdx] + '"';
         JsonItems := JsonItems + '}';
         Inc(Count);
         Rule := Iterator.NextPCBObject;
@@ -1127,6 +1153,8 @@ Begin
     Board.BoardIterator_Destroy(Iterator);
     GapNames.Free;
     GapValues.Free;
+    ScopeNames.Free;
+    ScopeValues.Free;
 
     Result := BuildSuccessResponse(RequestId,
         '{"rules":[' + JsonItems + '],"count":' + IntToStr(Count)
@@ -30616,7 +30644,7 @@ Var
     Room : IPCB_ConfinementConstraint;
     BR : TCoordRect;
     Kind : Integer;
-    Items, Typed, Rooms, Body : String;
+    Items, Typed, Rooms, Body, ScopeWord : String;
 Begin
     Items := '';
     Iter := Board.BoardIterator_Create;
@@ -30660,7 +30688,12 @@ Begin
             Begin
                 If Typed <> '' Then Typed := Typed + ',';
                 Typed := Typed + '{"name":"' + EscapeJsonString(ClearRule.Name)
-                    + '","gap":' + IntToStr(ClearRule.Gap) + '}';
+                    + '","gap":' + IntToStr(ClearRule.Gap);
+                ScopeWord := '';
+                If Kind = eRule_Clearance Then
+                    Try ScopeWord := NetScopeWord(ClearRule.NetScope); Except ScopeWord := ''; End;
+                If ScopeWord <> '' Then Typed := Typed + ',"net_scope":"' + ScopeWord + '"';
+                Typed := Typed + '}';
             End;
             ClearRule := Iter.NextPCBObject;
         End;
