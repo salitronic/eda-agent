@@ -15629,24 +15629,137 @@ Begin
     Result := Copy(Rest, 1, Pos(';', Rest) - 1);
 End;
 
-{ Names of the parameters on Comp, as ';Name;Name;'. }
-Function SchParamNames(Comp : ISch_Component) : String;
+{ Names of the part's own parameters, as ';Name;Name;'. A model's own sit   }
+{ below the first level. Texts, when given, takes each one's text in step.  }
+Function SchParamNames(Comp : ISch_Component; Texts : TStringList) : String;
 Var
     PIter : ISch_Iterator;
     Param : ISch_Parameter;
+    PName, PText : String;
 Begin
     Result := ';';
     PIter := Comp.SchIterator_Create;
     Try
         PIter.AddFilter_ObjectSet(MkSet(eParameter));
+        PIter.SetState_IterationDepth(eIterateFirstLevel);
         Param := PIter.FirstSchObject;
         While Param <> Nil Do
         Begin
-            Try Result := Result + Param.Name + ';'; Except End;
+            PName := ''; PText := '';
+            Try PName := Param.Name; Except End;
+            Try PText := Param.Text; Except End;
+            PName := StringReplace(PName, ';', ',', -1);
+            If PName <> '' Then
+            Begin
+                Result := Result + PName + ';';
+                If Texts <> Nil Then Texts.Add(PText);
+            End;
             Param := PIter.NextSchObject;
         End;
     Finally
         Comp.SchIterator_Destroy(PIter);
+    End;
+End;
+
+{ The place of Name in a ';X;Y;' list, from 0, whatever its case; -1 when }
+{ it is not there.                                                       }
+Function NameListIndex(List : String; Name : String) : Integer;
+Var
+    Before : String;
+    P, I : Integer;
+Begin
+    Result := -1;
+    P := Pos(';' + UpperCase(Name) + ';', UpperCase(List));
+    If P = 0 Then Exit;
+    Before := Copy(List, 1, P);
+    Result := 0;
+    For I := 2 To Length(Before) Do
+        If Copy(Before, I, 1) = ';' Then Inc(Result);
+End;
+
+{ The entries of a ';X;Y;' list that Other has too (Inside), or has not. }
+Function NamesSharedWith(List, Other : String; Inside : Boolean) : String;
+Var
+    Rest, Item : String;
+    P : Integer;
+Begin
+    Result := ';';
+    Rest := Copy(List, 2, Length(List));
+    While Rest <> '' Do
+    Begin
+        P := Pos(';', Rest);
+        If P = 0 Then Break;
+        Item := Copy(Rest, 1, P - 1);
+        Rest := Copy(Rest, P + 1, Length(Rest));
+        If Item = '' Then Continue;
+        If (NameListIndex(Other, Item) >= 0) = Inside Then Result := Result + Item + ';';
+    End;
+End;
+
+{ One name / old / new entry for each parameter both parts have whose       }
+{ text differs.                                                            }
+Function ParamChangesJson(OldNames : String; OldTexts : TStringList;
+    NewNames : String; NewTexts : TStringList) : String;
+Var
+    Rest, Item : String;
+    P, I, N : Integer;
+Begin
+    Result := '';
+    I := 0;
+    Rest := Copy(OldNames, 2, Length(OldNames));
+    While Rest <> '' Do
+    Begin
+        P := Pos(';', Rest);
+        If P = 0 Then Break;
+        Item := Copy(Rest, 1, P - 1);
+        Rest := Copy(Rest, P + 1, Length(Rest));
+        N := NameListIndex(NewNames, Item);
+        If (N >= 0) And (N < NewTexts.Count) And (I < OldTexts.Count) Then
+        Begin
+            If OldTexts.Strings[I] <> NewTexts.Strings[N] Then
+            Begin
+                If Result <> '' Then Result := Result + ',';
+                Result := Result + '{"name":"' + EscapeJsonString(Item)
+                    + '","old":"' + EscapeJsonString(OldTexts.Strings[I])
+                    + '","new":"' + EscapeJsonString(NewTexts.Strings[N]) + '"}';
+            End;
+        End;
+        Inc(I);
+    End;
+End;
+
+{ Put the listed parameters of OldComp on NewComp, as they are shown. }
+Procedure CarrySchParams(OldComp, NewComp : ISch_Component; List : String);
+Var
+    PIter : ISch_Iterator;
+    Param, Made : ISch_Parameter;
+Begin
+    If List = ';' Then Exit;
+    PIter := OldComp.SchIterator_Create;
+    Try
+        PIter.AddFilter_ObjectSet(MkSet(eParameter));
+        PIter.SetState_IterationDepth(eIterateFirstLevel);
+        Param := PIter.FirstSchObject;
+        While Param <> Nil Do
+        Begin
+            If NameListIndex(List, Param.Name) >= 0 Then
+            Begin
+                Made := SchServer.SchObjectFactory(eParameter, eCreate_Default);
+                If Made <> Nil Then
+                Begin
+                    Made.Name := Param.Name;
+                    Made.Text := Param.Text;
+                    Try Made.IsHidden := Param.IsHidden; Except NoteWriteFailed('swap: kept parameter IsHidden'); End;
+                    Try Made.ShowName := Param.ShowName; Except NoteWriteFailed('swap: kept parameter ShowName'); End;
+                    Try Made.Location := Param.Location; Except NoteWriteFailed('swap: kept parameter Location'); End;
+                    NewComp.AddSchObject(Made);
+                    SchRegisterObject(NewComp, Made);
+                End;
+            End;
+            Param := PIter.NextSchObject;
+        End;
+    Finally
+        OldComp.SchIterator_Destroy(PIter);
     End;
 End;
 
@@ -15704,10 +15817,11 @@ End;
 { With DryRun the new symbol is posed and compared without ever going on    }
 { the sheet, and what the swap would do to the pins is the reply.          }
 Function SwapLoadedSymbol(SchDoc : ISch_Document; OldComp, NewComp : ISch_Component;
-    Designator, LibPath, LibRef : String; AllowPinChanges, DryRun : Boolean;
+    Designator, LibPath, LibRef, KeepList : String; AllowPinChanges, DryRun : Boolean;
     RequestId : String) : String;
 Var
-    OldItem, OldRev : String;
+    OldItem, OldRev, Changes : String;
+    OldTexts, NewTexts : TStringList;
     OldMap, NewMap, Rest, Entry, D, V, NV : String;
     Missing, Moved, Added, OldParams, NewParams, Dropped : String;
     OldId, NewId, OldLibRef, UnsavedLibs : String;
@@ -15729,7 +15843,20 @@ Begin
     Try OldItem := OldComp.DesignItemId; Except End;
     Try OldRev := OldComp.RevisionGUID; Except End;
     OldMap := SchPinMap(OldComp);
-    OldParams := SchParamNames(OldComp);
+    OldTexts := TStringList.Create;
+    NewTexts := TStringList.Create;
+    Try
+        OldParams := SchParamNames(OldComp, OldTexts);
+        NewParams := SchParamNames(NewComp, NewTexts);
+        Changes := ParamChangesJson(OldParams, OldTexts, NewParams, NewTexts);
+    Finally
+        OldTexts.Free;
+        NewTexts.Free;
+    End;
+    { Kept: asked for, on the old part and not on the new symbol, whose own }
+    { value is never written over.                                          }
+    Dropped := NamesSharedWith(OldParams, NewParams, False);
+    KeepList := NamesSharedWith(Dropped, KeepList, True);
 
     { The part goes on before the symbol joins the sheet, as placement does, }
     { and part 1 too: a loaded symbol shows the part its library showed last. }
@@ -15808,7 +15935,11 @@ Begin
                 + '","pins_kept":' + IntToStr(Kept)
                 + ',"pins_missing":[' + NameListJson(Missing)
                 + '],"pins_moved":[' + NameListJson(Moved)
-                + '],"pins_added":[' + NameListJson(Added) + ']'
+                + '],"pins_added":[' + NameListJson(Added)
+                + '],"parameters_not_on_new_symbol":['
+                + NameListJson(NamesSharedWith(Dropped, KeepList, False))
+                + '],"parameters_kept":[' + NameListJson(KeepList)
+                + '],"parameters_changed":[' + Changes + ']'
                 + WorkspaceLinkJson(NewComp) + '}');
             Try SchServer.DestroySchObject(NewComp); Except End;
             Exit;
@@ -15825,6 +15956,7 @@ Begin
             Exit;
         End;
 
+        CarrySchParams(OldComp, NewComp, KeepList);
         Try SchDoc.RemoveSchObject(OldComp); SchRegisterObject(SchDoc, OldComp); Except NoteWriteFailed('swap: remove the old symbol'); End;
         { The old part is gone, so its UniqueId is free and the stamp sticks;
           AddSchObject remints an id that is still on the sheet. }
@@ -15852,18 +15984,10 @@ Begin
 
     NewId := '';
     Try NewId := NewComp.UniqueId; Except End;
-    NewParams := SchParamNames(NewComp);
-    Dropped := ';';
-    Rest := Copy(OldParams, 2, Length(OldParams));
-    While Rest <> '' Do
-    Begin
-        P := Pos(';', Rest);
-        If P = 0 Then Break;
-        D := Copy(Rest, 1, P - 1);
-        Rest := Copy(Rest, P + 1, Length(Rest));
-        If (D <> '') And (Pos(';' + D + ';', NewParams) = 0) Then
-            Dropped := Dropped + D + ';';
-    End;
+    { What the part holds now, so one that did not take is not called kept. }
+    NewParams := SchParamNames(NewComp, Nil);
+    Dropped := NamesSharedWith(OldParams, NewParams, False);
+    KeepList := NamesSharedWith(KeepList, NewParams, True);
 
     Result := BuildSuccessResponse(RequestId,
         '{"success":true,"symbol_replaced":true,"designator":"' + EscapeJsonString(Designator)
@@ -15878,6 +16002,8 @@ Begin
         + '],"pins_moved":[' + NameListJson(Moved)
         + '],"pins_added":[' + NameListJson(Added)
         + '],"parameters_not_on_new_symbol":[' + NameListJson(Dropped)
+        + '],"parameters_kept":[' + NameListJson(KeepList)
+        + '],"parameters_changed":[' + Changes
         + '],"unique_id_kept":' + BoolToJsonStr((OldId <> '') And (NewId = OldId))
         + ',"unique_id":"' + EscapeJsonString(NewId) + '"'
         + UnsavedLibsField(UnsavedLibs)
@@ -15886,7 +16012,7 @@ End;
 
 { Swap a placed part's symbol for one from a .SchLib (SwapLoadedSymbol). }
 Function SwapSchSymbol(SchDoc : ISch_Document; OldComp : ISch_Component;
-    Designator, LibPath, LibRef : String; AllowPinChanges, DryRun : Boolean;
+    Designator, LibPath, LibRef, KeepList : String; AllowPinChanges, DryRun : Boolean;
     RequestId : String) : String;
 Var
     NewComp : ISch_Component;
@@ -15931,7 +16057,7 @@ Begin
         Exit;
     End;
     Result := SwapLoadedSymbol(SchDoc, OldComp, NewComp, Designator, LibPath, LibRef,
-        AllowPinChanges, DryRun, RequestId);
+        KeepList, AllowPinChanges, DryRun, RequestId);
 End;
 
 { Swap a placed part for a Workspace item, loaded by Design Item ID as   }
@@ -15971,7 +16097,7 @@ Begin
         Exit;
     End;
     Result := SwapLoadedSymbol(SchDoc, OldComp, NewComp, Designator, VaultName,
-        DesignItemId, AllowPinChanges, DryRun, RequestId);
+        DesignItemId, ';', AllowPinChanges, DryRun, RequestId);
 End;
 
 {..............................................................................}
@@ -15982,6 +16108,7 @@ End;
 { symbol.                                                                     }
 { Params: designator, new_lib_ref, new_library, library_path, design_item_id, }
 {         vault, lib_identifier_kind, allow_pin_changes, sheet_path,          }
+{         keep_parameters (';Name;Name;', with library_path),                 }
 {         location_x and location_y (one part of a multi-part device), dry_run }
 {..............................................................................}
 
@@ -16080,7 +16207,7 @@ Begin
     If Found And (LibPath <> '') Then
     Begin
         Result := SwapSchSymbol(SchDoc, Target, Designator, LibPath, NewLibRef,
-            AllowPins, DryRun, RequestId);
+            ExtractJsonValue(Params, 'keep_parameters'), AllowPins, DryRun, RequestId);
         Exit;
     End;
 

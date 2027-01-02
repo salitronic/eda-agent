@@ -175,3 +175,31 @@ def test_the_tool_sends_the_library_and_the_pin_choice(monkeypatch):
 def test_without_a_library_nothing_about_a_swap_is_sent(monkeypatch):
     sent = _replace(monkeypatch, designator="U1", new_lib_ref="LM358")
     assert "library_path" not in sent and "allow_pin_changes" not in sent
+
+
+def test_a_dry_run_and_a_swap_report_the_same_parameter_lists():
+    body = _fns()["SwapLoadedSymbol"]
+    for key in ("parameters_not_on_new_symbol", "parameters_kept", "parameters_changed"):
+        assert body.count(f'"{key}":[') == 2, key
+
+
+def test_parameters_are_carried_while_both_parts_are_at_hand():
+    body = _fns()["SwapLoadedSymbol"]
+    carry = body.index("CarrySchParams(OldComp, NewComp, KeepList);")
+    assert body.index("'PIN_MISMATCH'") < carry < body.index("SchDoc.RemoveSchObject(OldComp);")
+    # Only what the new symbol lacks, and read back before it is called kept.
+    assert body.index("KeepList := NamesSharedWith(Dropped, KeepList, True);") < carry
+    assert carry < body.index("KeepList := NamesSharedWith(KeepList, NewParams, True);")
+
+
+def test_the_tool_sends_the_parameters_to_keep(monkeypatch):
+    sent = _replace(monkeypatch, designator="D1", new_lib_ref="BAT54",
+                    library_path=r"C:\libs\d.SchLib", keep_parameters=["Supplier", " Note "])
+    assert sent["keep_parameters"] == ";Supplier;Note;"
+
+
+def test_keep_parameters_is_refused_where_it_cannot_apply(monkeypatch):
+    assert _replace(monkeypatch, designator="D1", design_item_id="CMP-1-1",
+                    keep_parameters=["Supplier"]) is None
+    assert _replace(monkeypatch, designator="D1", new_lib_ref="X",
+                    library_path=r"C:\d.SchLib", keep_parameters=["A;B"]) is None

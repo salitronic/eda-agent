@@ -13,7 +13,7 @@ from typing import Any
 _PINS = ("pins_kept", "pins_missing", "pins_moved", "pins_added")
 _OLD = ("old_lib_ref", "old_design_item_id", "old_revision_guid")
 _NEW = ("design_item_id", "revision_guid", "linked", "unique_id_kept",
-        "parameters_not_on_new_symbol")
+        "parameters_not_on_new_symbol", "parameters_kept", "parameters_changed")
 
 
 async def placed_parts(bridge, designator: str = "",

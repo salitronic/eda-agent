@@ -31,15 +31,16 @@ _PAS = Path(__file__).resolve().parents[1] / "scripts" / "altium" / "Generic.pas
 #: Not a handler: a helper called by handlers that mark for themselves.
 #: Build an object for a caller that registers and marks it on the sheet;
 #: they never touch a document themselves.
-_HELPERS = {"SetCompParamText", "NewParamSet", "NewParamSetFrom"}
+_HELPERS = {"SetCompParamText", "NewParamSet", "NewParamSetFrom",
+            "CarrySchParams", "AddProbeParam", "PutLoadedComponent"}
 
 
 @pytest.fixture(scope="module")
 def functions() -> dict[str, str]:
     text = strip_comments(_PAS.read_text(encoding="utf-8", errors="replace"))
     found = {}
-    for part in re.split(r"(?m)^(?=Function\s+\w+)", text):
-        m = re.match(r"Function\s+(\w+)", part)
+    for part in re.split(r"(?m)^(?=(?:Function|Procedure)\s+\w+)", text):
+        m = re.match(r"(?:Function|Procedure)\s+(\w+)", part)
         if m and len(part) > 40:
             found[m.group(1)] = part
     assert len(found) > 80, "the function splitter found almost nothing"

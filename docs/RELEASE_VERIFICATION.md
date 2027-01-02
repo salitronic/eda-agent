@@ -1,4 +1,4 @@
-# Release verification: 2027.01.02.1
+# Release verification: 2027.01.02.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -282,6 +282,7 @@ works elsewhere cannot be an undeclared identifier:
 | 109, a text is moved | `MoveByXY` on board and library text, `AdvanceSnapping` on board text | yes, `PCBGeneric.pas` moves a text this way; the property is new | low, ran live on AD 26.12, box and anchor read back |
 | 111, a rule's Enabled box | `DRCEnabled` on any rule | yes, `PCB.pas` (the batch rule switch) | low; read back in the reply, ran live on AD 23.3.1 and 26.12 |
 | 111, a changed pour | `GetState_CopperPourInvalid` on a polygon | no, new | none, read only; ran live on AD 23.3.1 and 26.12, not tried on AD 20 |
+| 112, kept parameters | `IsHidden`, `ShowName` and `Location` on a new parameter | yes, `Generic.pas` | low; saved, reopened and read back on AD 26.12 |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -456,7 +457,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2027.01.02.1`, `version_match` =
+Expect `altium_script_version` = `2027.01.02.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.10.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5158,3 +5159,18 @@ scratch board and two sheets; the cutout in step 4 ran on AD 23.3.1 only.
    `proj_get_nets` names it in `conflicts`.
 7. **Net names with a space.** Nets `DATA 1` and `DATA1`: `pcb_net_figures`
    for the first lists that one only, with `complete: true`.
+
+## 112. A swap's parameters, and a slow first load
+
+Ran on AD 26.12 with a scratch library and sheet.
+
+1. **Preview.** Place a symbol with parameters a second one lacks, and one
+   both have with another value. `proj_replace_component` with `dry_run=True`
+   and some of them in `keep_parameters` lists `parameters_not_on_new_symbol`,
+   `parameters_kept` and `parameters_changed`, and changes nothing.
+2. **Swap.** The same call without `dry_run` gives the same lists. After
+   `sch_reload_document` the kept ones are on the part, and the value both
+   have is the new symbol's.
+3. **First board after a start.** Start Altium and the loop, open nothing,
+   then `proj_create` and `app_create_document` of kind `PCB`: it answers
+   with the board, however long the editor loads, and no crash is reported.

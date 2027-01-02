@@ -4707,6 +4707,7 @@ def register_generic_tools(mcp):
         lib_identifier_kind: Optional[int] = None,
         all_parts: bool = False,
         dry_run: bool = False,
+        keep_parameters: Optional[list[str]] = None,
     ) -> dict[str, Any]:
         """Replace a part on the active sheet with another library part.
 
@@ -4743,8 +4744,13 @@ def register_generic_tools(mcp):
             all_parts: Swap every part of a multi-part device, on all
                 sheets of the focused project. All are compared first, and
                 none is swapped if a pin of any would move.
-            dry_run: Change nothing; the reply has the pins and links as
-                after a swap. Needs ``library_path`` or a Design Item ID.
+            dry_run: Change nothing; the reply has the pins, parameters and
+                links as after a swap. Needs ``library_path`` or a Design
+                Item ID.
+            keep_parameters: With ``library_path``, names of the old part's
+                parameters to carry over where the new symbol has none of
+                that name. Its own values are never written over. Do not
+                keep order codes of a different device.
 
         Returns:
             ``symbol_replaced``, and with ``all_parts`` one entry per
@@ -4752,7 +4758,9 @@ def register_generic_tools(mcp):
             ``old_revision_guid``, ``pins_kept``,
             ``pins_missing``, ``pins_moved``, ``pins_added``,
             ``parameters_not_on_new_symbol`` (old parameters the new
-            symbol lacks, not copied), ``unique_id_kept``, and the new
+            symbol lacks, not copied), ``parameters_kept``,
+            ``parameters_changed`` (``name``, ``old``, ``new``: both have
+            it, the new symbol's value is used), ``unique_id_kept``, and the new
             part's Design Item ID, ``vault_guid``, ``item_guid``,
             ``revision_guid`` and ``linked``; ``libraries_unsaved`` as
             in sch_place_components.
@@ -4767,6 +4775,13 @@ def register_generic_tools(mcp):
             return {"ok": False, "reason": "all_parts and dry_run compare symbols, "
                     "so they need library_path or design_item_id; "
                     "nothing was changed"}
+        keep = [str(n).strip() for n in (keep_parameters or []) if str(n).strip()]
+        if keep and not library_path:
+            return {"ok": False, "reason": "keep_parameters goes with library_path: "
+                    "a Workspace item brings its own; nothing was changed"}
+        if any(";" in n for n in keep):
+            return {"ok": False, "reason": "a name in keep_parameters cannot hold "
+                    "a semicolon; nothing was changed"}
         bridge = get_bridge()
         params: dict[str, Any] = {"designator": designator}
         if new_lib_ref:
@@ -4783,6 +4798,8 @@ def register_generic_tools(mcp):
         if library_path:
             params["library_path"] = library_path
             params["allow_pin_changes"] = "true" if allow_pin_changes else "false"
+            if keep:
+                params["keep_parameters"] = ";" + ";".join(keep) + ";"
         if all_parts:
             from .part_swap import swap_every_part
             return await swap_every_part(bridge, params, dry_run)
