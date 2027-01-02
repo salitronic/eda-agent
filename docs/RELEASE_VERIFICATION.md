@@ -1,4 +1,4 @@
-# Release verification: 2026.12.30.1
+# Release verification: 2027.01.02.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -280,6 +280,8 @@ works elsewhere cannot be an undeclared identifier:
 | 107, a board filter is split once for the walk | `SplitFilterPCB` and `MatchesSplitPCB`, no Altium property | no | medium, every board query, modify and delete by filter goes through it; ran live on AD 26.12 on scratch boards, each result checked against an unfiltered read |
 | 108, pin maps | `MapAsString` on a footprint model | yes, `Generic.pas` before this change | low, ran live |
 | 109, a text is moved | `MoveByXY` on board and library text, `AdvanceSnapping` on board text | yes, `PCBGeneric.pas` moves a text this way; the property is new | low, ran live on AD 26.12, box and anchor read back |
+| 111, a rule's Enabled box | `DRCEnabled` on any rule | yes, `PCB.pas` (the batch rule switch) | low; read back in the reply, ran live on AD 23.3.1 and 26.12 |
+| 111, a changed pour | `GetState_CopperPourInvalid` on a polygon | no, new | none, read only; ran live on AD 23.3.1 and 26.12, not tried on AD 20 |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -454,7 +456,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.30.1`, `version_match` =
+Expect `altium_script_version` = `2027.01.02.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.10.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5133,3 +5135,26 @@ AD 26.12 on two scratch sheets.
    it in `unread`, and `sch_place_group_box` says the style was not applied.
 3. **Close.** `app_close_document` on one of the two sheets: that one closes
    and the other stays open.
+
+## 111. Rules, pours, stitching and numbering
+
+Measured by the contributor on AD 23.3.1 and repeated on AD 26.12 with a
+scratch board and two sheets; the cutout in step 4 ran on AD 23.3.1 only.
+
+1. **A rule off and on.** Two tracks nearer than the clearance rule:
+   `pcb_set_rule_properties(enabled=False)` answers `drc_enabled: false`, and
+   neither `pcb_run_drc` nor `pcb_layout_audit` lists them. On again, both do.
+2. **Net scope.** One clearance rule each for the same net, different nets and
+   any net: `pcb_get_design_rules` gives the `net_scope` of each.
+3. **A changed pour.** With `pcb_polygon_repour_mode` at `never` (put it back
+   afterwards), delete the vias in a pour: `pcb_run_drc` answers
+   `MODIFIED_POLYGONS` with the pour's name and no dialog opens. After
+   `pcb_repour_polygons` it runs.
+4. **Stitching.** With a fill and a solid region of another net and a cutout,
+   `pcb_place_stitching_vias` puts no via in any of them.
+5. **Numbering.** With R1 locked, `proj_annotate` gives no other part R1; an
+   unknown `order` is refused.
+6. **One pin on two nets.** R1 on two sheets with different nets:
+   `proj_get_nets` names it in `conflicts`.
+7. **Net names with a space.** Nets `DATA 1` and `DATA1`: `pcb_net_figures`
+   for the first lists that one only, with `complete: true`.

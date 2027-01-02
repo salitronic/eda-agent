@@ -40,6 +40,8 @@ def test_the_sweep(start, end, sweep):
 
 def test_no_length_is_taken_from_the_bare_difference():
     for path in sorted(SCRIPTS.glob("*.pas")):
+        if path.name == "Altium_MCP.pas":   # generated from the others
+            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         assert not re.search(r"Abs\(\s*\w+\.EndAngle\s*-\s*\w+\.StartAngle", text), path.name
 

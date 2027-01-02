@@ -206,6 +206,10 @@ begin
   with Doc(A, 'A4.SchDoc', True, True) do
   begin
     KeepsAge := True;
+    { A file time moves in 2 s steps: start at a new one, so that the save }
+    { below falls in the same step as the stamp.                           }
+    InitAge := DateTimeToFileDate(Now);
+    while DateTimeToFileDate(Now) = InitAge do Sleep(5);
     InitAge := DateTimeToFileDate(Now);
     FileSetDate(Path, InitAge);
   end;
