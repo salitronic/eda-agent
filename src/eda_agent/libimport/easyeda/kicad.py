@@ -265,13 +265,14 @@ def symbol_to_kicad_sym(
                 f'(stroke (width 0) (type default)) (fill (type none)))')
         elif s.kind in ("polyline", "polygon") and len(s.points) >= 2:
             pts = list(s.points)
-            if s.kind == "polygon" and pts[0] != pts[-1]:
+            if (s.kind == "polygon" or s.closed) and pts[0] != pts[-1]:
                 pts.append(pts[0])
+            filled = s.closed and str(s.fill or "none").lower() != "none"
             joined = " ".join(f"(xy {_mm(x)} {_mm(y)})" for x, y in pts)
             out.append(
                 f'      (polyline (pts {joined}) '
                 f'(stroke (width 0) (type default)) '
-                f'(fill (type {"background" if s.fill else "none"})))')
+                f'(fill (type {"background" if filled else "none"})))')
         elif s.kind == "arc" and s.is_valid:
             arc = svg_arc_to_center(s.x1, s.y1, s.rx, s.ry, s.rotation,
                                     s.large_arc, s.sweep, s.x2, s.y2)

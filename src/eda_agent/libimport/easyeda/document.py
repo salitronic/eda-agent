@@ -170,20 +170,13 @@ def _to_mils_yup(shapes: list[EeShape], ox: float, oy: float) -> None:
         elif kind == "pin":
             s.x, s.y = cx(s.x), cy(s.y)
             s.length *= k
-            # Two corrections collapse into one formula.
-            #
-            # 1. EasyEDA's rotation is 180 degrees off the KiCad/Altium
-            #    convention. Verified against a real API payload: a body
-            #    spanning x=370..430 has its LEFT pins at x=360 drawn
-            #    inward (M360,310h10) carrying rot=180, and its RIGHT
-            #    pins at x=440 drawn inward carrying rot=0. KiCad and
-            #    Altium both call "extends +X" angle 0.
-            # 2. Flipping Y mirrors direction, negating the angle.
-            #
-            # canvas direction  d = (-cos t, -sin t)   [Y-down]
-            # neutral direction d = (-cos t, +sin t)   [Y-up]
-            #                     = (cos(180 - t), sin(180 - t))
-            s.rotation = (180.0 - s.rotation) % 360.0
+            # EasyEDA's angle is which way the pin points OUT of the body,
+            # counterclockwise as seen: 0 on the right, 90 on top, 180 on
+            # the left, 270 below. A top pin at 90 is drawn "v 10", down
+            # the canvas into the body. KiCad and this model give the
+            # angle INTO the body, half a turn on; both are as seen, so
+            # flipping Y changes nothing.
+            s.rotation = (180.0 + s.rotation) % 360.0
         elif kind in ("rect",):
             # Rect y is the TOP edge on a Y-down canvas; after flipping
             # it becomes the BOTTOM edge, which is what Y-up consumers
@@ -325,12 +318,26 @@ def _attach_3d(fp: EasyEdaFootprint, pkg_data: dict[str, Any]) -> None:
             return
 
 
+def _shape_id(raw: str) -> str:
+    """The id EasyEDA gave a symbol shape ("gge18"), or its type."""
+    return next((f for f in raw.split("~") if f.startswith("gge")),
+                raw.split("~", 1)[0])
+
+
 def _warn_unsupported(comp: EasyEdaComponent) -> None:
     """Flag geometry no target CAD can reproduce faithfully.
 
     Silence here would be the dangerous outcome: a polygon pad quietly
     approximated by a rectangle changes the land pattern.
     """
+    if comp.symbol:
+        for s in comp.symbol.shapes:
+            if s.kind == "unsupported":
+                comp.warnings.append(
+                    f"symbol shape {_shape_id(s.raw)} (type "
+                    f"{s.raw.split('~', 1)[0]}) has curves or is of a kind "
+                    f"this importer does not read; it was NOT drawn. Check "
+                    f"the symbol against the source.")
     if comp.footprint:
         polys = [s for s in comp.footprint.shapes
                  if s.kind == "pad" and s.shape == "POLYGON"]

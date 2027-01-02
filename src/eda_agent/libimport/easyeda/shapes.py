@@ -27,6 +27,7 @@ Altium is Y-up.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -138,6 +139,9 @@ def parse_points(raw: str) -> list[tuple[float, float]]:
     return [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
 
 
+#: Path commands that are not followed: Bezier curves.
+_PATH_CURVE_RE = re.compile(r"[CSQTcsqt]")
+
 _PATH_TOKEN_RE = re.compile(r"[MLHVAZmlhvaz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 #: Degrees per segment when an arc in a region outline becomes a polyline.
@@ -161,9 +165,35 @@ def parse_path_points(raw: str) -> list[tuple[float, float]]:
     tokens = _PATH_TOKEN_RE.findall(raw)
     if not any(t.isalpha() for t in tokens):
         return parse_points(raw)
-    from .geometry import svg_arc_to_center
-    import math
+    pts = [p for points, _ in _walk_path(tokens) for p in points]
+    if len(pts) > 1 and pts[-1] == pts[0]:
+        pts.pop()
+    return pts
 
+
+def parse_subpaths(raw: str) -> list[tuple[list[tuple[float, float]], bool]]:
+    """Each subpath of an SVG path as ``(points, closed)``.
+
+    A path can lift its pen with a second M, so its points are not one
+    line. A closed subpath does not repeat its first point.
+    """
+    out: list[tuple[list[tuple[float, float]], bool]] = []
+    for points, closed in _walk_path(_PATH_TOKEN_RE.findall(raw or "")):
+        pts = [p for i, p in enumerate(points) if i == 0 or p != points[i - 1]]
+        if len(pts) > 2 and pts[-1] == pts[0]:
+            pts.pop()
+            closed = True
+        if len(pts) > 1:
+            out.append((pts, closed and len(pts) > 2))
+    return out
+
+
+def _walk_path(tokens: list[str]) -> list[tuple[list[tuple[float, float]], bool]]:
+    """Follow the path's commands: each subpath's points, and whether Z
+    closed it."""
+    from .geometry import svg_arc_to_center
+
+    done: list[tuple[list[tuple[float, float]], bool]] = []
     pts: list[tuple[float, float]] = []
     x = y = 0.0
     start = (0.0, 0.0)
@@ -181,6 +211,8 @@ def parse_path_points(raw: str) -> list[tuple[float, float]]:
             cmd = tokens[i]
             i += 1
             if cmd in "Zz":
+                done.append((pts, True))
+                pts = []
                 x, y = start
                 continue
         elif not cmd:
@@ -189,6 +221,11 @@ def parse_path_points(raw: str) -> list[tuple[float, float]]:
         rel = cmd.islower()
         c = cmd.upper()
         try:
+            if c == "M" and pts:
+                done.append((pts, False))
+                pts = []
+            elif c != "M" and not pts and done:
+                pts.append((x, y))      # drawn on from where Z left the pen
             if c in ("M", "L"):
                 nx, ny = num(), num()
                 if rel:
@@ -228,9 +265,9 @@ def parse_path_points(raw: str) -> list[tuple[float, float]]:
                 i += 1
         except (IndexError, ValueError):
             break
-    if len(pts) > 1 and pts[-1] == pts[0]:
-        pts.pop()
-    return pts
+    if pts:
+        done.append((pts, False))
+    return done
 
 
 @dataclass
@@ -456,11 +493,14 @@ def _parse_pin(raw: str) -> EePin:
     pin.y = _f(cfg, 5)
     pin.rotation = _f(cfg, 6)
 
-    # Segment 2 holds the pin body path, "M <x> <y> h <len>" (or v).
-    # The pin's drawn LENGTH is the only place its extent is recorded.
+    # Segment 2 holds the pin body path, "M <x> <y> h <len>" (or v). It is
+    # the only record of the length, and what is drawn decides which way
+    # the pin runs; the rotation field stands in when there is no path.
     if len(segs) > 2:
-        path_fields = segs[2].split(ATTR_SEP)
-        pin.length = _pin_length_from_path(_s(path_fields, 0))
+        dx, dy = _pin_inward(_s(segs[2].split(ATTR_SEP), 0), pin.x, pin.y)
+        pin.length = math.hypot(dx, dy)
+        if pin.length:
+            pin.rotation = math.degrees(math.atan2(dy, -dx)) % 360.0
 
     if len(segs) > 3:
         nm = segs[3].split(ATTR_SEP)
@@ -479,34 +519,19 @@ def _parse_pin(raw: str) -> EePin:
     return pin
 
 
-def _pin_length_from_path(path: str) -> float:
-    """Pin length from its body path.
+def _pin_inward(path: str, x: float, y: float) -> tuple[float, float]:
+    """The pin's body path as a move from its wire end (x, y) to the body.
 
-    EasyEDA writes the pin body as a two-point path, typically
-    ``M <x> <y> h <dx>`` or ``M <x> <y> v <dy>``. The magnitude of the
-    trailing move is the pin length in EasyEDA units.
+    EasyEDA draws it from the wire end, ``M <x> <y> h <dx>`` or ``v <dy>``;
+    a path drawn the other way round is turned. (0, 0) without a path.
     """
-    if not path:
-        return 0.0
-    # SVG packs commands against their numbers ("M370,290h-10"), so
-    # whitespace splitting alone finds nothing. Match the command letter
-    # and its first number directly.
-    m = re.search(r"[hHvV]\s*(-?\d+(?:\.\d+)?)", path)
-    if m:
-        try:
-            return abs(float(m.group(1)))
-        except ValueError:
-            pass
-    # Fall back to the span between the first two absolute points, which
-    # covers the "M x y L x y" spelling.
-    nums = re.findall(r"-?\d+(?:\.\d+)?", path)
-    if len(nums) >= 4:
-        try:
-            x1, y1, x2, y2 = (float(n) for n in nums[:4])
-            return max(abs(x2 - x1), abs(y2 - y1))
-        except ValueError:
-            return 0.0
-    return 0.0
+    points = parse_path_points(path)
+    if len(points) < 2:
+        return 0.0, 0.0
+    (x1, y1), (x2, y2) = points[0], points[-1]
+    if math.hypot(x2 - x, y2 - y) < math.hypot(x1 - x, y1 - y):
+        return x1 - x2, y1 - y2
+    return x2 - x1, y2 - y1
 
 
 def _parse_pad(raw: str) -> EePad:
@@ -593,6 +618,15 @@ def parse_footprint_shapes(blob: str) -> list[EeShape]:
     return out
 
 
+def _symbol_polyline(raw: str, f: list[str], points: list[tuple[float, float]],
+                     closed: bool) -> EePolyline:
+    """A symbol's line or outline: a polygon when it is closed and filled."""
+    fill = _s(f, 5)
+    filled = closed and fill.lower() != "none"
+    return EePolyline(kind="polygon" if filled else "polyline", raw=raw,
+                      points=points, stroke_width=_f(f, 3), closed=closed, fill=fill)
+
+
 def parse_symbol_shapes(blob: str) -> list[EeShape]:
     """Parse a schematic-library shape blob into typed shapes."""
     out: list[EeShape] = []
@@ -613,18 +647,24 @@ def parse_symbol_shapes(blob: str) -> list[EeShape]:
                 cx=_f(f, 1), cy=_f(f, 2), radius=_f(f, 3), ry=_f(f, 4),
                 stroke_width=_f(f, 6)))
         elif cmd in ("PL", "PG", "W"):
-            out.append(EePolyline(
-                kind="polygon" if cmd == "PG" else "polyline", raw=raw,
-                points=parse_points(_s(f, 1)),
-                stroke_width=_f(f, 3), closed=cmd == "PG",
-                fill=_s(f, 5)))
+            out.append(_symbol_polyline(raw, f, parse_points(_s(f, 1)), cmd == "PG"))
+        elif cmd == "PT":
+            subpaths = ([] if _PATH_CURVE_RE.search(_s(f, 1))
+                        else parse_subpaths(_s(f, 1)))
+            out.extend(_symbol_polyline(raw, f, pts, closed)
+                       for pts, closed in subpaths)
+            if not subpaths:
+                out.append(EeShape(kind="unsupported", raw=raw))
         elif cmd == "A":
-            out.append(_fill_arc(EeArc(
-                kind="arc", raw=raw, path=_s(f, 1), stroke_width=_f(f, 3))))
+            arc = _fill_arc(EeArc(
+                kind="arc", raw=raw, path=_s(f, 1), stroke_width=_f(f, 3)))
+            out.append(arc if arc.is_valid else EeShape(kind="unsupported", raw=raw))
         elif cmd == "T":
             out.append(EeText(
                 kind="text", raw=raw,
                 x=_f(f, 2), y=_f(f, 3), rotation=_f(f, 4),
                 font_size=_f(f, 7), text=_s(f, 12),
                 visible=_s(f, 13, "1") not in ("0", "none")))
+        else:
+            out.append(EeShape(kind="unsupported", raw=raw))
     return out
