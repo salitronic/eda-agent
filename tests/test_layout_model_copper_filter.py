@@ -64,9 +64,14 @@ def test_grouped_walks_only_dimensions_and_coordinate_markers():
 def test_a_layer_narrows_the_iterator_and_none_keeps_every_layer():
     section = _pcb("LmCopperSection")
     gate = section.index("If (OnLayer <> eNoLayer) And Not Wide Then")
-    one = section.index("Iter.AddFilter_LayerSet(MkSet(OnLayer))")
-    every = section.index("Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);")
-    assert gate < one < every < section.index("Iter.FirstPCBObject")
+
+    # Match the board iterator, not the suffix of SIter or GIter.
+    def board_call(text):
+        return re.search(r"\bIter\." + re.escape(text), section).start()
+
+    one = board_call("AddFilter_LayerSet(MkSet(OnLayer))")
+    every = board_call("AddFilter_IPCB_LayerSet(LayerSet.AllLayers);")
+    assert gate < one < every < board_call("FirstPCBObject")
 
 
 def test_selected_only_skips_and_does_not_count_an_unselected_object():

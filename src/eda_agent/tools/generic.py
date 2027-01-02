@@ -803,6 +803,66 @@ def _modify_preflight_failure(operations: list, index: int, reason: str) -> dict
                         for i in range(len(operations))]}
 
 
+def _strict_read_scope(scope: dict, limit: int = 0) -> dict | None:
+    if scope["type"] != "project" or limit > 0:
+        return {"ok": False, "success": False, "error": "INVALID_SHEET_SCOPE",
+                "reason": "require_all_sheets needs scope='project' or "
+                          "'project:PATH' and no result limit. Nothing was read."}
+    return None
+
+
+async def _check_sheet_coverage(bridge, scope: dict, result: Any) -> dict | None:
+    """Withhold partial objects and counts. Never open sheets on a read."""
+    from ..bridge.exceptions import AltiumError
+
+    data = result if isinstance(result, dict) else {}
+    if data.get("error") or data.get("success") is False or data.get("ok") is False:
+        return data
+
+    failure = {"ok": False, "success": False, "error": "SHEET_COVERAGE_UNKNOWN",
+               "sheet_coverage": "unknown",
+               "reason": "Cannot verify the project sheet count. Check the "
+                         "project, run proj_load_sheets for it and retry."}
+    if scope.get("file_path"):
+        failure["project_path"] = scope["file_path"]
+    processed = data.get("sheets_processed")
+    seen = data.get("sheets_seen")
+    if type(processed) is not int or processed < 0:
+        return failure
+    failure["sheets_processed"] = processed
+
+    # Older scripts omit both counters when no sheet was skipped, or
+    # never report skips. Only those need a second read of the SCH list.
+    if "sheets_seen" not in data and "sheets_skipped" not in data:
+        params = {"project_path": scope["file_path"]} if scope.get("file_path") else {}
+        try:
+            docs = await bridge.send_command_async("project.get_documents", params)
+        except AltiumError as exc:
+            return {**failure, "detail": str(exc)}
+        if isinstance(docs, dict):
+            if docs.get("error") or docs.get("success") is False:
+                return failure
+            docs = docs.get("result", docs.get("documents"))
+        if not isinstance(docs, list) or not all(
+                isinstance(d, dict) and isinstance(d.get("document_kind"), str)
+                and d["document_kind"].strip() for d in docs):
+            return failure
+        seen = sum(d["document_kind"].strip().upper() == "SCH" for d in docs)
+        skipped = seen - processed
+    else:
+        skipped = data.get("sheets_skipped")
+    if (type(seen) is not int or seen <= 0 or type(skipped) is not int
+            or skipped < 0 or processed + skipped != seen):
+        return failure
+    if skipped:
+        return {**failure, "error": "INCOMPLETE_PROJECT_READ", "sheet_coverage": "partial",
+                "sheets_seen": seen, "sheets_skipped": skipped,
+                "reason": f"Read {processed} of {seen} project sheets. "
+                          "Run proj_load_sheets for this project and retry."}
+    data.update(sheet_coverage="complete", sheets_seen=seen, sheets_skipped=0)
+    return None
+
+
 def register_generic_tools(mcp):
     """Register generic primitive tools with the MCP server."""
 
@@ -813,6 +873,7 @@ def register_generic_tools(mcp):
         scope: str = "active_doc",
         filter: str = "",
         limit: int = 0,
+        require_all_sheets: bool = False,
     ) -> dict[str, Any]:
         """Query schematic OR PCB objects and read their properties.
 
@@ -896,6 +957,9 @@ def register_generic_tools(mcp):
                 Same grammar in obj_modify, obj_delete, obj_select, obj_count.
             limit: Most objects to return (0 = all); it also ends the
                 search early, and count is then the number returned.
+            require_all_sheets: For project scope with limit=0, withhold
+                results unless every schematic sheet was read. Never opens
+                sheets. Run proj_load_sheets first if needed.
 
         Returns:
             "objects", "count"; "not_on_this_type": properties the type
@@ -919,6 +983,8 @@ def register_generic_tools(mcp):
             wire_scope = scope_to_wire(scope)
         except ScopeError as exc:
             return scope_refusal(exc, objects=[], count=0)
+        if require_all_sheets and (problem := _strict_read_scope(wire_scope, limit)):
+            return problem
         bridge = get_bridge()
         params = {
             "scope": wire_scope,
@@ -932,6 +998,10 @@ def register_generic_tools(mcp):
             "generic.query_objects",
             params,
         )
+        if require_all_sheets:
+            problem = await _check_sheet_coverage(bridge, wire_scope, result)
+            if problem:
+                return problem
         # Pin location is the body root, not the connection point, and
         # that keeps being rediscovered by getting it wrong. Say it on
         # the reply the caller is already reading.
@@ -3849,6 +3919,7 @@ def register_generic_tools(mcp):
         object_type: str,
         scope: str = "active_doc",
         filter: str = "",
+        require_all_sheets: bool = False,
     ) -> dict[str, Any]:
         """Count objects of a type without reading their properties.
 
@@ -3863,6 +3934,9 @@ def register_generic_tools(mcp):
                 A PCB type counts the active board and takes no other
                 scope (SCOPE_NOT_SUPPORTED).
             filter: Pipe-separated property=value conditions (AND logic)
+            require_all_sheets: For project scope, withhold the count unless
+                every schematic sheet was read. Never opens sheets. Run
+                proj_load_sheets first if needed.
 
         Returns:
             Dictionary with "count" (and "sheets_processed" for project scope)
@@ -3874,11 +3948,17 @@ def register_generic_tools(mcp):
             wire_scope = scope_to_wire(scope)
         except ScopeError as exc:
             return scope_refusal(exc, count=0)
+        if require_all_sheets and (problem := _strict_read_scope(wire_scope)):
+            return problem
         bridge = get_bridge()
         result = await bridge.send_command_async(
             "generic.get_object_count",
             {"object_type": object_type, "scope": wire_scope, "filter": filter},
         )
+        if require_all_sheets:
+            problem = await _check_sheet_coverage(bridge, wire_scope, result)
+            if problem:
+                return problem
         # The PCB active-doc path runs the query handler, which ships a list of
         # (empty, since no properties were requested) objects alongside the
         # count. This tool only promises the count -- drop the wasteful array.

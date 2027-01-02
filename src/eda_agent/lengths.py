@@ -187,6 +187,9 @@ ADDED: dict[str, frozenset[str]] = {
     "pcb_pad_relief": frozenset({"size_x", "size_y"}),
     "pcb_pad_relief_spokes": frozenset({"size_x", "size_y"}),
     "pcb_place_text": frozenset({"margin"}),
+    "pcb_read_geometry": frozenset({"margin"}),
+    "pcb_local_drc": frozenset({"min_width"}),
+    "pcb_batch_track_widths": frozenset({"new_width"}),
     "sch_place_text_frame": frozenset({"text_margin"}),
     "pcb_set_grids": frozenset({"track", "via", "visible", "visible_big",
                                 "component_x", "component_y"}),
@@ -661,6 +664,11 @@ def reply_in(tool: str, reply: Any, unit: str, args: Optional[dict] = None) -> A
     if tool in SELF_CONVERTING:
         # They work in the unit they were given, replies included.
         source = normalise_units((args or {}).get("units", "")) or source
+    # A geometry page mixes raw coordinates, layer stacks and angles.
+    # Convert the scale once, never the nested x, y, hole or bounds fields.
+    if tool == "pcb_read_geometry" and isinstance(reply, dict) and reply.get("units") == "coord":
+        scale = _walk({"coord_per_mil": reply["coord_per_mil"]}, frozenset(), 1.0, _named(unit))
+        return {**{k: v for k, v in reply.items() if k != "coord_per_mil"}, **scale, OVERRIDE: unit}
     out = _walk(reply, plain_lengths(tool, args), _factor(source, unit), _named(unit),
                 arcs=ARC_VERTICES.get(tool, frozenset()))
     if isinstance(out, dict):

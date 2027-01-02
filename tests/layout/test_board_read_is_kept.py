@@ -56,6 +56,28 @@ def test_an_unchanged_board_is_read_once(bridge):
     assert ra.read_live_board(FILE).tracks
 
 
+def test_full_and_cached_timings_are_separate_and_anonymous(bridge, caplog):
+    from eda_agent.diag.performance import summarize
+
+    with caplog.at_level("INFO", logger=ra.__name__):
+        first = ra.read_live_board(FILE)
+        again = ra.read_live_board(FILE)
+    lines = [rec.getMessage() for rec in caplog.records if rec.name == ra.__name__]
+    assert len(lines) == 2 and FILE not in str(lines)
+    result = summarize(lines)
+    assert result["count"] == 0  # no double counting the time in Altium
+    reads = result["layout_reads"]
+    assert set(reads) == {"kept", first.meta["copper_read"]}
+    assert reads["kept"]["fetch"]["total_ms"] == 0
+    assert reads["kept"]["verify"]["total_ms"] == 0
+    for read in reads.values():
+        assert read["total"]["count"] == 1
+        assert read["objects"]["tracks"] == len(again.tracks)
+        assert read["total"]["total_ms"] == pytest.approx(
+            sum(read[key]["total_ms"] for key in ("stamp", "fetch", "verify", "local")),
+            abs=0.004)
+
+
 @pytest.mark.parametrize("change", [
     lambda s: s.update(serial=s["serial"] + 1),          # a command wrote
     lambda s: s.update(loop=8),                          # the loop restarted

@@ -105,7 +105,7 @@ async def test_the_tool_narrows_the_dump_and_the_apply_follows(tmp_path, monkeyp
     mp = tmp_path / "map.json"
     mp.write_text(json.dumps({"tracks": [{"layer": "Mechanical21", "width": 10,
                                           "key": [0, 0, 50, 0], "new": [1, 1, 51, 1]}]}))
-    out = await tools["pcb_apply_geometry_map"](str(mp), board_path="b",
+    out = await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc",
                                                 kinds=" track ", layer="Mechanical21")
     command, params = bridge.sent[0]
     assert command == "pcb.dump_free_primitives"
@@ -121,7 +121,7 @@ async def test_the_tool_sends_no_filter_unless_asked(tmp_path, monkeypatch):
     tools = _tools(monkeypatch, bridge)
     mp = tmp_path / "map.json"
     mp.write_text(json.dumps({"tracks": []}))
-    await tools["pcb_apply_geometry_map"](str(mp), board_path="b", dry_run=True)
+    await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc", dry_run=True)
     params = bridge.sent[0][1]
     assert "kinds" not in params and "layer" not in params
 
@@ -207,7 +207,7 @@ async def test_the_tool_passes_every_write_filter(tmp_path, monkeypatch):
     tools = _tools(monkeypatch, bridge)
     mp = tmp_path / "map.json"
     mp.write_text(json.dumps({"tracks": []}))
-    await tools["pcb_apply_geometry_map"](str(mp), board_path="b", dry_run=True,
+    await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc", dry_run=True,
                                           kinds="polygon", layer="Mechanical21,Mechanical22",
                                           nets="GND,VCC", selected=True,
                                           name="FLUIDGON*", bounds="0,0,100,100")

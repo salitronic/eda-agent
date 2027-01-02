@@ -13,7 +13,9 @@ reach the command.
 
 from __future__ import annotations
 
+import logging
 import math
+from time import perf_counter_ns
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -79,17 +81,40 @@ def _outline_points(raw: list, tol: float = 0.05) -> list[tuple[float, float]]:
     return out
 
 
+def _full_board_page(reply: Any, section: str, key: str, offset: int) -> list[dict]:
+    """Only unscoped pages belong in a full board. Older replies omit metadata."""
+    where = f"Cannot read the full board ({section}, offset {offset})"
+    if (not isinstance(reply, dict) or reply.get("error")
+            or reply.get("success") is False or reply.get("ok") is False):
+        raise RuntimeError(f"{where}: failed layout request")
+    if "scope_version" in reply or reply.get("partial"):
+        raise RuntimeError(f"{where}: scoped or partial reply")
+    chunk = reply.get(key)
+    if reply.get("section", section) != section or not isinstance(chunk, list):
+        raise RuntimeError(f"{where}: expected a {key} list")
+    for field, expected in (("offset", offset), ("count", len(chunk))):
+        value = reply.get(field, expected)
+        if not (type(value) is int and value == expected or value == str(expected)):
+            raise RuntimeError(f"{where}: inconsistent {field}, expected {expected}")
+    more = reply.get("more", False)
+    if type(more) is not bool or (more and (not chunk or section == "components")):
+        raise RuntimeError(f"{where}: invalid continuation")
+    if not more and reply.get("complete") is False:
+        raise RuntimeError(f"{where}: incomplete last page")
+    return chunk
+
+
 def _paged(send: Send, section: str, key: str, page: int, **extra: str) -> list[dict]:
     items: list[dict] = []
     offset = 0
     while True:
         reply = send(COMMAND, {"section": section, "offset": str(offset),
                                "limit": str(page), **extra})
-        chunk = reply.get(key) or []
+        chunk = _full_board_page(reply, section, key, offset)
         items.extend(chunk)
         if not reply.get("more"):
             return items
-        offset += int(reply.get("count") or len(chunk) or page)
+        offset += len(chunk)
 
 
 # ---------------------------------------------------------------------------
@@ -664,6 +689,8 @@ def read_board(send: Send, page: int = PAGE,
             by_comp.setdefault(p.comp, []).append(p)
 
     comps = send(COMMAND, {"section": "components"})
+    # Components are returned in one reply on the unfiltered path.
+    _full_board_page(comps, "components", "components", 0)
     board.components = _components(comps, _courtyard_layers(head), by_comp)
 
     raw_copper, board.meta["copper_read"] = _copper_items(send, page, _layers_named(head))
@@ -859,12 +886,32 @@ def read_live_board(expect_file: str, page: int = PAGE, fresh: bool = False) -> 
     if not expect_file:
         raise ValueError("expect_file is required for a live read")
     bridge = get_bridge()
+    started = perf_counter_ns()
+    bridge_ns = verify_ns = 0
 
     def send(cmd, params):
-        return bridge.send_command(cmd, params, timeout=120.0)
+        nonlocal bridge_ns
+        before = perf_counter_ns()
+        try:
+            return bridge.send_command(cmd, params, timeout=120.0)
+        finally:
+            bridge_ns += perf_counter_ns() - before
+
+    def measured(board, mode):
+        # Only counts and times. Do not copy mutable timings into the
+        # cached board, or the next cache hit would report an old read.
+        total_ns = perf_counter_ns() - started
+        logging.getLogger(__name__).info(
+            "layout_read mode=%s total_us=%d stamp_us=%d fetch_us=%d "
+            "verify_us=%d local_us=%d pads=%d tracks=%d vias=%d",
+            mode, total_ns // 1000, stamp_ns // 1000,
+            (bridge_ns - stamp_ns - verify_ns) // 1000, verify_ns // 1000,
+            (total_ns - bridge_ns) // 1000, len(board.pads), len(board.tracks), len(board.vias))
+        return board
 
     key = str(Path(expect_file)).lower().replace("\\", "/")
     stamp = board_stamp(send)
+    stamp_ns = bridge_ns
     if stamp is not None:
         if not _same_file(str(stamp.get("file", "")), expect_file):
             raise WrongBoard(
@@ -874,11 +921,14 @@ def read_live_board(expect_file: str, page: int = PAGE, fresh: bool = False) -> 
         if kept is not None and not fresh and kept[0] == stamp:
             board = pickle.loads(kept[1])
             board.meta["read"] = "kept"
-            return board
+            return measured(board, "kept")
     board = read_board(send, page, expect_file)
-    if stamp is not None and board_stamp(send) == stamp:
+    before_verify = bridge_ns
+    unchanged = stamp is not None and board_stamp(send) == stamp
+    verify_ns = bridge_ns - before_verify
+    if unchanged:
         _READS.pop(key, None)
         _READS[key] = (stamp, pickle.dumps(board, protocol=pickle.HIGHEST_PROTOCOL))
         while len(_READS) > _READS_KEPT:
             _READS.pop(next(iter(_READS)))
-    return board
+    return measured(board, board.meta["copper_read"])

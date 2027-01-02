@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from ..bridge import get_bridge
 from ..bridge.exceptions import AltiumCommandError
+from ..layout.partial import read_geometry
 from ..layout.stack_model import (
     drill_pair_stacks,
     impedance_by_stack,
@@ -4437,13 +4438,91 @@ def register_pcb_tools(mcp):
             "pcb.get_clearance_violations", params, timeout=90.0)
 
     @mcp.tool()
+    async def pcb_compare_drc_reports(before: str, after: str, offset: int = 0,
+                                      limit: int = 50) -> dict[str, Any]:
+        """Compare two complete Altium batch HTML reports, including repeated violations.
+
+        Use the two report_path values returned by pcb_run_drc in chronological
+        order. Compare all rows before paging changes with offset and limit.
+        Read warnings, complete and same_rules before interpreting counts.
+        A changed unrouted pair can be a new choice of endpoints. Inspect
+        suspected additions. Use obj_zoom(action="point") on the reported
+        coordinates with the matching board focused.
+        """
+        import asyncio
+        from ..export.drc_diff import compare_reports
+
+        try:
+            return await asyncio.to_thread(compare_reports, before, after, offset=offset, limit=limit)
+        except (ValueError, OSError) as exc:
+            return {"ok": False, "complete": False, "reason": str(exc)}
+
+    @mcp.tool()
+    async def pcb_local_drc(
+        expect_file: str,
+        bounds: list[float],
+        clearance: float,
+        min_width: float,
+        nets: Optional[list[str]] = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Screen a PCB window for shorts, clearance, width and possible loose ends.
+
+        Give the full path of the focused PCB, absolute bounds [xmin, ymin,
+        xmax, ymax], and explicit clearance and min_width in session units.
+        Optional nets narrow targets, keeping other copper as obstacles.
+        Keep the board unchanged across pages. Limit caps returned findings.
+        This partial geometry check does not evaluate Altium's scoped rules
+        or prove connectivity. Check limitations and unsupported shapes.
+        Use pcb_run_drc for the complete batch check.
+        """
+        from ..layout.local_drc import check_local
+
+        try:
+            return await check_local(get_bridge(), expect_file=expect_file, bounds=bounds,
+                                     clearance=clearance, min_width=min_width, nets=nets, limit=limit)
+        except ValueError as exc:
+            return {"ok": False, "partial": True, "reason": str(exc)}
+
+    @mcp.tool()
+    async def pcb_batch_track_widths(
+        expect_file: str,
+        changes: list[dict[str, Any]],
+        apply: bool = False,
+        repour_names: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        """Preview or apply exact width edits to free tracks on one focused PCB.
+
+        Give the full path and original track rows from pcb_read_geometry,
+        each with new_width in session units. Keep v unchanged as five raw
+        Altium integers [x1, y1, x2, y2, old width]. Exact layer and net
+        names are required. The default preview writes no board data.
+        With apply=true, a fresh preflight and backup precede a second
+        native check and one edit group. A missing, locked, duplicate or
+        stale target blocks the batch. A runtime failure may leave partial
+        changes. Check stage and counters before any retry.
+        Supply repour_names to rebuild named polygons before fresh readback.
+        Otherwise review repour_pending. Run full DRC separately. The source
+        document is left open without saving.
+        """
+        from ..layout.track_batch import batch_widths
+
+        try:
+            return await batch_widths(get_bridge(), expect_file, changes, apply=apply,
+                                      repour_names=repour_names)
+        except (ValueError, OSError) as exc:
+            return {"ok": False, "reason": str(exc)}
+
+    @mcp.tool()
     async def pcb_run_drc(allow_modal: bool = False,
-                          detail: str = "full") -> dict[str, Any]:
+                          detail: str = "full", expect_file: str = "") -> dict[str, Any]:
         """Run Design Rule Check on the active PCB, with no dialog.
 
         Altium's batch check of the rules ticked for batch checking, and
-        the violations it leaves on the board. Nothing opens, the focus
-        does not move, and the report goes to the bridge workspace.
+        the violations it leaves on the board. Each batch gets its own
+        report_path in the bridge workspace. Use pcb_compare_drc_reports
+        with two such paths. Optional expect_file guards the focused PCB
+        with its full file path in batch mode.
         ``drc_confirmed`` is true only if this run wrote its report.
         Refused with ``SHELVED_POLYGONS`` or ``MODIFIED_POLYGONS`` while a
         pour is shelved or changed since its last pour: Altium would stop
@@ -4494,11 +4573,22 @@ def register_pcb_tools(mcp):
         if detail not in DETAILS:
             return {"ok": False, "reason": "detail is full or summary"}
         bridge = get_bridge()
+        if expect_file and allow_modal:
+            return {"ok": False, "reason": "expect_file needs the batch DRC"}
         if allow_modal:
             return await bridge.send_command_async(
                 "pcb.run_drc", {"allow_modal": "true"})
-        result = await bridge.send_command_async("pcb.run_drc", {}, timeout=120.0)
+        params = {}
+        if expect_file:
+            from pathlib import PureWindowsPath
+            expected = PureWindowsPath(expect_file)
+            if not expected.is_absolute() or expected.suffix.lower() != ".pcbdoc":
+                return {"ok": False, "reason": "Supply the full path of the PCB"}
+            params["expect_file"] = str(expected)
+        result = await bridge.send_command_async("pcb.run_drc", params, timeout=300.0)
         if isinstance(result, dict):
+            if expect_file and PureWindowsPath(str(result.get("board_path"))) != expected:
+                return {"ok": False, "drc_confirmed": False, "reason": "Unexpected DRC board path"}
             await enrich_drc(bridge, result, detail=detail)
         return result
 
@@ -6851,72 +6941,77 @@ def register_pcb_tools(mcp):
 
         bridge = get_bridge()
         workspace = Path(bridge.config.workspace_dir)
-        dump_path = workspace / "geometry_dump.tsv"
-        dump_params = {"out_path": str(dump_path), "board_path": board_path}
-        if kinds.strip():
-            dump_params["kinds"] = kinds.strip()
-        if layer.strip():
-            dump_params["layer"] = layer.strip()
-        if nets.strip():
-            dump_params["nets"] = nets.strip()
-        if selected:
-            dump_params["selected"] = "true"
-        if name.strip():
-            dump_params["name"] = name.strip()
-        if bounds.strip():
-            dump_params["bounds"] = bounds.strip()
-        dumped = await bridge.send_command_async(
-            "pcb.dump_free_primitives", dump_params,
-            timeout=_GEOMETRY_MAP_TIMEOUT)
-        if not isinstance(dumped, dict) or "tracks" not in dumped:
-            return dumped
-        # TStringList.SaveToFile writes the ANSI code page.
-        dump = parse_dump(dump_path.read_text(
-            encoding=locale.getpreferredencoding(False), errors="replace"))
+        from ..layout.track_batch import geometry_job
+        try:
+            with geometry_job(workspace, board_path) as job:
+                dump_path = job / "geometry_dump.tsv"
+                dump_params = {"out_path": str(dump_path), "board_path": board_path}
+                if kinds.strip():
+                    dump_params["kinds"] = kinds.strip()
+                if layer.strip():
+                    dump_params["layer"] = layer.strip()
+                if nets.strip():
+                    dump_params["nets"] = nets.strip()
+                if selected:
+                    dump_params["selected"] = "true"
+                if name.strip():
+                    dump_params["name"] = name.strip()
+                if bounds.strip():
+                    dump_params["bounds"] = bounds.strip()
+                dumped = await bridge.send_command_async(
+                    "pcb.dump_free_primitives", dump_params,
+                    timeout=_GEOMETRY_MAP_TIMEOUT)
+                if not isinstance(dumped, dict) or "tracks" not in dumped:
+                    return dumped
+                # TStringList.SaveToFile writes the ANSI code page.
+                dump = parse_dump(dump_path.read_text(
+                    encoding=locale.getpreferredencoding(False), errors="replace"))
 
-        lines, match = build_edits(geometry_map, dump, tolerance_mil,
-                                   angle_tolerance_deg)
-        result: dict[str, Any] = {"board": dumped.get("board", ""),
-                                  "dry_run": dry_run, "dumped": dumped,
-                                  "match": match}
-        if dry_run or not lines:
-            return result
-        # One value Altium cannot hold means the map is wrong somewhere, and
-        # applying the rest can leave a board half changed: the deletes of
-        # an outline whose replacement was refused.
-        out_of_range = {kind: rep["out_of_range"] for kind, rep in match.items()
-                        if isinstance(rep, dict) and rep.get("out_of_range")}
-        if out_of_range:
-            result["success"] = False
-            result["error"] = (
-                "nothing applied: the map holds values outside Altium's "
-                "coordinate range (+/-214,748 mil), listed in match[kind]."
-                "samples. Fix them (draw a near-straight arc as a line) and "
-                "run again.")
-            result["out_of_range"] = out_of_range
-            return result
+                lines, match = build_edits(geometry_map, dump, tolerance_mil,
+                                           angle_tolerance_deg)
+                result: dict[str, Any] = {"board": dumped.get("board", ""),
+                                          "dry_run": dry_run, "dumped": dumped,
+                                          "match": match}
+                if dry_run or not lines:
+                    return result
+                # One value Altium cannot hold means the map is wrong somewhere, and
+                # applying the rest can leave a board half changed: the deletes of
+                # an outline whose replacement was refused.
+                out_of_range = {kind: rep["out_of_range"] for kind, rep in match.items()
+                                if isinstance(rep, dict) and rep.get("out_of_range")}
+                if out_of_range:
+                    result["success"] = False
+                    result["error"] = (
+                        "nothing applied: the map holds values outside Altium's "
+                        "coordinate range (+/-214,748 mil), listed in match[kind]."
+                        "samples. Fix them (draw a near-straight arc as a line) and "
+                        "run again.")
+                    result["out_of_range"] = out_of_range
+                    return result
 
-        edits_path = workspace / "geometry_edits.tsv"
-        tmp = edits_path.with_suffix(".tmp")
-        # The mark is what makes LoadFromStream read UTF-8, for a new text.
-        tmp.write_bytes(codecs.BOM_UTF8 + ("\n".join(lines) + "\n").encode("utf-8"))
-        replace_with_retry(str(tmp), edits_path)
-        apply_params = {"in_path": str(edits_path), "board_path": board_path,
-                        "region_shape": region_shape}
-        if not repour:
-            apply_params["repour"] = "false"
-        result["apply"] = await bridge.send_command_async(
-            "pcb.apply_free_primitives", apply_params,
-            timeout=_GEOMETRY_MAP_TIMEOUT)
-        # Each refused create named by its entry in the map, not its line.
-        order = (match.get("create") or {}).get("line_entries") or []
-        applied = result["apply"]
-        if isinstance(applied, dict) and applied.get("create_refused"):
-            for item in applied["create_refused"]:
-                n = item.get("create")
-                if isinstance(n, int) and 0 <= n < len(order):
-                    item["entry"] = order[n]
-        return result
+                edits_path = job / "geometry_edits.tsv"
+                tmp = edits_path.with_suffix(".tmp")
+                # The mark is what makes LoadFromStream read UTF-8, for a new text.
+                tmp.write_bytes(codecs.BOM_UTF8 + ("\n".join(lines) + "\n").encode("utf-8"))
+                replace_with_retry(str(tmp), edits_path)
+                apply_params = {"in_path": str(edits_path), "board_path": board_path,
+                                "region_shape": region_shape}
+                if not repour:
+                    apply_params["repour"] = "false"
+                result["apply"] = await bridge.send_command_async(
+                    "pcb.apply_free_primitives", apply_params,
+                    timeout=_GEOMETRY_MAP_TIMEOUT)
+                # Each refused create named by its entry in the map, not its line.
+                order = (match.get("create") or {}).get("line_entries") or []
+                applied = result["apply"]
+                if isinstance(applied, dict) and applied.get("create_refused"):
+                    for item in applied["create_refused"]:
+                        n = item.get("create")
+                        if isinstance(n, int) and 0 <= n < len(order):
+                            item["entry"] = order[n]
+                return result
+        except (BlockingIOError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
 
     @mcp.tool()
     async def pcb_tidy_tracks(
@@ -10888,6 +10983,66 @@ def register_pcb_tools(mcp):
             out["prompt_note"] = (state["reason"] or
                                   "no Confirm box for the update was seen")
         return out
+
+    @mcp.tool()
+    async def pcb_read_geometry(
+        expect_file: str,
+        section: str = "copper",
+        nets: Optional[list[str]] = None,
+        components: Optional[list[str]] = None,
+        bounds: Optional[list[float]] = None,
+        margin: float = 0,
+        kinds: str = "",
+        layer: str = "",
+        selected: bool = False,
+        routes_only: bool = False,
+        include_neighbors: bool = False,
+        bounds_only: bool = False,
+        offset: int = 0,
+        limit: int = 1500,
+    ) -> dict[str, Any]:
+        """Read a PCB window, named nets or components, one filtered page at a time.
+
+        For a bus, give all nets in one call with routes_only=True. For
+        nearby copper, give bounds and omit names, or use include_neighbors
+        with names to mark targets. Read pads separately. This partial view
+        cannot establish clearance, connectivity or complete board coverage.
+
+        Args:
+            expect_file: Absolute path of the focused .PcbDoc.
+            section: copper, pads or components.
+            nets: Exact net names for copper or pads, including internal spaces.
+            components: Exact designators. On copper this means ownership,
+                not tracks connected to a pad. Names and bounds intersect.
+            bounds: Absolute [xmin, ymin, xmax, ymax] in session units.
+                Includes intersecting bounding boxes, even at the edge.
+            margin: Expand bounds by this distance on each side.
+            kinds: Copper only. Comma list of track, arc, via, fill, region,
+                polygon. Omit for all.
+            layer: Copper only. One layer. Omit to include MultiLayer vias.
+            selected: Copper only. Read selected objects only.
+            routes_only: Fast direct track, arc and via members of nets.
+                Excludes pours and footprint objects. Optional bounds.
+            include_neighbors: Keep all objects of the section in the
+                window across layers. Mark name matches with target=true.
+            bounds_only: Return identity and bounding box without geometry.
+            offset, limit: Count matching objects only. Use next_offset
+                until more is false. Keep the board unchanged across pages.
+
+        Returns:
+            A partial page with raw Altium coordinates as in pcb_get_copper.
+            Divide by coord_per_mil or coord_per_mm for the session unit.
+            unknown_bounds counts included rows whose extents were unavailable.
+        """
+        try:
+            return await read_geometry(
+                get_bridge(), expect_file=expect_file, section=section,
+                nets=nets, components=components, bounds=bounds, margin=margin,
+                kinds=kinds, layer=layer, selected=selected, routes_only=routes_only,
+                include_neighbors=include_neighbors, bounds_only=bounds_only,
+                offset=offset, limit=limit)
+        except ValueError as exc:
+            return {"ok": False, "reason": str(exc)}
 
     @mcp.tool()
     async def pcb_get_copper(

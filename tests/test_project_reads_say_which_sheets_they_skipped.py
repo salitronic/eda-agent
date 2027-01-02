@@ -37,6 +37,23 @@ def test_the_lookup_counts_a_sheet_that_is_not_loaded():
     assert "If Result = Nil Then Inc(SheetsSkipped)" in body
 
 
+def test_generic_queries_and_counts_report_zero_skips_without_duplicate_keys():
+    main = load(_SCRIPTS / "Main.pas")
+    counts = main["ProjectReadCountsJson"]
+    assert counts.index(',"sheets_processed":') < counts.index("If SheetsSkipped = 0 Then")
+    assert counts.index("If SheetsSkipped = 0 Then") < counts.index(',"sheets_seen":')
+    assert "',\"sheets_seen\":' + IntToStr(SheetsSeen)" in counts
+    assert "',\"sheets_skipped\":0'" in counts
+    assert "If SheetsSkipped = 0 Then Exit;" in main["SheetCoverage"]
+
+    generic = load(_SCRIPTS / "Generic.pas")
+    call = "ProjectReadCountsJson(SheetsProcessed)"
+    query = generic["IterateProjectDocs"]
+    assert query.index("If Mode = 'query' Then") < query.index(call) < query.index('{"matched":')
+    count = generic["Gen_GetObjectCount"]
+    assert count.index("If ScopeType = 'project' Then") < count.index(call)
+
+
 def test_no_project_loop_looks_a_sheet_up_uncounted():
     """A loop over the project's documents that resolves a sheet must do it
     through ProjectSheet. Single-sheet handlers given a sheet_path are not

@@ -47,6 +47,7 @@ from eda_agent.atomicfile import replace_with_retry
 from flask import Flask, Response, jsonify, send_from_directory, stream_with_context
 
 from eda_agent.config import get_config
+from eda_agent.diag.performance import COMMAND_LINE, failed, split_phases
 
 logger = logging.getLogger("eda_agent.web.dashboard")
 
@@ -222,14 +223,6 @@ _GEOMETRY_TIMEOUT = 120.0
 #     YYYY-MM-DD HH:MM:SS.mmm,0,_session_start,version=X,protocol=N
 #   Session-end:
 #     YYYY-MM-DD HH:MM:SS.mmm,0,_session_end,requests=N
-_LINE_RE = re.compile(
-    r"^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}),"
-    r"(?P<dur>\d+),"
-    r"(?P<cmd>[^,]+),"
-    r"(?P<tag>[^,]+),"
-    r"(?P<bytes>\d+),"
-    r"(?P<payload>.*)$"
-)
 _SESSION_RE = re.compile(
     r"^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}),"
     r"0,(?P<kind>_session_start|_session_end),(?P<rest>.*)$"
@@ -259,7 +252,7 @@ class LogEntry:
         # tag='OK' covers both success:true and success:false responses; the
         # error_code/message extracted from the payload is the authoritative
         # signal for "this call failed" regardless of the Pascal-side tag.
-        if self.error_code or self.tag.strip() in ("ERR", "EXCEPTION", "EMPTY"):
+        if self.error_code or failed(self.tag, self.payload_prefix):
             return "error"
         if self.duration_ms >= 500:
             return "slow"
@@ -317,12 +310,12 @@ def _parse_line(line: str) -> Optional[LogEntry | SessionEvent]:
             timestamp=sm["ts"], kind="session_end", requests=reqs,
         )
 
-    m = _LINE_RE.match(stripped)
+    m = COMMAND_LINE.match(stripped)
     if not m:
         return None
 
     cmd = m["cmd"].strip()
-    payload = m["payload"]
+    payload, _ = split_phases(m["payload"])
 
     id_m = _ID_RE.search(payload)
     err_m = _ERR_RE.search(payload)

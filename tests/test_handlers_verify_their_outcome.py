@@ -188,15 +188,15 @@ def test_drc_is_confirmed_by_a_fresh_report_not_an_old_one():
     text = _decommented(_src("PCB.pas"))
     assert "Result := FileAge(ReportPath)" in _body(text, "DrcReportAge")
     whole = _body(text, "PCB_RunDRC")
-    # The batch check (the default) writes its own report in the workspace
-    # and deletes the old one FIRST, so there a report present afterwards
-    # is this run's, and existence is the right test. Only after that
-    # branch's Exit does the dialog route, where an old report proves
-    # nothing, begin.
+    # Each batch gets a fresh filename. A collision must abort before
+    # running the checker, preserving both the baseline and its evidence.
     batch_start = whole.index("If Not AllowModal Then")
-    batch_end = whole.index("Exit;", batch_start)
+    batch_end = whole.index("Exit;", whole.index("Board.RunBatchDesignRuleCheck(", batch_start))
     batch = whole[batch_start:batch_end]
-    assert batch.index("DeleteFile(ReportPath)") < batch.index(
+    assert "DeleteFile(ReportPath)" not in batch
+    assert batch.index("ChangeFileExt(ReportPath, '') + '_' + RunKey") < batch.index(
+        "If FileExists(ReportPath) Then") < batch.index(
+        "'DRC_REPORT_EXISTS'") < batch.index("Exit;") < batch.index(
         "Board.RunBatchDesignRuleCheck(") < batch.index(
         "ReportPresent := FileExists(ReportPath)")
     body = whole[batch_end:]

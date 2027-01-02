@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from eda_agent.layout.read_altium import WrongBoard, read_board
+from eda_agent.layout.read_altium import WrongBoard, _paged, read_board
 
 C = 10000  # coords per mil
 FILE = r"C:\boards\demo.PcbDoc"
@@ -149,6 +149,52 @@ def test_pads_are_paged_until_the_reply_says_done():
     assert [p.name for p in b.pads] == ["0", "1", "2"]
     offsets = [c["offset"] for c in calls if c.get("section") == "pads"]
     assert offsets == ["0", "2"]
+
+
+@pytest.mark.parametrize("section", ["pads", "copper", "components"])
+def test_scoped_geometry_never_becomes_a_full_board(section):
+    send, _ = _replies()
+
+    def scoped(cmd, params):
+        if params.get("section") == section:
+            return {"section": section, "scope_version": 1, "file": FILE,
+                    section: [], "offset": 0, "count": 0, "more": False}
+        return send(cmd, params)
+
+    with pytest.raises(RuntimeError, match=rf"{section}, offset 0.*scoped"):
+        read_board(scoped, expect_file=FILE)
+
+
+@pytest.mark.parametrize("reply", [
+    None, {}, {"pads": None}, {"pads": {}}, {"pads": [], "section": "copper"},
+    {"pads": [], "error": {"code": "NO_PCB"}}, {"pads": [], "success": False},
+    {"pads": [], "ok": False}, {"pads": [], "more": True},
+    {"pads": [], "more": "false"}, {"pads": [], "complete": False},
+    {"pads": [], "partial": True}, {"pads": [], "offset": 1},
+    {"pads": [{}], "count": 0}, {"pads": [{}], "count": True},
+])
+def test_invalid_page_does_not_turn_into_missing_geometry(reply):
+    def send(cmd, params):
+        assert params["offset"] == "0", "a bad page must stop the read"
+        return reply
+
+    with pytest.raises(RuntimeError, match="pads, offset 0"):
+        _paged(send, "pads", "pads", 10)
+
+
+def test_repeated_offset_on_copper_page_is_rejected():
+    replies = iter([{"copper": [{}], "more": True},
+                    {"copper": [{}], "offset": 0, "more": False}])
+    with pytest.raises(RuntimeError, match="copper, offset 1.*inconsistent offset"):
+        _paged(lambda *_: next(replies), "copper", "copper", 10)
+
+
+def test_legacy_pages_can_omit_metadata_and_use_short_batches():
+    replies = iter([{"pads": [{"name": "1"}], "more": True, "count": "1"},
+                    {"pads": [{"name": "2"}], "offset": "1"}])
+    assert _paged(lambda *_: next(replies), "pads", "pads", 10) == [
+        {"name": "1"}, {"name": "2"}]
+    assert _paged(lambda *_: {"copper": []}, "copper", "copper", 10) == []
 
 
 def test_courtyard_by_layer_kind_and_the_fallbacks():
