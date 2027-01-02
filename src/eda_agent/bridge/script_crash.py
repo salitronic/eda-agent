@@ -22,6 +22,11 @@ sessions' calls wait. The screenshots and a record of the crash go to
 A halt is concluded only when BOTH hold after OK: no reply came, and the
 title names the script project. An ordinary Altium error box that the
 handler survives is answered with OK and the call goes on waiting.
+
+With no box the title alone does not show a halt: it names the script
+project whenever nothing else is open, as just after Altium starts. A
+halted script leaves Altium's window answering messages, a handler that is
+at work does not, so the window must also answer for WINDOW_ANSWERS_S.
 """
 
 from __future__ import annotations
@@ -47,6 +52,10 @@ CRASH_DIR = "crashes"
 #: as halted. A handler that survived an error box answers within this.
 REPLY_AFTER_OK_S = 5.0
 
+#: With no error box, how long Altium's window must go on answering
+#: messages before the script is taken as halted rather than at work.
+WINDOW_ANSWERS_S = 3.0
+
 #: Ceiling on the restart itself; it measured about 20 s.
 RESTART_TIMEOUT_S = 240.0
 
@@ -71,6 +80,13 @@ def script_error_dialog(probe: Optional[dict]) -> Optional[dict]:
 def title_shows_halt(title: str) -> bool:
     """Whether a main-window title names the bridge's script project."""
     return SCRIPT_PROJECT_STEM.lower() in (title or "").lower()
+
+
+def window_idle(hwnd: int) -> bool:
+    """Whether Altium's window answers, so that no handler holds it."""
+    from ..ui import windows
+
+    return windows.answers_messages(hwnd, WINDOW_ANSWERS_S)
 
 
 def crash_folder(workspace_dir) -> Path:

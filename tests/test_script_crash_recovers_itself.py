@@ -69,7 +69,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(windows, "available", lambda: True)
     monkeypatch.setattr(b.process_manager, "get_altium_info", lambda: _Process())
 
-    state = {"title": HALTED, "restarts": 0, "pressed": 0, "on_ok": None,
+    state = {"title": HALTED, "restarts": 0, "pressed": 0, "on_ok": None, "idle": True,
              "marker_during_restart": None}
 
     def capture(hwnd, path):
@@ -91,6 +91,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(script_crash, "_press_ok", press_ok)
     monkeypatch.setattr(script_crash, "_main_frame", lambda pid: _Frame(state["title"]))
     monkeypatch.setattr(script_crash, "restart_loop", restart)
+    monkeypatch.setattr(script_crash, "window_idle", lambda hwnd: state["idle"])
     from eda_agent.ui import dialog_report
     monkeypatch.setattr(dialog_report, "report", lambda pid: {"dialog_count": 0})
     ab._CALL.command = "pcb.place_arc"
@@ -222,6 +223,66 @@ def test_a_slow_handler_is_not_mistaken_for_a_halt(rig):
 
     assert not isinstance(caught.value, AltiumScriptCrashError)
     assert state["restarts"] == 0
+
+
+def test_a_busy_altium_with_the_script_project_in_front_is_waited_for(rig):
+    """Just after Altium starts the title names the script project, and the
+    first board loads the PCB editor: silence, but no halt."""
+    bridge, ws, state, mp = rig
+    mp.setattr(bridge, "_dialog_probe", lambda: None)
+    (ws / f"progress_{REQ}.json").write_text("{}", encoding="utf-8")
+    looks = []
+
+    def busy(hwnd):
+        looks.append(hwnd)
+        if len(looks) == 2:
+            (ws / f"response_{REQ}.json").write_text(
+                json.dumps({"id": REQ, "success": True, "data": {}}),
+                encoding="utf-8")
+        return False
+
+    mp.setattr(script_crash, "window_idle", busy)
+
+    assert bridge._poll_response(REQ, timeout=0.1).success
+    assert looks == [7, 7] and state["restarts"] == 0
+
+
+def test_a_reply_that_comes_while_the_window_is_watched_is_taken(rig):
+    bridge, ws, state, mp = rig
+    mp.setattr(bridge, "_dialog_probe", lambda: None)
+    (ws / f"progress_{REQ}.json").write_text("{}", encoding="utf-8")
+
+    def idle(hwnd):
+        (ws / f"response_{REQ}.json").write_text(
+            json.dumps({"id": REQ, "success": True, "data": {}}), encoding="utf-8")
+        return True
+
+    mp.setattr(script_crash, "window_idle", idle)
+
+    assert bridge._poll_response(REQ, timeout=0.1).success
+    assert state["restarts"] == 0
+
+
+def test_a_window_answers_until_its_thread_is_busy(monkeypatch):
+    """One unanswered message is enough; a window that answers is asked on."""
+    import eda_agent.ui.windows as windows
+
+    if not windows.available():
+        pytest.skip("needs Windows")
+    asked = []
+
+    def send(*args):
+        asked.append(args)
+        if len(asked) == 3:
+            raise windows.win32gui.error(1460, "SendMessageTimeout", "timed out")
+        return (1, 0)
+
+    monkeypatch.setattr(windows.win32gui, "SendMessageTimeout", send)
+    assert windows.answers_messages(7, 5.0) is False
+    assert len(asked) == 3
+    monkeypatch.setattr(windows.win32gui, "SendMessageTimeout",
+                        lambda *args: (1, 0))
+    assert windows.answers_messages(7, 0.15) is True
 
 
 def test_a_failed_restart_is_said_plainly():

@@ -100,21 +100,18 @@ def test_no_write_is_wrapped_in_a_silent_handler():
         "back below, a flag reports it, display only):\n" + "\n".join(offenders))
 
 
-def test_the_guard_still_sees_a_silent_write():
+def test_the_guard_still_sees_a_silent_write(tmp_path):
     """Mutated: the pattern the sweep removed must still be caught."""
-    probe = _SCRIPTS / "_probe_silent_write.pas"
+    probe = tmp_path / "Probe.pas"
     probe.write_text("Procedure P;\nBegin\n    Try Obj.Text := 'x'; Except End;\nEnd;\n",
                      encoding="utf-8")
-    try:
-        assert _silent_write_handlers(probe), "the guard no longer sees a silent write"
-        probe.write_text("Procedure P;\nBegin\n    Try Obj.Text := 'x'; "
-                         "Except NoteWriteFailed('Text'); End;\nEnd;\n", encoding="utf-8")
-        assert not _silent_write_handlers(probe)
-        probe.write_text("Procedure P;\nBegin\n    Try Obj.Text := 'x'; "
-                         "Except { read back below } End;\nEnd;\n", encoding="utf-8")
-        assert not _silent_write_handlers(probe)
-    finally:
-        probe.unlink()
+    assert _silent_write_handlers(probe), "the guard no longer sees a silent write"
+    probe.write_text("Procedure P;\nBegin\n    Try Obj.Text := 'x'; "
+                     "Except NoteWriteFailed('Text'); End;\nEnd;\n", encoding="utf-8")
+    assert not _silent_write_handlers(probe)
+    probe.write_text("Procedure P;\nBegin\n    Try Obj.Text := 'x'; "
+                     "Except { read back below } End;\nEnd;\n", encoding="utf-8")
+    assert not _silent_write_handlers(probe)
 
 
 def test_the_dispatcher_resets_and_reports_per_request():

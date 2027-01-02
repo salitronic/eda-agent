@@ -1886,6 +1886,13 @@ class AltiumBridge:
                 frame = script_crash._main_frame(process.pid)
                 if frame is None or not script_crash.title_shows_halt(frame.title):
                     return None
+                if not script_crash.window_idle(frame.hwnd):
+                    _trace_log(workspace_dir,
+                               f"SCRIPT_BUSY id={request_id[:8]}")
+                    return None
+                # It may have answered while the window was watched.
+                if response_path.exists():
+                    return "continue"
         except Exception:                        # pragma: no cover - guard
             return None
 

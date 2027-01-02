@@ -732,6 +732,31 @@ def read_text(hwnd: int) -> str:
         return ""
 
 
+def answers_messages(hwnd: int, seconds: float = 0.0,
+                     within_ms: int = 300) -> bool:
+    """Whether the window's thread answers messages, for ``seconds`` on end.
+
+    False as soon as one is not answered within ``within_ms``: the thread
+    is busy, as while an editor loads. True when it could not be asked.
+    """
+    _require()
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            answer = win32gui.SendMessageTimeout(
+                hwnd, win32con.WM_NULL, 0, 0, win32con.SMTO_NORMAL, within_ms)
+            if not answer[0]:
+                return False
+        except win32gui.error as exc:
+            # 1460: timed out. 0 is how some Windows versions report it.
+            if exc.winerror in (0, 1460):
+                return False
+            return True
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.1)
+
+
 def is_blocked(pid: int) -> bool:
     """Whether a modal is holding this process's main window.
 
