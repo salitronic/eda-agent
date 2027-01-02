@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -45,6 +46,14 @@ CHECKPOINT_MAX_AGE_DAYS = 30
 #: saved to a path the caller chose are never touched.
 SCREENSHOT_GLOB = "altium_*.png"
 SCREENSHOT_MAX_AGE_DAYS = 30
+
+#: Folders of width edits (each may hold a copy of the whole board) and
+#: the report of each batch DRC. One goes only when it is past the newest
+#: RUN_KEEP of its kind AND older than RUN_MAX_AGE_DAYS.
+RUN_KEEP = 20
+RUN_MAX_AGE_DAYS = 7
+RUN_JOB_GLOB = "geometry_jobs/*/"
+RUN_REPORT_GLOB = "drc_batch_report_*.html"
 
 
 def rotate_log(path: Path, max_bytes: int = LOG_MAX_BYTES,
@@ -91,8 +100,34 @@ def prune_screenshots(workspace: Path,
     return removed
 
 
+def prune_runs(workspace: Path, glob: str, keep: int = RUN_KEEP,
+               max_age_days: float = RUN_MAX_AGE_DAYS) -> int:
+    """Remove the old runs ``glob`` names, files or whole folders."""
+    found = []
+    for path in workspace.glob(glob):
+        try:
+            found.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0], reverse=True)
+    cutoff = time.time() - max_age_days * 86400
+    removed = 0
+    for mtime, path in found[keep:]:
+        if mtime >= cutoff:
+            continue
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def run(workspace: Path) -> dict:
-    """Trim the logs, checkpoints and screenshots. Never raises."""
+    """Trim the logs, checkpoints, screenshots and run files. Never raises."""
     report = {"rotated": [], "checkpoints_removed": 0, "screenshots_removed": 0}
     workspace = Path(workspace)
     for name in LOG_NAMES:
@@ -106,12 +141,14 @@ def run(workspace: Path) -> dict:
     except Exception as e:  # noqa: BLE001 - housekeeping must not stop a server
         logger.debug("checkpoint prune failed: %s", e)
     report["screenshots_removed"] = prune_screenshots(workspace)
+    report["runs_removed"] = (prune_runs(workspace, RUN_JOB_GLOB)
+                              + prune_runs(workspace, RUN_REPORT_GLOB))
     try:
         from .server_log import prune
         report["server_logs_removed"] = prune(workspace)
     except Exception as e:  # noqa: BLE001 - housekeeping must not stop a server
         logger.debug("server log prune failed: %s", e)
     if report["rotated"] or report["checkpoints_removed"] or report["screenshots_removed"] \
-            or report.get("server_logs_removed"):
+            or report["runs_removed"] or report.get("server_logs_removed"):
         logger.info("workspace housekeeping: %s", report)
     return report

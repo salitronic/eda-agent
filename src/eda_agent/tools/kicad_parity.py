@@ -563,7 +563,7 @@ GAPS: dict[str, str] = {
     "pcb_copy_component_placement": "needs footprint matching across sheet instances",
     "pcb_apply_geometry_map": "Altium geometry map format not read for KiCad",
     "pcb_batch_track_widths": "Altium raw track geometry and guarded backup transaction",
-    "pcb_local_drc": "Altium scoped geometry and layer names",
+    "pcb_check_window": "Altium scoped geometry and layer names",
     "pcb_compare_drc_reports": "Altium batch HTML report format",
     "pcb_bevel_polygon_corners": "corner bevel on zone outlines not written",
     "pcb_grow_pour": "zone outline offset not written",

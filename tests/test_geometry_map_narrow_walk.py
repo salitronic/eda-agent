@@ -73,6 +73,7 @@ class _Bridge:
             Path(params["out_path"]).write_text(self.dump_text, encoding="ascii")
             return {"board": params.get("board_path", ""), "tracks": 1}
         if command == "pcb.apply_free_primitives":
+            self.edits = Path(params["in_path"]).read_bytes()
             return {"applied": 1, "stale": 0, "missing": 0}
         raise AssertionError(command)
 
@@ -110,7 +111,7 @@ async def test_the_tool_narrows_the_dump_and_the_apply_follows(tmp_path, monkeyp
     command, params = bridge.sent[0]
     assert command == "pcb.dump_free_primitives"
     assert params["kinds"] == "track" and params["layer"] == "Mechanical21"
-    edits = Path(bridge.sent[-1][1]["in_path"]).read_bytes()
+    edits = bridge.edits
     assert edits.startswith(b"\xef\xbb\xbfW\ttrack\tMechanical21\n")
     assert out["apply"]["applied"] == 1
 

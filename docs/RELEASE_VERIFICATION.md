@@ -1,4 +1,4 @@
-# Release verification: 2027.01.02.2
+# Release verification: 2027.01.02.4
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -283,6 +283,7 @@ works elsewhere cannot be an undeclared identifier:
 | 111, a rule's Enabled box | `DRCEnabled` on any rule | yes, `PCB.pas` (the batch rule switch) | low; read back in the reply, ran live on AD 23.3.1 and 26.12 |
 | 111, a changed pour | `GetState_CopperPourInvalid` on a polygon | no, new | none, read only; ran live on AD 23.3.1 and 26.12, not tried on AD 20 |
 | 112, kept parameters | `IsHidden`, `ShowName` and `Location` on a new parameter | yes, `Generic.pas` | low; saved, reopened and read back on AD 26.12 |
+| 113, width batch | `Width` on a track | yes, `PCB.pas` (`PCB_SetTrackWidth`) | low; backup, write, repour and readback ran live on AD 26.12 |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -457,7 +458,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2027.01.02.2`, `version_match` =
+Expect `altium_script_version` = `2027.01.02.4`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.10.dev0`.
 
 Those are two different versions and they fail differently.
@@ -5174,3 +5175,25 @@ Ran on AD 26.12 with a scratch library and sheet.
 3. **First board after a start.** Start Altium and the loop, open nothing,
    then `proj_create` and `app_create_document` of kind `PCB`: it answers
    with the board, however long the editor loads, and no crash is reported.
+
+## 113. Window reads, a width batch and two DRC reports
+
+Ran on AD 26.12 with a scratch board: nets `BUS A` and `BUSA`, four tracks,
+two vias and one pour.
+
+1. **Scoped read.** `pcb_read_geometry` with `nets=["BUS A"]` and
+   `routes_only=True` gives the same tracks and via as `pcb_get_copper` has
+   on that net, and nothing of `BUSA`. With `bounds`, `include_neighbors` and
+   one net, the pour comes back with `target` false. Another board's path in
+   `expect_file` is refused.
+2. **A stale row.** `pcb_batch_track_widths` with `apply=True` and a wrong old
+   width in the last row stops at `preflight`, names the row, and every track
+   keeps its width.
+3. **A good batch.** With `repour_names`, it ends at `verified`; `obj_query`
+   reads the new widths on those tracks only, and `backup` exists.
+4. **Two reports.** `pcb_run_drc` before and after gives two files;
+   `pcb_compare_drc_reports` lists one width violation added and one removed.
+5. **The window check.** `pcb_check_window` at the pour's own clearance lists
+   no clearance finding.
+6. **Sheet counts.** `obj_query` over a project with `require_all_sheets=True`
+   says `complete`; with a sheet closed it says `INCOMPLETE_PROJECT_READ`.

@@ -213,7 +213,7 @@ INTERACTION_OVERRIDES = {
     # in the design changes.
     "pcb_drc_rules": READONLY,
     "pcb_read_geometry": READONLY,
-    "pcb_local_drc": READONLY,
+    "pcb_check_window": READONLY,
     "pcb_compare_drc_reports": READONLY,
     "pcb_batch_track_widths": SILENT,
     # Reads the objects of one kind; writes nothing.

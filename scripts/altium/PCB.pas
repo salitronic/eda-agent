@@ -33145,7 +33145,7 @@ Var
     Layers : IPCB_LayerSet;
     Lines, Keys, Nets, OldWidths, NewWidths, Starts, Rows : TStringList;
     Matches : TInterfaceList;
-    Expected, Actual, Path, Mode, Why, Stage : String;
+    Expected, Actual, Path, Mode, Why, Stage, Response : String;
     Requested, Row, I, J, Attempted, Applied, Verified : Integer;
 Begin
     Expected := ExtractJsonValue(Params, 'expect_file');
@@ -33261,7 +33261,7 @@ Begin
             Try MarkDocDirtyByPath(Actual); Except Why := Why + ' Could not mark PCB modified'; End;
             Try Board.GraphicallyInvalidate; Except Why := Why + ' Could not refresh PCB'; End;
         End;
-        Result := BuildSuccessResponse(RequestId, JsonObj(
+        Response := BuildSuccessResponse(RequestId, JsonObj(
             JsonBool('ok', Why = '') + ',' + JsonStr('file', Actual) + ',' + JsonStr('mode', Mode)
             + ',' + JsonInt('requested', Requested) + ',' + JsonInt('matched', Rows.Count)
             + ',' + JsonInt('attempted', Attempted) + ',' + JsonInt('applied', Applied)
@@ -33276,6 +33276,7 @@ Begin
         Keys.Free;
         Lines.Free;
     End;
+    Result := Response;
 End;
 
 {..............................................................................}

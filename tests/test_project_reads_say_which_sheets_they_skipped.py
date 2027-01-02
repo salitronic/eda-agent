@@ -37,21 +37,29 @@ def test_the_lookup_counts_a_sheet_that_is_not_loaded():
     assert "If Result = Nil Then Inc(SheetsSkipped)" in body
 
 
-def test_generic_queries_and_counts_report_zero_skips_without_duplicate_keys():
-    main = load(_SCRIPTS / "Main.pas")
-    counts = main["ProjectReadCountsJson"]
-    assert counts.index(',"sheets_processed":') < counts.index("If SheetsSkipped = 0 Then")
-    assert counts.index("If SheetsSkipped = 0 Then") < counts.index(',"sheets_seen":')
-    assert "',\"sheets_seen\":' + IntToStr(SheetsSeen)" in counts
-    assert "',\"sheets_skipped\":0'" in counts
-    assert "If SheetsSkipped = 0 Then Exit;" in main["SheetCoverage"]
+def test_a_reply_that_counts_its_sheets_also_reports_zero_skips():
+    quiet = ('{"protocol_version":1,"id":"x","success":true,'
+             '"data":{"count":4,"sheets_processed":3},"error":null}')
+    data = json.loads(_coverage(quiet, 3, 0))["data"]
+    assert data == {"sheets_seen": 3, "sheets_skipped": 0, "count": 4,
+                    "sheets_processed": 3}
+    # No project sheet read, or a reply without a sheet count: unchanged.
+    assert _coverage(quiet, 0, 0) == quiet
+    other = quiet.replace("sheets_processed", "checked")
+    assert _coverage(other, 3, 0) == other
 
-    generic = load(_SCRIPTS / "Generic.pas")
-    call = "ProjectReadCountsJson(SheetsProcessed)"
-    query = generic["IterateProjectDocs"]
-    assert query.index("If Mode = 'query' Then") < query.index(call) < query.index('{"matched":')
-    count = generic["Gen_GetObjectCount"]
-    assert count.index("If ScopeType = 'project' Then") < count.index(call)
+
+def test_the_counters_are_used_only_in_their_own_unit():
+    """Altium stops with "Variable not defined", or does not load the unit,
+    when another one uses them. StatusForm.pas assigns them per request."""
+    for pas in _SCRIPTS.glob("*.pas"):
+        if pas.name in ("Altium_MCP.pas", "Main.pas", "StatusForm.pas"):
+            continue
+        for name, body in load(pas, minimum=1).items():
+            for counter in ("SheetsSeen", "SheetsSkipped"):
+                if re.search(rf"\b{counter}\b", body):
+                    assert re.search(rf"(?s)\bVar\b.*\b{counter}\b.*?: Integer;", body), (
+                        f"{pas.name} {name} uses {counter} of Main.pas")
 
 
 def test_no_project_loop_looks_a_sheet_up_uncounted():
@@ -78,17 +86,18 @@ def test_no_project_loop_looks_a_sheet_up_uncounted():
 
 def _coverage(response: str, seen: int, skipped: int) -> str:
     """The Pascal SheetCoverage, line for line, to check the JSON it makes."""
-    if skipped == 0:
+    if seen == 0 or (skipped == 0 and '"sheets_processed":' not in response):
         return response
     marker = '"success":true,"data":{'
     p = response.find(marker)
     if p < 0:
         return response
     p += len(marker)
-    added = (f'"sheets_seen":{seen},"sheets_skipped":{skipped},'
-             f'"sheets_warning":"{skipped} of {seen} project sheets are not '
-             f'loaded in the editor and were NOT read, so counts and findings '
-             f'cover only the rest. Run proj_load_sheets and ask again."')
+    added = f'"sheets_seen":{seen},"sheets_skipped":{skipped}'
+    if skipped:
+        added += (f',"sheets_warning":"{skipped} of {seen} project sheets are not '
+                  f'loaded in the editor and were NOT read, so counts and findings '
+                  f'cover only the rest. Run proj_load_sheets and ask again."')
     if response[p] != "}":
         added += ","
     return response[:p] + added + response[p:]
@@ -111,5 +120,7 @@ def test_the_python_mirror_matches_the_pascal():
     for piece in ("'\"sheets_seen\":'", "',\"sheets_skipped\":'",
                   "' project sheets are not loaded in the editor '",
                   "'Run proj_load_sheets and ask again.\"'",
+                  "If SheetsSeen = 0 Then Exit;",
+                  "(Pos('\"sheets_processed\":', Response) = 0) Then Exit;",
                   "If Copy(Response, P, 1) <> Chr(125) Then Added := Added + ','"):
         assert piece in body, piece

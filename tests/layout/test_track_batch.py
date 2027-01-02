@@ -108,11 +108,28 @@ async def test_reversed_duplicate_blocked(tmp_path):
     assert not b.calls
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("board", ["", "A.PcbDoc", "D:relative.PcbDoc", r"D:\a\..\b.PcbDoc"])
-def test_geometry_job_requires_a_fixed_board(tmp_path, board):
+async def test_a_width_batch_requires_a_fixed_board(tmp_path, board):
+    b = Fake(tmp_path)
     with pytest.raises(ValueError):
-        with geometry_job(tmp_path, board):
-            pytest.fail("unresolved board path")
+        await batch_widths(b, board, [TRACK])
+    assert not b.calls
+
+
+def test_a_board_not_saved_yet_can_be_locked(tmp_path):
+    with geometry_job(tmp_path, "PCB1.PcbDoc"):
+        with pytest.raises(BlockingIOError):
+            with geometry_job(tmp_path, "pcb1.pcbdoc"):
+                pytest.fail("two writers")
+
+
+def test_a_job_folder_goes_unless_it_is_kept(tmp_path):
+    with geometry_job(tmp_path, FILE, keep=False) as gone:
+        (gone / "geometry_dump.tsv").write_text("x")
+    with geometry_job(tmp_path, FILE) as kept:
+        pass
+    assert not gone.exists() and kept.is_dir()
 
 
 @pytest.mark.asyncio
@@ -148,6 +165,6 @@ def test_mm_session_preserves_raw_key_and_scales_only_new_width():
     edit = lengths.args_in("pcb_batch_track_widths", args, "mm", args)["changes"][0]
     assert edit["v"] == TRACK["v"] and edit["new_width"] == pytest.approx(5)
     opts = {"bounds": [2.54, 2.54, 5.08, 5.08], "min_width": 0.127, "clearance": 0.1016}
-    converted = lengths.args_in("pcb_local_drc", opts, "mm", opts)
+    converted = lengths.args_in("pcb_check_window", opts, "mm", opts)
     assert converted["bounds"] == pytest.approx([100, 100, 200, 200])
     assert converted["min_width"] == pytest.approx(5) and converted["clearance"] == pytest.approx(4)

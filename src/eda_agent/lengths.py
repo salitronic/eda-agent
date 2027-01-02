@@ -188,7 +188,7 @@ ADDED: dict[str, frozenset[str]] = {
     "pcb_pad_relief_spokes": frozenset({"size_x", "size_y"}),
     "pcb_place_text": frozenset({"margin"}),
     "pcb_read_geometry": frozenset({"margin"}),
-    "pcb_local_drc": frozenset({"min_width"}),
+    "pcb_check_window": frozenset({"min_width"}),
     "pcb_batch_track_widths": frozenset({"new_width"}),
     "sch_place_text_frame": frozenset({"text_margin"}),
     "pcb_set_grids": frozenset({"track", "via", "visible", "visible_big",

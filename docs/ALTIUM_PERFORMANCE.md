@@ -85,7 +85,7 @@ These are example MCP arguments. Replace the path and names with your own.
    and `detail="summary"`. Keep the returned `report_path`. The batch
    checker writes a separate HTML file for each run. A path collision
    stops the check and preserves the earlier report.
-2. Use `pcb_local_drc` on a small window before and after the edit.
+2. Use `pcb_check_window` on a small window before and after the edit.
    Give `expect_file`, `bounds`, `clearance` and `min_width` in the same
    session units as the geometry query. Optional `nets` limits targets.
    Neighbors on other nets still participate. Compare the same bounds
@@ -100,8 +100,8 @@ These are example MCP arguments. Replace the path and names with your own.
    a backup and checks before the first write. It leaves edits unsaved.
    Give exact `repour_names` if needed and check `repour_pending`.
    The tool verifies widths after the edit and any requested repour.
-   Both width batches and `pcb_apply_geometry_map` require an absolute
-   board path and share a per-board lock in the workspace.
+   Width batches need an absolute board path. They and
+   `pcb_apply_geometry_map` share a per-board lock in the workspace.
 4. Run another full batch check. Give the two HTML paths to
    `pcb_compare_drc_reports` as `before` and `after`. The comparison
    uses all parsed rows, including duplicates. Only the returned details
@@ -114,6 +114,8 @@ these tools. A runtime error after writing starts can leave a partial
 edit. Inspect the counters, the open document and the backup before
 retrying. There is no automatic rollback. Files in `geometry_jobs`
 can contain a complete design. Keep the workspace and reports private.
+The newest 20 of these folders and of the DRC reports are kept, and older
+ones for at least a week. Copy a backup elsewhere to keep it longer.
 
 ## Timing without opening Altium
 

@@ -602,6 +602,7 @@ class _Bridge:
             Path(params["out_path"]).write_text(self.dump_text, encoding="ascii")
             return {"board": params.get("board_path", ""), "tracks": 1}
         if command == "pcb.apply_free_primitives":
+            self.edits = Path(params["in_path"]).read_bytes()
             return {"applied": 1, "stale": 0, "missing": 0}
         if command == "pcb.save_copy_as":
             if params.get("check_only"):
@@ -653,7 +654,7 @@ async def test_a_dry_run_matches_and_changes_nothing(tmp_path, monkeypatch):
     out = await tools["pcb_apply_geometry_map"](str(mp), board_path="C:/b.PcbDoc")
     command, params = bridge.sent[-1]
     assert command == "pcb.apply_free_primitives" and params["board_path"] == "C:/b.PcbDoc"
-    raw = Path(params["in_path"]).read_bytes()
+    raw = bridge.edits
     assert raw.startswith(b"\xef\xbb\xbf") and b"T\t0\t" in raw
     assert out["apply"]["applied"] == 1
 

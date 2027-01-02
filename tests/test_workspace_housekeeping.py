@@ -119,10 +119,36 @@ def test_only_old_default_screenshots_are_deleted(tmp_path: Path):
     assert not stale.exists() and fresh.exists() and other.exists()
 
 
+def test_old_board_copies_and_drc_reports_go_but_the_newest_stay(tmp_path: Path):
+    jobs = tmp_path / "geometry_jobs"
+    jobs.mkdir()
+    lock = jobs / "board.lock"
+    lock.write_bytes(b"0")
+    now = time.time()
+    for i in range(23):
+        folder = jobs / f"job{i:02d}"
+        folder.mkdir()
+        (folder / "before.PcbDoc").write_bytes(b"board")
+        report = tmp_path / f"drc_batch_report_{i:02d}.html"
+        report.write_text("x")
+        # 00 is the newest; only 21 and 22 are past the kept and old.
+        age = (i if i <= 20 else 8) * (86400 if i > 20 else 60) + i
+        for path in (folder, report):
+            os.utime(path, (now - age, now - age))
+    os.utime(lock, (now - 90 * 86400, now - 90 * 86400))
+
+    assert housekeeping.run(tmp_path)["runs_removed"] == 4
+    assert sorted(p.name for p in jobs.iterdir() if p.is_dir()) == [
+        f"job{i:02d}" for i in range(21)]
+    assert len(list(tmp_path.glob("drc_batch_report_*.html"))) == 21
+    assert lock.exists()
+
+
 def test_run_never_raises_on_an_empty_workspace(tmp_path: Path):
     report = housekeeping.run(tmp_path)
     assert report == {"rotated": [], "checkpoints_removed": 0,
-                      "screenshots_removed": 0, "server_logs_removed": 0}
+                      "screenshots_removed": 0, "runs_removed": 0,
+                      "server_logs_removed": 0}
 
 
 def test_the_server_starts_housekeeping_off_the_main_thread():

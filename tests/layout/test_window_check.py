@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from eda_agent.layout.local_drc import check_local
+from eda_agent.layout.window_check import check_window
 
 FILE = r"D:\pcb\demo.PcbDoc"
 TOP, MID, BOT = "TopLayer", "MidLayer1", "BottomLayer"
@@ -54,7 +54,7 @@ class _Bridge:
 def _check(copper=(), pads=(), **kw):
     bridge = _Bridge(list(copper), list(pads))
     args = dict(bounds=[0, 0, 100, 100], clearance=4, min_width=2, expect_file=FILE)
-    out = asyncio.run(check_local(bridge, **{**args, **kw}))
+    out = asyncio.run(check_window(bridge, **{**args, **kw}))
     return out, bridge.calls
 
 
@@ -137,11 +137,22 @@ def test_poured_region_holes_are_empty_and_outline_is_not_copper():
     assert out["summary"]["clearance_count"] == 1 and out["findings"][0]["gap_mils"] == 2
 
 
+def test_a_pour_at_exactly_the_clearance_is_not_a_finding():
+    def pour(y):
+        return dict(k="region", net="GND", layer=TOP, bounds=None, in_polygon=True,
+                    pts=[[0, y], [100 * C, y], [100 * C, 60 * C], [0, 60 * C]])
+    track = _track("A", 10, 20, 90, 20)     # its edge is at 21
+    out, _ = _check([track, pour(25 * C - 1)])
+    assert out["summary"]["clearance_count"] == 0
+    out, _ = _check([track, pour(25 * C - 20)])
+    assert out["summary"]["clearance_count"] == 1
+
+
 def test_metric_session_converts_distances_and_navigation_but_never_counts():
     from eda_agent.lengths import reply_in
 
     out, _ = _check([_track("A", 0, 0, 100, 0), _track("B", 0, 4, 100, 4)], min_width=3)
-    metric = reply_in("pcb_local_drc", out, "mm")
+    metric = reply_in("pcb_check_window", out, "mm")
     assert metric["summary"] == out["summary"]
     assert metric["summary"]["width_count"] == 2 and metric["summary"]["clearance_count"] == 1
     assert metric["findings"][0]["at"] == pytest.approx([1.27, 0.0508])

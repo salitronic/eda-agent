@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2027.01.02.2';
+    SCRIPT_VERSION = '2027.01.02.4';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -3482,33 +3482,26 @@ Begin
     If SheetsSkipped > 0 Then Dec(SheetsSkipped);
 End;
 
-{ Generic project queries and counts report even zero skips, so a client   }
-{ can verify coverage in this same request. For missed sheets the dispatcher }
-{ supplies both counters with the warning; never emit duplicate JSON keys.  }
-Function ProjectReadCountsJson(Processed : Integer) : String;
-Begin
-    Result := ',"sheets_processed":' + IntToStr(Processed);
-    If SheetsSkipped = 0 Then
-        Result := Result + ',"sheets_seen":' + IntToStr(SheetsSeen)
-            + ',"sheets_skipped":0';
-End;
-
 { The reply with the sheet counts added when a project-wide read skipped a   }
 { sheet. Only a success whose data is an object is touched; an error, or a   }
-{ reply that read no project sheet, goes back unchanged.                     }
+{ reply that read no project sheet, goes back unchanged. A reply that counts }
+{ its sheets (sheets_processed) also says when none was skipped. It is done   }
+{ here because the counters cannot be used from another unit.                }
 Function SheetCoverage(Response : String) : String;
 Var
     Marker, Added : String;
     P : Integer;
 Begin
     Result := Response;
-    If SheetsSkipped = 0 Then Exit;
+    If SheetsSeen = 0 Then Exit;
+    If (SheetsSkipped = 0) And (Pos('"sheets_processed":', Response) = 0) Then Exit;
     Marker := '"success":true,"data":' + Chr(123);
     P := Pos(Marker, Response);
     If P = 0 Then Exit;
     P := P + Length(Marker);
     Added := '"sheets_seen":' + IntToStr(SheetsSeen)
-        + ',"sheets_skipped":' + IntToStr(SheetsSkipped)
+        + ',"sheets_skipped":' + IntToStr(SheetsSkipped);
+    If SheetsSkipped > 0 Then Added := Added
         + ',"sheets_warning":"' + IntToStr(SheetsSkipped) + ' of '
         + IntToStr(SheetsSeen) + ' project sheets are not loaded in the editor '
         + 'and were NOT read, so counts and findings cover only the rest. '

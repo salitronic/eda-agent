@@ -21,6 +21,9 @@ _PAD_SHAPES = {"round", "circle", "rounded", "oval", "obround", "rect", "rectang
                "roundrect", "roundedrect", "rounded_rectangle", "roundedrectangular",
                "octagon", "octagonal"}
 _EPS = 1e-8  # Rounding noise only, well below a single Altium coordinate.
+#: A pour keeps exactly the clearance, and its rounded corners are stored on
+#: whole coordinates, so its gap reads a hair under. Ten coordinates.
+_GAP_TOLERANCE = 0.001
 _RULES = ("short", "clearance", "width", "dangling")
 
 
@@ -192,7 +195,7 @@ def _screen(items, ends, bounds, names, clearance, min_width, limit):
             continue
         checked += 1
         gap = distances.gap(i, a.shape, j, b.shape, clearance + _EPS)
-        if gap <= _EPS or gap + _EPS < clearance:
+        if gap <= _EPS or gap + _GAP_TOLERANCE < clearance:
             rule = "short" if gap <= _EPS and a.net and b.net else "clearance"
             report(rule, i, _zoom(boxes[i], boxes[j]), j,
                    gap_mils=round(gap, 7), required_mils=clearance)
@@ -211,7 +214,7 @@ def _screen(items, ends, bounds, names, clearance, min_width, limit):
     return summary, findings, [n for k, n in names.items() if k not in seen]
 
 
-async def check_local(bridge: Any, *, expect_file: str, bounds: list[float],
+async def check_window(bridge: Any, *, expect_file: str, bounds: list[float],
                       clearance: float, min_width: float, nets: Optional[list[str]] = None,
                       limit: int = 100) -> dict:
     """Local geometry screen in absolute mils, with all neighboring nets included."""

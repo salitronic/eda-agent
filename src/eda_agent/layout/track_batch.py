@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import shutil
 from contextlib import contextmanager
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path, PureWindowsPath
@@ -15,11 +16,13 @@ _MAX = 2**31 - 1
 
 
 @contextmanager
-def geometry_job(workspace: Path, board: str):
-    """Serialize writers across processes. The OS releases the lock on exit."""
-    path = PureWindowsPath(board)
-    if not path.is_absolute() or path.suffix.casefold() != ".pcbdoc" or ".." in path.parts:
-        raise ValueError("Supply the absolute path of the PCB to lock")
+def geometry_job(workspace: Path, board: str, keep: bool = True):
+    """Serialize writers across processes. The OS releases the lock on exit.
+
+    ``board`` is the name Altium gives the board: a full path, or the bare
+    name of one not saved yet. The job's folder is removed on exit unless
+    ``keep``; housekeeping trims the kept ones.
+    """
     normalized = str(PureWindowsPath(os.path.normpath(board.replace("\\", "/")))).casefold()
     key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     root = workspace / "geometry_jobs"
@@ -40,7 +43,11 @@ def geometry_job(workspace: Path, board: str):
             raise BlockingIOError("Another geometry job holds this board or its lock is unavailable") from exc
         folder = root / uuid4().hex
         folder.mkdir()
-        yield folder
+        try:
+            yield folder
+        finally:
+            if not keep:
+                shutil.rmtree(folder, ignore_errors=True)
 
 
 def _rows(changes: list[dict]) -> list[tuple]:

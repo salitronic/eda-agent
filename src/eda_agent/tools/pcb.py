@@ -4458,7 +4458,7 @@ def register_pcb_tools(mcp):
             return {"ok": False, "complete": False, "reason": str(exc)}
 
     @mcp.tool()
-    async def pcb_local_drc(
+    async def pcb_check_window(
         expect_file: str,
         bounds: list[float],
         clearance: float,
@@ -4471,16 +4471,16 @@ def register_pcb_tools(mcp):
         Give the full path of the focused PCB, absolute bounds [xmin, ymin,
         xmax, ymax], and explicit clearance and min_width in session units.
         Optional nets narrow targets, keeping other copper as obstacles.
-        Keep the board unchanged across pages. Limit caps returned findings.
-        This partial geometry check does not evaluate Altium's scoped rules
-        or prove connectivity. Check limitations and unsupported shapes.
-        Use pcb_run_drc for the complete batch check.
+        Keep the board unchanged during the call. Limit caps returned findings.
+        This is not a DRC: it does not evaluate Altium's rules or prove
+        connectivity. Check limitations and unsupported shapes.
+        Use pcb_run_drc for Altium's own check.
         """
-        from ..layout.local_drc import check_local
+        from ..layout.window_check import check_window
 
         try:
-            return await check_local(get_bridge(), expect_file=expect_file, bounds=bounds,
-                                     clearance=clearance, min_width=min_width, nets=nets, limit=limit)
+            return await check_window(get_bridge(), expect_file=expect_file, bounds=bounds,
+                                      clearance=clearance, min_width=min_width, nets=nets, limit=limit)
         except ValueError as exc:
             return {"ok": False, "partial": True, "reason": str(exc)}
 
@@ -6943,7 +6943,7 @@ def register_pcb_tools(mcp):
         workspace = Path(bridge.config.workspace_dir)
         from ..layout.track_batch import geometry_job
         try:
-            with geometry_job(workspace, board_path) as job:
+            with geometry_job(workspace, board_path, keep=False) as job:
                 dump_path = job / "geometry_dump.tsv"
                 dump_params = {"out_path": str(dump_path), "board_path": board_path}
                 if kinds.strip():
